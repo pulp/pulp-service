@@ -95,8 +95,9 @@ objects:
             proxy_set_header X-Forwarded-Proto https;
 
             # Drop client-supplied identity assertions before forwarding.
-            proxy_set_header x-rh-certauth-cn "";
-            proxy_set_header x-rh-certauth-issuer "";
+            # x-rh-certauth-cn/-issuer are set below from the verified
+            # certificate instead, which also overwrites any client value.
+            # x-rh-certauth-host is left empty on purpose: the edge authors it.
             proxy_set_header x-rh-certauth-host "";
             proxy_set_header x-rh-identity "";
             proxy_set_header X-Pulp-VPN-Verified "";
@@ -105,6 +106,10 @@ objects:
             proxy_set_header X-Pulp-Proxy-Cert-Issuer-DN "";
 
             # Forward the verified client certificate identity to Akamai.
+            # Both the canonical x-rh-certauth headers that Parsec/BOP read and
+            # the X-Pulp-Proxy-* assertion headers that Akamai validates.
+            proxy_set_header x-rh-certauth-cn $client_cn;
+            proxy_set_header x-rh-certauth-issuer $client_issuer;
             proxy_set_header X-Pulp-Proxy-Auth $proxy_auth;
             proxy_set_header X-Pulp-Proxy-Cert-Subject-DN $client_cn;
             proxy_set_header X-Pulp-Proxy-Cert-Issuer-DN $client_issuer;
