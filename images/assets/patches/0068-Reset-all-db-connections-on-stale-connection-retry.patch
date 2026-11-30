@@ -1,17 +1,18 @@
 diff --git a/pulpcore/content/handler.py b/pulpcore/content/handler.py
-index f1cb2b5b9..f9ac45952 100644
+index d41be8b0e..345f22f0a 100644
 --- a/pulpcore/content/handler.py
 +++ b/pulpcore/content/handler.py
-@@ -39,7 +39,7 @@ from django.core.exceptions import (  # noqa: E402
+@@ -42,7 +42,8 @@ from django.core.exceptions import (  # noqa: E402
  from django.db import (  # noqa: E402
      DatabaseError,
      IntegrityError,
 -    connection,
++    InterfaceError,
 +    connections,
      models,
      transaction,
  )
-@@ -191,9 +191,14 @@ class Handler:
+@@ -231,9 +232,14 @@ class Handler:
      @staticmethod
      def _reset_db_connection():
          """
@@ -28,3 +29,32 @@ index f1cb2b5b9..f9ac45952 100644
  
      async def list_distributions(self, request):
          """
+@@ -378,8 +384,9 @@ class Handler:
+         base_paths = cls._base_paths(path)
+         distro_model = cls.distribution_model or Distribution
+         domain = get_domain()
+-        try:
+-            distro_object = (
++
++        def _get_distro_object():
++            return (
+                 distro_model.objects.filter(pulp_domain=domain)
+                 .select_related(
+                     "repository",
+@@ -398,7 +405,15 @@ class Handler:
+                 .get(base_path__in=base_paths)
+                 .cast()
+             )
+-            return distro_object
++
++        try:
++            try:
++                return _get_distro_object()
++            except (InterfaceError, DatabaseError):
++                # A read replica connection can be killed mid-query, e.g. by a
++                # standby recovery conflict. Reset and retry once on a fresh connection.
++                cls._reset_db_connection()
++                return _get_distro_object()
+         except ObjectDoesNotExist:
+             if path.rstrip("/") in base_paths:
+                 distros = distro_model.objects.filter(

@@ -1,25 +1,100 @@
 diff --git a/pulpcore/content/handler.py b/pulpcore/content/handler.py
-index 5abe50f..0e83edd 100644
+index d41be8b0e..21f1988f8 100644
 --- a/pulpcore/content/handler.py
 +++ b/pulpcore/content/handler.py
-@@ -78,6 +78,8 @@ EDGE_CACHE_CONTROL = "public, max-age=0, must-revalidate"
+@@ -81,33 +81,7 @@ EDGE_CACHE_CONTROL = "public, max-age=0, must-revalidate"
  # Tell HTTP caches not to store redirects containing signed URLs.
  NO_STORE_EDGE_CACHE_CONTROL = "no-store"
  
+-DIRECTORY_LISTING_TEMPLATE = Template(
+-    """
+-<html>
+-<head><title>Index of {{ path }}</title></head>
+-<body bgcolor="white">
+-<h1>Index of {{ path }}</h1>
+-<hr><pre>
+-{%- if not root %}<a href="../">../</a>{% endif %}
+-{% for name in dir_list -%}
+-{% if dates.get(name, "") -%}
+-{% set date = dates.get(name).strftime("%d-%b-%Y %H:%M") -%}
+-{% else -%}
+-{% set date = "" -%}
+-{% endif -%}
+-{% if name in sizes -%}
+-{% set size | filesizeformat -%}
+-{{ sizes.get(name) }}
+-{% endset -%}
+-{% else -%}
+-{% set size = "" -%}
+-{% endif -%}
+-<a href="./{{ name|e }}">{{ name|e }}</a>{{ " " * (100 - name|e|length) }}{{ date }}  {{ size }}
+-{% endfor -%}
+-</pre><hr></body>
+-</html>
+-"""
+-)
 +LARGE_FILE_REDIRECT_THRESHOLD = 1_700_000_000
-+
+ 
  
  class PathNotResolved(HTTPNotFound):
-     """
-@@ -1236,7 +1238,10 @@ class Handler:
+@@ -600,7 +574,33 @@ class Handler:
+         root = path == settings.CONTENT_PATH_PREFIX
+         if root and settings.DOMAIN_ENABLED:
+             path += f"{get_domain().name}/"
+-        return DIRECTORY_LISTING_TEMPLATE.render(
++        return Template(
++            """
++<html>
++<head><title>Index of {{ path }}</title></head>
++<body bgcolor="white">
++<h1>Index of {{ path }}</h1>
++<hr><pre>
++{%- if not root %}<a href="../">../</a>{% endif %}
++{% for name in dir_list -%}
++{% if dates.get(name, "") -%}
++{% set date = dates.get(name).strftime("%d-%b-%Y %H:%M") -%}
++{% else -%}
++{% set date = "" -%}
++{% endif -%}
++{% if name in sizes -%}
++{% set size | filesizeformat -%}
++{{ sizes.get(name) }}
++{% endset -%}
++{% else -%}
++{% set size = "" -%}
++{% endif -%}
++<a href="./{{ name|e }}">{{ name|e }}</a>{{ " " * (100 - name|e|length) }}{{ date }}  {{ size }}
++{% endfor -%}
++</pre><hr></body>
++</html>
++"""
++        ).render(
+             dir_list=sorted(directory_list),
+             dates=dates,
+             path=path,
+@@ -1275,12 +1275,19 @@ class Handler:
              if not os.path.exists(path):
                  raise Exception(_("Expected path '{}' is not found").format(path))
              return FileResponse(path, headers=headers)
 -        elif not domain.redirect_to_object_storage:
+-            return ArtifactResponse(content_artifact.artifact, headers=headers, storage=storage)
+-        elif domain.storage_backend in (
+-            STORAGE_BACKENDS.S3,
+-            STORAGE_BACKENDS.AZURE,
+-            STORAGE_BACKENDS.GCS,
 +        elif (
 +            not domain.redirect_to_object_storage
 +            and artifact_file.size <= LARGE_FILE_REDIRECT_THRESHOLD
 +        ):
-             return ArtifactResponse(content_artifact.artifact, headers=headers)
-         elif domain.storage_class in (
-             "storages.backends.s3boto3.S3Boto3Storage",
++            return ArtifactResponse(content_artifact.artifact, headers=headers)
++        elif domain.storage_class in (
++            "storages.backends.s3boto3.S3Boto3Storage",
++            "storages.backends.s3.S3Storage",
++        ):
++            return _build_redirect_response(http_method=request.method)
++        elif domain.storage_class in (
++            "storages.backends.azure_storage.AzureStorage",
++            "storages.backends.gcloud.GoogleCloudStorage",
+         ):
+             return _build_redirect_response(method=request.method)
+         elif callable(getattr(storage, "pulp_url", None)):

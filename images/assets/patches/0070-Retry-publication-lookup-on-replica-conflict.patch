@@ -1,8 +1,19 @@
-diff --git a/pulpcore/content/handler.py b/pulpcore/content/handler.py
-index 42b1851..1dad7cd 100644
 --- a/pulpcore/content/handler.py
 +++ b/pulpcore/content/handler.py
-@@ -213,6 +213,18 @@ class Handler:
+@@ -51,6 +51,12 @@
+ from django.db.models import Exists, OuterRef  # noqa: E402
+ from jinja2 import Template  # noqa: E402
+ 
++from pulp_service.app.experiments import (  # noqa: E402
++    content_query_experiment,
++    directory_membership_dates,
++    single_or_raise,
++)
++
+ from pulpcore.app import mime_types  # noqa: E402
+ from pulpcore.app.models import (  # noqa: E402
+     Artifact,
+@@ -221,6 +227,33 @@
          for conn in connections.all():
              conn.close_if_unusable_or_obsolete()
  
@@ -18,10 +29,88 @@ index 42b1851..1dad7cd 100644
 +            cls._reset_db_connection()
 +            return distro.get_repository_publication_and_version()
 +
++    @classmethod
++    async def _retry_content_artifact_query(cls, query):
++        """
++        Await a ``ContentArtifact`` queryset call (e.g. ``.aget()``/``.aexists()``),
++        retrying once on a fresh connection if the read replica connection was
++        killed mid-query, e.g. by a standby recovery conflict.
++
++        ``MultipleObjectsReturned``/``ObjectDoesNotExist`` are left to the caller.
++        """
++        try:
++            return await query()
++        except (InterfaceError, DatabaseError):
++            cls._reset_db_connection()
++            return await query()
++
      async def list_distributions(self, request):
          """
          The handler for an HTML listing all distributions
-@@ -852,8 +864,8 @@ class Handler:
+@@ -687,6 +720,7 @@
+             directory_list = set()
+             dates = {}
+             content_to_find = {}
++            content_sources = []
+             content_dates = {}
+             sizes = {}
+             artifacts_to_find = {}
+@@ -695,6 +729,7 @@
+                 pas = publication.published_artifact.select_related(
+                     "content_artifact__artifact"
+                 ).filter(relative_path__startswith=path)
++                content_sources.append((pas, "content_artifact__content_id"))
+                 for pa in pas:
+                     name = file_or_directory_name(path, pa.relative_path)
+                     directory_list.add(name)
+@@ -708,15 +743,14 @@
+                             artifacts_to_find[pa.content_artifact.pk] = name
+ 
+             if repo_version or publication.pass_through:
+-                cas = ContentArtifact.objects.select_related("artifact").filter(
+-                    Exists(
+-                        content_repo_ver._content_relationships().filter(
+-                            content_id=OuterRef("content_id")
+-                        )
+-                    ),
+-                    relative_path__startswith=path,
++                ca_rows, cas = content_query_experiment(
++                    "directory_listing",
++                    content_repo_ver,
++                    ContentArtifact.objects.select_related("artifact"),
++                    filters={"relative_path__startswith": path},
+                 )
+-                for ca in cas:
++                content_sources.append((cas, "content_id"))
++                for ca in ca_rows:
+                     name = file_or_directory_name(path, ca.relative_path)
+                     directory_list.add(name)
+                     update_content_date(content_dates, ca.content_id, ca.pulp_created)
+@@ -728,10 +762,19 @@
+                             artifacts_to_find[ca.pk] = name
+ 
+             if directory_list:
+-                # Find the dates the content got added to the repository
+-                for rc in content_repo_ver._content_relationships():
+-                    if rc.content_id in content_to_find:
+-                        content_dates[rc.content_id] = rc.pulp_created
++                membership_dates = directory_membership_dates(
++                    content_repo_ver,
++                    content_to_find,
++                    content_sources,
++                    serving_mode=(
++                        "repository"
++                        if repo_version
++                        else "pass_through" if publication.pass_through else "publication"
++                    ),
++                    directory_count=len(directory_list),
++                    is_root=not path,
++                )
++                content_dates.update(membership_dates)
+ 
+                 # Prefer repository membership dates, then aggregate the newest date per entry.
+                 for content_id, names in content_to_find.items():
+@@ -837,8 +880,8 @@
              original_rel_path = original_rel_path.split("/", 1)[1]
          else:
              repository, repo_version, publication = await sync_to_async(
@@ -32,3 +121,87 @@ index 42b1851..1dad7cd 100644
  
          if publication:
              try:
+@@ -895,20 +938,18 @@
+             # pass-through
+             if publication.pass_through:
+                 try:
+-                    ca = (
+-                        await ContentArtifact.objects.select_related(
+-                            "artifact", "artifact__pulp_domain"
+-                        )
+-                        .filter(
+-                            Exists(
+-                                publication.repository_version._content_relationships().filter(
+-                                    content_id=OuterRef("content_id")
+-                                )
++                    rows, _ = await self._retry_content_artifact_query(
++                        lambda: sync_to_async(content_query_experiment)(
++                            "pass_through_file_lookup",
++                            publication.repository_version,
++                            ContentArtifact.objects.select_related(
++                                "artifact", "artifact__pulp_domain"
+                             ),
+-                            relative_path=original_rel_path,
++                            filters={"relative_path": original_rel_path},
++                            limit=2,
+                         )
+-                        .aget()
+                     )
++                    ca = single_or_raise(ContentArtifact, rows)
+ 
+                 except MultipleObjectsReturned:
+                     log.error(
+@@ -945,14 +986,16 @@
+             # Look for index.html or list the directory
+             index_path = "{}index.html".format(rel_path)
+ 
+-            # Existence-only probe: select just the pk and stop at the first match.
+-            index_matches = ContentArtifact.objects.filter(
+-                Exists(
+-                    repo_version._content_relationships().filter(content_id=OuterRef("content_id"))
+-                ),
+-                relative_path=index_path,
+-            ).values_list("pk", flat=True)[:1]
+-            contentartifact_exists = bool([pk async for pk in index_matches])
++            probe_rows, _ = await self._retry_content_artifact_query(
++                lambda: sync_to_async(content_query_experiment)(
++                    "index_probe",
++                    repo_version,
++                    ContentArtifact.objects.values_list("pk", flat=True),
++                    filters={"relative_path": index_path},
++                    limit=1,
++                )
++            )
++            contentartifact_exists = bool(probe_rows)
+             if contentartifact_exists:
+                 original_rel_path = index_path
+                 headers = self.response_headers(original_rel_path, distro)
+@@ -973,20 +1016,16 @@
+                     )
+ 
+             try:
+-                ca = (
+-                    await ContentArtifact.objects.select_related(
+-                        "artifact", "artifact__pulp_domain"
+-                    )
+-                    .filter(
+-                        Exists(
+-                            repo_version._content_relationships().filter(
+-                                content_id=OuterRef("content_id")
+-                            )
+-                        ),
+-                        relative_path=original_rel_path,
++                rows, _ = await self._retry_content_artifact_query(
++                    lambda: sync_to_async(content_query_experiment)(
++                        "file_lookup",
++                        repo_version,
++                        ContentArtifact.objects.select_related("artifact", "artifact__pulp_domain"),
++                        filters={"relative_path": original_rel_path},
++                        limit=2,
+                     )
+-                    .aget()
+                 )
++                ca = single_or_raise(ContentArtifact, rows)
+ 
+             except MultipleObjectsReturned:
+                 log.error(
