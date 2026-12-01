@@ -14,9 +14,19 @@ func TestNormalizePath(t *testing.T) {
 		wantErr  string
 	}{
 		{
-			name: "copr directory listing without base path",
-			path: "/api/pulp-content/public-copr/@copr/copr-dev/fedora-41-x86_64-devel/",
-			want: "/api/pulp-content/public-copr/@copr/copr-dev/fedora-41-x86_64-devel/",
+			name:    "copr directory listing without base path",
+			path:    "/api/pulp-content/public-copr/@copr/copr-dev/fedora-41-x86_64-devel/",
+			wantErr: "base_path is required",
+		},
+		{
+			name:    "content subdirectory without base path",
+			path:    "/api/pulp-content/copr/fedora-41/repodata/",
+			wantErr: "base_path is required",
+		},
+		{
+			name: "content domain root without base path",
+			path: "/api/pulp-content/copr/",
+			want: "/api/pulp-content/copr/",
 		},
 		{
 			name:     "copr directory listing with base path",
@@ -145,6 +155,7 @@ func TestBuildErrorKeySignatureGroupsPaths(t *testing.T) {
 	k1, err := BuildErrorKey(ErrorKeyInput{
 		Origin: "pulp-content", Method: "GET", Status: 500,
 		Path:      "/api/pulp-content/public-copr/@copr/copr-dev/fedora-41-x86_64-devel/",
+		BasePath:  "@copr/copr-dev/fedora-41-x86_64-devel",
 		ErrorType: "UnboundLocalError", ErrorMessage: msg,
 	})
 	if err != nil {
@@ -153,6 +164,7 @@ func TestBuildErrorKeySignatureGroupsPaths(t *testing.T) {
 	k2, err := BuildErrorKey(ErrorKeyInput{
 		Origin: "pulp-content", Method: "GET", Status: 500,
 		Path:      "/api/pulp-content/public-copr/frankb/libvirt/rhel+epel-10-x86_64-devel/",
+		BasePath:  "frankb/libvirt/rhel+epel-10-x86_64-devel",
 		ErrorType: "UnboundLocalError", ErrorMessage: "UnboundLocalError: " + strings.ToUpper(msg[:1]) + msg[1:] + "  ",
 	})
 	if err != nil {
@@ -167,6 +179,7 @@ func TestBuildErrorKeySignatureGroupsPaths(t *testing.T) {
 
 	k3, err := BuildErrorKey(ErrorKeyInput{
 		Origin: "pulp-content", Method: "GET", Status: 500, Path: k1.NormalizedPath,
+		BasePath:  "@copr/copr-dev/fedora-41-x86_64-devel",
 		ErrorType: "KeyError", ErrorMessage: "'foo'",
 	})
 	if err != nil {
@@ -228,5 +241,37 @@ func TestNormalizeMessage(t *testing.T) {
 	long := NormalizeMessage("E", strings.Repeat("word ", 200))
 	if len(long) > maxMessageLength {
 		t.Errorf("message not truncated: %d chars", len(long))
+	}
+}
+
+func TestNormalizeMessageRedactsSecrets(t *testing.T) {
+	secrets := []string{
+		"s3cr3t-Passw0rd", "eyJhbGciOiJIUzI1NiJ9abcdefghijklmnopqrstuv", "AKIAIOSFODNN7EXAMPLEKEY12345678901",
+		"hunter22", "dXNlcjpwYXNzd29yZA",
+	}
+	msgs := []string{
+		"connection failed for postgres://pulp:s3cr3t-Passw0rd@db.internal:5432/pulp",
+		"401 with header Authorization: Bearer eyJhbGciOiJIUzI1NiJ9abcdefghijklmnopqrstuv",
+		"invalid aws_access_key=AKIAIOSFODNN7EXAMPLEKEY12345678901",
+		`login rejected: password="hunter22"`,
+		"bad credentials Basic dXNlcjpwYXNzd29yZA",
+	}
+	for i, m := range msgs {
+		got := NormalizeMessage("Error", m)
+		if strings.Contains(strings.ToLower(got), strings.ToLower(secrets[i])) {
+			t.Errorf("NormalizeMessage(%q) = %q still contains the secret", m, got)
+		}
+		if !strings.Contains(got, "<redacted>") {
+			t.Errorf("NormalizeMessage(%q) = %q has no <redacted> marker", m, got)
+		}
+	}
+
+	// Ordinary messages and file paths are left alone.
+	const plain = "cannot access local variable '_' where it is not associated with a value"
+	if got := NormalizeMessage("UnboundLocalError", plain); got != plain {
+		t.Errorf("plain message changed: %q", got)
+	}
+	if got := NormalizeMessage("FileNotFoundError", "/var/lib/pulp/media/artifact/aa/missing-file.rpm"); strings.Contains(got, "<redacted>") {
+		t.Errorf("file path was redacted: %q", got)
 	}
 }

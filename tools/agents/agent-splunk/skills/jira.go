@@ -34,7 +34,8 @@ func OpenJiraIssue(result, question string) string {
 			"     the tools normalize it (ids, UUIDs and digests become placeholders; content file paths become <file>).\n"+
 			"  e) base_path: for /api/pulp-content/<domain>/... paths, the distribution base path that follows the domain\n"+
 			"     (e.g. for /api/pulp-content/public-copr/@copr/copr-dev/fedora-41-x86_64-devel/repodata/repomd.xml the\n"+
-			"     base_path is @copr/copr-dev/fedora-41-x86_64-devel). Required when the path points below the distribution.\n"+
+			"     base_path is @copr/copr-dev/fedora-41-x86_64-devel). Required for every content path, including a directory\n"+
+			"     listing of the distribution itself.\n"+
 			"  f) error_type and error_message: the error signature from the analysis, if there is one.\n"+
 			"     For pulp-api and pulp-content errors: the exception class and its message from the traceback\n"+
 			"     (e.g. error_type \"UnboundLocalError\", error_message \"cannot access local variable '_' where it is not associated with a value\").\n"+

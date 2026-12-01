@@ -25,6 +25,7 @@ const (
 	// agentLabel is set on every issue the agent creates, with or without an error signature.
 	agentLabel       = "agent-splunk"
 	defaultIssueType = "Bug"
+	defaultComponent = "services"
 	triagedLabel     = "triaged"
 	maxSummaryLength = 255
 	searchPageSize   = 100
@@ -54,8 +55,8 @@ func errorKeyProperties() map[string]any {
 		"base_path": map[string]any{
 			"type": "string",
 			"description": "For /api/pulp-content/<domain>/... paths: the distribution base path that follows the domain " +
-				"(e.g. \"@copr/copr-dev/fedora-41-x86_64-devel\"). Required when the path points to a file below the " +
-				"distribution; may be omitted for a directory listing of the distribution itself.",
+				"(e.g. \"@copr/copr-dev/fedora-41-x86_64-devel\"). Required for every content path below the domain, " +
+				"including a directory listing of the distribution itself.",
 		},
 		"error_type": map[string]any{
 			"type": "string",
@@ -80,6 +81,8 @@ type issueRef struct {
 	Labels  []string `json:"labels"`
 	Created string   `json:"created,omitempty"`
 	Triaged bool     `json:"triaged"`
+	// project is the key of the issue's Jira project.
+	project string
 	// statusCategory is the Jira status category key (new, indeterminate, done).
 	statusCategory string
 }
@@ -90,7 +93,10 @@ type searchIssue struct {
 		Summary string   `json:"summary"`
 		Labels  []string `json:"labels"`
 		Created string   `json:"created"`
-		Status  struct {
+		Project struct {
+			Key string `json:"key"`
+		} `json:"project"`
+		Status struct {
 			Name           string `json:"name"`
 			StatusCategory struct {
 				Key string `json:"key"`
@@ -107,6 +113,7 @@ func (s searchIssue) ref() issueRef {
 		Labels:         s.Fields.Labels,
 		Created:        s.Fields.Created,
 		Triaged:        slices.Contains(s.Fields.Labels, triagedLabel),
+		project:        s.Fields.Project.Key,
 		statusCategory: s.Fields.Status.StatusCategory.Key,
 	}
 }
@@ -204,13 +211,14 @@ func (c *Client) searchAll(ctx context.Context, jql string, fields []string) ([]
 		}
 		token = page.NextPageToken
 	}
-	fmt.Fprintf(os.Stderr, "[jira] search stopped after %d pages: %s\n", maxSearchPages, jql)
-	return all, nil
+	// A partial result could miss the matching issue and lead to a duplicate: fail closed.
+	return nil, fmt.Errorf("Jira search returned more than %d issues, refusing to treat a partial result as complete: %s",
+		maxSearchPages*searchPageSize, jql)
 }
 
 func (c *Client) getIssueRef(ctx context.Context, issueKey string) (issueRef, error) {
 	resp, err := c.doRequest(ctx, http.MethodGet,
-		"/rest/api/3/issue/"+url.PathEscape(issueKey)+"?fields=summary,status,labels,created", nil)
+		"/rest/api/3/issue/"+url.PathEscape(issueKey)+"?fields=summary,status,labels,created,project", nil)
 	if err != nil {
 		return issueRef{}, err
 	}
@@ -321,6 +329,8 @@ func (c *Client) recordErrorOccurrenceTool(mgr *mcpClient.MCPManager) llms.Tool 
 		}
 
 		switch {
+		case r.project != c.project():
+			return "", fmt.Errorf("%s is not in project %s; only issues in %s can be updated", r.Key, c.project(), c.project())
 		case !matchesKey(r, k) && !matchesSignature(r, k):
 			return "", fmt.Errorf("%s matches neither the error key (%s, label %s) nor the error signature (label %q); "+
 				"use jira_find_error_issue to get the right issue", r.Key, k.SummaryPrefix, k.KeyLabel, k.SignatureLabel)
@@ -352,8 +362,14 @@ func (c *Client) recordErrorOccurrenceTool(mgr *mcpClient.MCPManager) llms.Tool 
 func (c *Client) addMissingLabels(ctx context.Context, r issueRef, k ErrorKey) ([]string, error) {
 	var ops []map[string]any
 	var added []string
-	for _, l := range []string{k.KeyLabel, k.SignatureLabel} {
-		if l != "" && !slices.Contains(r.Labels, l) {
+	candidates := []string{k.KeyLabel}
+	// Only give the issue this signature if it does not track another one yet: an issue
+	// matched by path with a different error must not become the home of the new signature.
+	if k.SignatureLabel != "" && !hasOtherSignature(r.Labels, k.SignatureLabel) {
+		candidates = append(candidates, k.SignatureLabel)
+	}
+	for _, l := range candidates {
+		if !slices.Contains(r.Labels, l) {
 			ops = append(ops, map[string]any{"add": l})
 			added = append(added, l)
 		}
@@ -366,6 +382,10 @@ func (c *Client) addMissingLabels(ctx context.Context, r issueRef, k ErrorKey) (
 		return nil, fmt.Errorf("add labels to %s: %w", r.Key, err)
 	}
 	return added, nil
+}
+
+func hasOtherSignature(labels []string, sig string) bool {
+	return slices.ContainsFunc(labels, func(l string) bool { return strings.HasPrefix(l, sigLabelPrefix) && l != sig })
 }
 
 func (c *Client) createErrorIssueTool(mgr *mcpClient.MCPManager) llms.Tool {
@@ -477,9 +497,18 @@ func (c *Client) createErrorIssueTool(mgr *mcpClient.MCPManager) llms.Tool {
 		if err := json.Unmarshal(resp, &created); err != nil || created.Key == "" {
 			return "", fmt.Errorf("parse Jira create response: %s", string(resp))
 		}
-		c.rememberCreated(issueRef{Key: created.Key, Summary: fields["summary"].(string), Labels: labels}, labels)
+		c.rememberCreated(issueRef{Key: created.Key, Summary: fields["summary"].(string), Labels: labels, project: c.project()}, labels)
 		fmt.Fprintf(os.Stderr, "[jira] created %s for %s\n", created.Key, k.SummaryPrefix)
-		return marshalResult(map[string]any{"created": true, "issue": created.Key, "summary": fields["summary"], "labels": labels})
+		result := map[string]any{"created": true, "issue": created.Key, "summary": fields["summary"], "labels": labels}
+
+		// Jira Cloud ignores components on create, so set the default component with an edit.
+		// The issue exists either way: a failure here is reported, not returned as an error.
+		componentBody := map[string]any{"fields": map[string]any{"components": []map[string]any{{"name": defaultComponent}}}}
+		if _, err := c.doRequest(ctx, http.MethodPut, "/rest/api/3/issue/"+url.PathEscape(created.Key), componentBody); err != nil {
+			fmt.Fprintf(os.Stderr, "[jira] could not set component %q on %s: %v\n", defaultComponent, created.Key, err)
+			result["warning"] = fmt.Sprintf("issue created, but setting the %q component failed: %v", defaultComponent, err)
+		}
+		return marshalResult(result)
 	})
 	return tool
 }

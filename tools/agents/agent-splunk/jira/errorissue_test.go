@@ -26,6 +26,8 @@ type fakeJira struct {
 	labelOps map[string][]any
 	edits    []map[string]any
 	searches []string
+	// endless makes every search page claim that more pages follow.
+	endless bool
 }
 
 func newFakeJira(issues ...map[string]any) *fakeJira {
@@ -42,6 +44,7 @@ func fakeIssue(key, summary, statusCategory string, labels ...string) map[string
 			"summary": summary,
 			"labels":  labels,
 			"created": "2026-11-29T03:08:12.596+0000",
+			"project": map[string]any{"key": "PULP"},
 			"status":  map[string]any{"name": "New", "statusCategory": map[string]any{"key": statusCategory}},
 		},
 	}
@@ -58,6 +61,10 @@ func (f *fakeJira) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodPost && path == "/rest/api/3/search/jql":
 		f.searches = append(f.searches, body["jql"].(string))
+		if f.endless {
+			_ = json.NewEncoder(w).Encode(map[string]any{"issues": f.issues, "isLast": false, "nextPageToken": "more"})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"issues": f.issues, "isLast": true})
 	case r.Method == http.MethodPost && path == "/rest/api/3/issue":
 		f.created = append(f.created, body["fields"].(map[string]any))
@@ -112,9 +119,14 @@ func call(t *testing.T, mgr *mcpClient.MCPManager, tool string, args map[string]
 	return res, nil
 }
 
+// basePathOf returns the distribution base path of a /api/pulp-content/public-copr/... test path.
+func basePathOf(path string) string {
+	return strings.Trim(strings.TrimPrefix(path, "/api/pulp-content/public-copr/"), "/")
+}
+
 func errorArgs(path string) map[string]any {
 	return map[string]any{
-		"origin": "pulp-content", "method": "GET", "status": 500, "path": path,
+		"origin": "pulp-content", "method": "GET", "status": 500, "path": path, "base_path": basePathOf(path),
 		"error_type": "UnboundLocalError", "error_message": unboundMsg,
 	}
 }
@@ -122,7 +134,7 @@ func errorArgs(path string) map[string]any {
 func mustKey(t *testing.T, path string) ErrorKey {
 	t.Helper()
 	k, err := BuildErrorKey(ErrorKeyInput{
-		Origin: "pulp-content", Method: "GET", Status: 500, Path: path,
+		Origin: "pulp-content", Method: "GET", Status: 500, Path: path, BasePath: basePathOf(path),
 		ErrorType: "UnboundLocalError", ErrorMessage: unboundMsg,
 	})
 	if err != nil {
@@ -158,7 +170,8 @@ func TestFindErrorIssueMatchesLegacySummaryAndSignature(t *testing.T) {
 		t.Errorf("next_step should point at the key match: %v", res["next_step"])
 	}
 	jql := f.searches[0]
-	for _, want := range []string{`project = "PULP"`, "statusCategory != Done", "reporter = currentUser()", mustKey(t, x86Path).KeyLabel} {
+	for _, want := range []string{`project = "PULP"`, "statusCategory != Done", "reporter = currentUser()",
+		mustKey(t, x86Path).KeyLabel, mustKey(t, x86Path).SignatureLabel} {
 		if !strings.Contains(jql, want) {
 			t.Errorf("JQL %q does not contain %q", jql, want)
 		}
@@ -222,6 +235,12 @@ func TestCreateErrorIssueAndDedupWithinRun(t *testing.T) {
 	}
 	if fields["security"] == nil {
 		t.Error("additional_fields were not merged")
+	}
+	if len(f.edits) != 1 {
+		t.Fatalf("expected one follow-up edit setting the component, got %v", f.edits)
+	}
+	if comps, _ := json.Marshal(f.edits[0]["components"]); string(comps) != `[{"name":"services"}]` {
+		t.Errorf("component edit = %s, want services", comps)
 	}
 	desc, _ := json.Marshal(fields["description"])
 	for _, want := range []string{"Issue key", k.NormalizedPath, k.KeyLabel, "boom"} {
@@ -356,6 +375,50 @@ func TestEditIssueKeepsManagedLabels(t *testing.T) {
 func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+func TestRecordErrorOccurrenceGuards(t *testing.T) {
+	k := mustKey(t, x86Path)
+	other := fakeIssue("OTHER-1", "s", "new", k.KeyLabel)
+	other["fields"].(map[string]any)["project"] = map[string]any{"key": "OTHER"}
+	// Matched by path, but it already tracks a different error signature.
+	keyed := fakeIssue("PULP-2809", "s", "new", k.KeyLabel, sigLabelPrefix+"000000000000")
+	f := newFakeJira(other, keyed)
+	mgr := setup(t, f)
+
+	args := errorArgs(x86Path)
+	args["comment"] = "c"
+	args["issue_key"] = "OTHER-1"
+	if _, err := call(t, mgr, "jira_record_error_occurrence", args); err == nil || !strings.Contains(err.Error(), "not in project PULP") {
+		t.Errorf("expected a project error, got %v", err)
+	}
+	if len(f.comments["OTHER-1"]) != 0 || len(f.labelOps["OTHER-1"]) != 0 {
+		t.Error("an issue in another project must not be modified")
+	}
+
+	args["issue_key"] = "PULP-2809"
+	res, err := call(t, mgr, "jira_record_error_occurrence", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res["recorded"] != true {
+		t.Fatalf("expected the occurrence to be recorded, got %v", res)
+	}
+	if ops := f.labelOps["PULP-2809"]; len(ops) != 0 {
+		t.Errorf("no label should be added to an issue that tracks another signature, got %v", ops)
+	}
+}
+
+func TestFindErrorIssueFailsOnTruncatedSearch(t *testing.T) {
+	f := newFakeJira(fakeIssue("PULP-1", "s", "new"))
+	f.endless = true
+	mgr := setup(t, f)
+	if _, err := call(t, mgr, "jira_find_error_issue", errorArgs(x86Path)); err == nil || !strings.Contains(err.Error(), "partial result") {
+		t.Errorf("expected a truncated search error, got %v", err)
+	}
+	if len(f.searches) != maxSearchPages {
+		t.Errorf("searched %d pages, want %d", len(f.searches), maxSearchPages)
+	}
 }
 
 func TestSearchReturnsCompactIssues(t *testing.T) {

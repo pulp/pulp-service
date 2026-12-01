@@ -38,14 +38,20 @@ the distribution base path, and the error signature). Whether an issue already e
 
 - `jira_find_error_issue` looks up the open issues carrying either label (plus legacy agent issues whose summary
   starts with `[origin] [METHOD] [status] <path>:`) and tells the model where to record the occurrence.
-- `jira_record_error_occurrence` comments on a matching issue and adds the key and signature labels to it, so the
-  next lookup for that path finds it directly. It refuses non-matching, `triaged` and closed issues.
+- `jira_record_error_occurrence` comments on a matching issue and adds the key label to it (and the signature label,
+  unless the issue already tracks a different signature), so the next lookup for that path finds it directly. It
+  refuses non-matching, `triaged` and closed issues, and issues outside the `PULP` project.
 - `jira_create_error_issue` builds the summary and the "Issue key" section, sets both labels, and refuses to create
   an issue when one already matches the key or the signature (including issues created earlier in the same run,
   which JQL search may not have indexed yet). There is no generic create-issue tool, so every issue the agent
   creates carries `agent-splunk` and its `splunk-key-<hash>` label.
 - `jira_edit_issue` keeps the `agent-splunk`, `splunk-key-*` and `splunk-sig-*` labels when the model replaces an
   issue's labels.
+
+Content paths always need the distribution base path, so a distribution and its subdirectories get one key. A lookup
+fails instead of returning a partial result when the search exceeds 1,000 issues. Credentials in error messages
+(auth headers, `key=value` secrets, URL user info, long opaque tokens) are redacted before the message is hashed or
+written into an issue. New issues get the `services` component.
 
 A signature is only used when both the error type and a message are known: a bare type such as `TimeoutError` is too
 generic to group on. To fold an existing issue into the signature grouping, add its `splunk-sig-<hash>` label (shown

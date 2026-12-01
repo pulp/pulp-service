@@ -50,6 +50,13 @@ var (
 	hexRe         = regexp.MustCompile(`(?i)\b0x[0-9a-f]+\b|\b[0-9a-f]{8,}\b`)
 	numberRe      = regexp.MustCompile(`\b[0-9]+(\.[0-9]+)*\b`)
 	spaceRe       = regexp.MustCompile(`\s+`)
+
+	// Redaction of credentials that could appear in an exception message, applied before
+	// the message is hashed or written into an issue.
+	authSchemeRe = regexp.MustCompile(`(?i)\b(bearer|basic|token)\s+[a-z0-9._~+/=-]{8,}`)
+	secretKVRe   = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|secret[_-]?key|authorization|x-rh-identity|x-akamai-origin-secret)\b(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)`)
+	urlCredsRe   = regexp.MustCompile(`://[^/\s:@]+:[^/\s@]+@`)
+	longTokenRe  = regexp.MustCompile(`[A-Za-z0-9+_-]{32,}={0,2}`)
 )
 
 // ErrorKey holds the normalized attributes of an error group and the labels derived from them.
@@ -167,11 +174,11 @@ func normalizeContentPath(segments []string, basePath string, trailingSlash bool
 	base := splitSegments(basePath)
 
 	if len(base) == 0 {
-		// Without a base path only a directory listing can be keyed: there is no way
-		// to tell where the base path ends and the file path starts.
-		if !trailingSlash && len(rest) > 0 {
-			return "", fmt.Errorf("base_path is required for content file paths (%s): "+
-				"pass the distribution base path so the file part can be replaced with <file>", joinSegments(segments, false))
+		// Without a base path there is no way to tell where the base path ends and a file
+		// or subdirectory starts, so the same distribution could get several keys.
+		if len(rest) > 0 {
+			return "", fmt.Errorf("base_path is required for content paths (%s): "+
+				"pass the distribution base path that follows the domain", joinSegments(segments, false))
 		}
 		return joinSegments(segments, trailingSlash), nil
 	}
@@ -209,6 +216,7 @@ func NormalizeMessage(errType, msg string) string {
 	if errType != "" {
 		m = strings.TrimSpace(strings.TrimPrefix(m, errType+":"))
 	}
+	m = redactSecrets(m)
 	m = uuidRe.ReplaceAllString(m, "<uuid>")
 	m = hexRe.ReplaceAllString(m, "<hex>")
 	m = numberRe.ReplaceAllString(m, "<n>")
@@ -217,6 +225,15 @@ func NormalizeMessage(errType, msg string) string {
 		m = m[:maxMessageLength]
 	}
 	return m
+}
+
+// redactSecrets replaces credentials (auth headers, key=value secrets, URL user info and
+// long opaque tokens) with <redacted>.
+func redactSecrets(m string) string {
+	m = urlCredsRe.ReplaceAllString(m, "://<redacted>@")
+	m = authSchemeRe.ReplaceAllString(m, "$1 <redacted>")
+	m = secretKVRe.ReplaceAllString(m, "$1$2<redacted>")
+	return longTokenRe.ReplaceAllString(m, "<redacted>")
 }
 
 func splitSegments(p string) []string {
