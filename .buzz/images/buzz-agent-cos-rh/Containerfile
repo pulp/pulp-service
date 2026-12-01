@@ -1,8 +1,8 @@
 # buzz-agent-cos-rh: the Red Hat chief of staff image for OpenShift. It is the
 # shared buzz-agent-base plus cos-rh's tamper-proof half, baked root owned per
 # model C: its bin tools (buzz lives in the base; these are agent-register,
-# staff-bench, cos-pending, staff-entrypoint, and the restart/alive/prestop
-# helpers), the cos-pending approver list (approval-check.env), and the boot
+# staff-bench, cos-pending, staff-entrypoint, github-api, and the
+# restart/alive/prestop helpers), the cos-pending approver list (approval-check.env), and the boot
 # resume prompt. Charter, heartbeat.md, skills and mcp.json come from the git
 # definition at .buzz/agents/cos-rh/, so a charter or heartbeat edit is a push,
 # not an image rebuild. Built by pulp-service CI to ghcr.io/pulp/buzz-agent-cos-rh.
@@ -25,6 +25,7 @@ RUN chmod 0755 /usr/local/bin/agent-alive-touch /usr/local/bin/agent-prestop \
       /usr/local/bin/agent-register /usr/local/bin/agent-restart-back \
       /usr/local/bin/agent-restart-floor /usr/local/bin/agent-restart-stuck \
       /usr/local/bin/staff-bench /usr/local/bin/cos-pending /usr/local/bin/staff-entrypoint /usr/local/bin/boot-resume \
+      /usr/local/bin/github-api \
  && chmod 0644 /opt/agent/approval-check.env /opt/agent/boot-resume.md \
  && chmod -R go-w /opt/agent
 USER 1000
