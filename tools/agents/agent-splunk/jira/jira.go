@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tmc/langchaingo/llms"
@@ -18,12 +19,22 @@ import (
 	"agent-splunk/utils"
 )
 
+// DefaultProject is the Jira project the agent files error issues in.
+const DefaultProject = "PULP"
+
 // Client handles communication with the Jira REST API v3.
 type Client struct {
 	BaseURL    string
 	Username   string
 	Token      string
 	HTTPClient *http.Client
+	// Project is the project error issues are filed in. Default: DefaultProject.
+	Project string
+
+	mu sync.Mutex
+	// created maps the dedup labels of the issues created in this run to the issue,
+	// because JQL search may not index a new issue for a few seconds.
+	created map[string]issueRef
 }
 
 // NewClient creates a Jira client using basic auth (username + API token).
@@ -35,6 +46,7 @@ func NewClient(baseURL, username, token string) *Client {
 		HTTPClient: &http.Client{
 			Timeout: 60 * time.Second,
 		},
+		created: map[string]issueRef{},
 	}
 }
 
@@ -83,14 +95,18 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body any) (
 }
 
 // RegisterTools registers all Jira tools on the given MCPManager and returns
-// the langchaingo tool definitions.
+// the langchaingo tool definitions. There is deliberately no generic create tool:
+// error issues are only created through jira_create_error_issue, which refuses
+// to create an issue that already exists.
 func (c *Client) RegisterTools(mgr *mcpClient.MCPManager) []llms.Tool {
 	tools := []llms.Tool{
 		c.searchTool(mgr),
 		c.getIssueTool(mgr),
 		c.getCommentsTool(mgr),
 		c.addCommentTool(mgr),
-		c.createIssueTool(mgr),
+		c.findErrorIssueTool(mgr),
+		c.recordErrorOccurrenceTool(mgr),
+		c.createErrorIssueTool(mgr),
 		c.editIssueTool(mgr),
 		c.createIssueLinkTool(mgr),
 		c.deleteIssueLinkTool(mgr),
@@ -104,8 +120,10 @@ func (c *Client) searchTool(mgr *mcpClient.MCPManager) llms.Tool {
 	tool := llms.Tool{
 		Type: "function",
 		Function: &llms.FunctionDefinition{
-			Name:        "jira_search",
-			Description: "Search for Jira issues using JQL (Jira Query Language). Returns matching issues with key, summary, status, assignee, and other fields.",
+			Name: "jira_search",
+			Description: "Search for Jira issues using JQL (Jira Query Language). Returns a compact list with key, summary, status, " +
+				"labels, issue type, priority, assignee and dates. Descriptions are not returned: use jira_get_issue for one issue's details. " +
+				"To find the issue for an error group, use jira_find_error_issue instead.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -138,16 +156,87 @@ func (c *Client) searchTool(mgr *mcpClient.MCPManager) llms.Tool {
 		body := map[string]any{
 			"jql":        args.JQL,
 			"maxResults": args.MaxResults,
-			"fields":     []string{"summary", "status", "assignee", "labels", "priority", "components", "issuetype", "created", "updated", "description"},
+			// No description: as ADF JSON it is ~10k characters per issue, so a page of
+			// results used to be truncated to the first few issues.
+			"fields": []string{"summary", "status", "assignee", "labels", "priority", "issuetype", "created", "updated"},
 		}
 		resp, err := c.doRequest(ctx, http.MethodPost, "/rest/api/3/search/jql", body)
 		if err != nil {
 			return "", err
 		}
-		return utils.Truncate(string(resp), 30000), nil
+		compact, err := compactSearchResult(resp)
+		if err != nil {
+			return "", err
+		}
+		return utils.Truncate(compact, 30000), nil
 	})
 
 	return tool
+}
+
+// compactSearchResult reduces a Jira search response to the fields the model needs,
+// dropping the self links, avatar URLs and nested metadata of the raw response.
+func compactSearchResult(resp []byte) (string, error) {
+	var raw struct {
+		Issues []struct {
+			Key    string `json:"key"`
+			Fields struct {
+				Summary string   `json:"summary"`
+				Labels  []string `json:"labels"`
+				Created string   `json:"created"`
+				Updated string   `json:"updated"`
+				Status  struct {
+					Name string `json:"name"`
+				} `json:"status"`
+				IssueType struct {
+					Name string `json:"name"`
+				} `json:"issuetype"`
+				Priority *struct {
+					Name string `json:"name"`
+				} `json:"priority"`
+				Assignee *struct {
+					DisplayName string `json:"displayName"`
+				} `json:"assignee"`
+			} `json:"fields"`
+		} `json:"issues"`
+		IsLast        bool   `json:"isLast"`
+		NextPageToken string `json:"nextPageToken"`
+	}
+	if err := json.Unmarshal(resp, &raw); err != nil {
+		return "", fmt.Errorf("parse Jira search response: %w", err)
+	}
+
+	type compactIssue struct {
+		Key       string   `json:"key"`
+		Summary   string   `json:"summary"`
+		Status    string   `json:"status"`
+		IssueType string   `json:"issue_type"`
+		Priority  string   `json:"priority,omitempty"`
+		Assignee  string   `json:"assignee,omitempty"`
+		Labels    []string `json:"labels"`
+		Created   string   `json:"created"`
+		Updated   string   `json:"updated"`
+	}
+	issues := make([]compactIssue, 0, len(raw.Issues))
+	for _, i := range raw.Issues {
+		ci := compactIssue{
+			Key:       i.Key,
+			Summary:   i.Fields.Summary,
+			Status:    i.Fields.Status.Name,
+			IssueType: i.Fields.IssueType.Name,
+			Labels:    nonNil(i.Fields.Labels),
+			Created:   i.Fields.Created,
+			Updated:   i.Fields.Updated,
+		}
+		if i.Fields.Priority != nil {
+			ci.Priority = i.Fields.Priority.Name
+		}
+		if i.Fields.Assignee != nil {
+			ci.Assignee = i.Fields.Assignee.DisplayName
+		}
+		issues = append(issues, ci)
+	}
+	return marshalResult(map[string]any{"issues": issues, "is_last": raw.IsLast || raw.NextPageToken == ""})
 }
 
 func (c *Client) getIssueTool(mgr *mcpClient.MCPManager) llms.Tool {
@@ -296,116 +385,6 @@ func (c *Client) addCommentTool(mgr *mcpClient.MCPManager) llms.Tool {
 	return tool
 }
 
-func (c *Client) createIssueTool(mgr *mcpClient.MCPManager) llms.Tool {
-	tool := llms.Tool{
-		Type: "function",
-		Function: &llms.FunctionDefinition{
-			Name:        "jira_create_issue",
-			Description: "Create a new Jira issue. Note: the 'components' and 'parent' fields are silently ignored at creation time by Jira Cloud — use jira_edit_issue after creation to set them.",
-			Parameters: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"project": map[string]any{
-						"type":        "string",
-						"description": "The project key, e.g. PULP.",
-					},
-					"issue_type": map[string]any{
-						"type":        "string",
-						"description": "The issue type: Task, Bug, Epic, Feature.",
-					},
-					"summary": map[string]any{
-						"type":        "string",
-						"description": "The issue summary/title.",
-					},
-					"description": map[string]any{
-						"type":        "string",
-						"description": "The issue description text.",
-					},
-					"priority": map[string]any{
-						"type":        "string",
-						"description": "Priority: Blocker, Critical, Major, Normal, Minor.",
-					},
-					"labels": map[string]any{
-						"type":        "array",
-						"items":       map[string]any{"type": "string"},
-						"description": "Labels to apply to the issue.",
-					},
-					"components": map[string]any{
-						"type":        "array",
-						"items":       map[string]any{"type": "string"},
-						"description": "Component names, e.g. ['services']. Note: may need to be set via jira_edit_issue after creation.",
-					},
-					"additional_fields": map[string]any{
-						"type":        "string",
-						"description": "JSON string of additional fields to set, e.g. '{\"parent\": \"PULP-1030\", \"customfield_10011\": \"Epic name\"}'.",
-					},
-				},
-				"required": []string{"project", "issue_type", "summary"},
-			},
-		},
-	}
-
-	mgr.RegisterNativeTool(tool, func(ctx context.Context, argsJSON string) (string, error) {
-		var args struct {
-			Project          string   `json:"project"`
-			IssueType        string   `json:"issue_type"`
-			Summary          string   `json:"summary"`
-			Description      string   `json:"description"`
-			Priority         string   `json:"priority"`
-			Labels           []string `json:"labels"`
-			Components       []string `json:"components"`
-			AdditionalFields string   `json:"additional_fields"`
-		}
-		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
-			return "", fmt.Errorf("parse jira_create_issue arguments: %w", err)
-		}
-
-		fields := map[string]any{
-			"project":   map[string]any{"key": args.Project},
-			"issuetype": map[string]any{"name": args.IssueType},
-			"summary":   args.Summary,
-		}
-		if args.Description != "" {
-			fields["description"] = adfTextBlock(args.Description)
-		}
-		if args.Priority != "" {
-			fields["priority"] = map[string]any{"name": args.Priority}
-		}
-		if len(args.Labels) > 0 {
-			fields["labels"] = args.Labels
-		}
-		if len(args.Components) > 0 {
-			var comps []map[string]any
-			for _, name := range args.Components {
-				comps = append(comps, map[string]any{"name": name})
-			}
-			fields["components"] = comps
-		}
-
-		// Merge additional fields.
-		if args.AdditionalFields != "" {
-			var extra map[string]any
-			if err := json.Unmarshal([]byte(args.AdditionalFields), &extra); err != nil {
-				return "", fmt.Errorf("parse additional_fields: %w", err)
-			}
-			for k, v := range extra {
-				fields[k] = v
-			}
-		}
-
-		body := map[string]any{"fields": fields}
-
-		fmt.Fprintf(os.Stderr, "[jira] creating issue in project %s\n", args.Project)
-		resp, err := c.doRequest(ctx, http.MethodPost, "/rest/api/3/issue", body)
-		if err != nil {
-			return "", err
-		}
-		return utils.Truncate(string(resp), 30000), nil
-	})
-
-	return tool
-}
-
 func (c *Client) editIssueTool(mgr *mcpClient.MCPManager) llms.Tool {
 	tool := llms.Tool{
 		Type: "function",
@@ -434,7 +413,7 @@ func (c *Client) editIssueTool(mgr *mcpClient.MCPManager) llms.Tool {
 					"labels": map[string]any{
 						"type":        "array",
 						"items":       map[string]any{"type": "string"},
-						"description": "Labels to set. Optional.",
+						"description": "Labels to set (replaces the list). The agent-splunk, splunk-key-* and splunk-sig-* labels are always kept. Optional.",
 					},
 					"components": map[string]any{
 						"type":        "array",
@@ -490,6 +469,15 @@ func (c *Client) editIssueTool(mgr *mcpClient.MCPManager) llms.Tool {
 			for k, v := range extra {
 				fields[k] = v
 			}
+		}
+
+		// Setting labels replaces the whole list: keep the agent's dedup labels.
+		if requested, ok := fields["labels"]; ok {
+			labels, err := c.preserveManagedLabels(ctx, args.IssueKey, requested)
+			if err != nil {
+				return "", err
+			}
+			fields["labels"] = labels
 		}
 
 		body := map[string]any{"fields": fields}
