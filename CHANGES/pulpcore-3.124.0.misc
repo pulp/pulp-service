@@ -1,0 +1,1 @@
+Upgraded pulpcore to 3.124.0 and patched `HeaderContentGuard` to keep accepting the presence-only `jq_filter='""'` used by the per-domain identity guards, without enabling pulpcore's insecure jq setting (CVE-2026-123084).
