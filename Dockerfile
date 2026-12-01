@@ -201,6 +201,9 @@ RUN patch -p1 -d /usr/local/lib/pulp/lib/python${PYTHON_VERSION}/site-packages <
 COPY images/assets/patches/0084-Fix-comps-upload-500-for-non-superusers.patch /tmp/
 RUN patch -p1 -d /usr/local/lib/pulp/lib/python${PYTHON_VERSION}/site-packages < /tmp/0084-Fix-comps-upload-500-for-non-superusers.patch
 
+COPY images/assets/patches/0085-Batch-RepositoryContent-inserts-in-add_content.patch /tmp/
+RUN patch -p1 -d /usr/local/lib/pulp/lib/python${PYTHON_VERSION}/site-packages < /tmp/0085-Batch-RepositoryContent-inserts-in-add_content.patch
+
 RUN mkdir /licenses
 COPY LICENSE /licenses/LICENSE
 
