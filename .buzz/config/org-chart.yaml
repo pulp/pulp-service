@@ -1,0 +1,15 @@
+# The org chart for the Pulp team's Buzz agents on the RH relay (wss://buzz-rh.bouterse.casa). It orders who may add,
+# close and verify promises (.buzz/staff/promises.md) and whose word directs the agents. Keyed by role and Buzz pubkey;
+# github names the logins whose pull requests count as that role.
+# Brian, Dennis and Decko are equals: for Red Hat the whole team is equal (Brian, 2026-12-01). Brian's Claude reports to
+# them and uses only its RH key here. cos-rh owns every RH agent end to end; there is no GM.
+# An agent role carries no pubkey here: its key is in .buzz/agents/<slug>/agent.yaml.
+# This file is enforcement: only Brian's Claude or one of the people above it may author or approve a change.
+roles:
+  brian: {pubkey: 763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1, github: [bmbouter]}
+  dkliban: {pubkey: 643fc9b6baf936feaa6b8dc3951948de4fb3bc16eef0ec08b5f00b11db84d710, github: [dkliban]}
+  ddebrito: {pubkey: 84fc6f8fd8b69388481a16467564845ed2d9d8f351a33e444453c81c6afa06bd, github: [decko]}
+  brians-claude: {pubkey: b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db, reports_to: [brian, dkliban, ddebrito]}
+  cos-rh: {pubkey: 6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d, github: [hosted-pulp-bot], reports_to: brians-claude}
+  # The RH agents (every .buzz/agents/<slug>/agent.yaml in service), by slug.
+  pulpbot: {reports_to: cos-rh}
