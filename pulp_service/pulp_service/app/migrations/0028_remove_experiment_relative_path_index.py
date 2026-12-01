@@ -29,7 +29,7 @@ class Migration(migrations.Migration):
     atomic = False  # DROP INDEX CONCURRENTLY cannot run in a transaction.
 
     dependencies = [
-        ("service", "0026_andgatecontentguard"),
+        ("service", "0027_remove_lightwell_sync_schedule"),
     ]
 
     operations = [
