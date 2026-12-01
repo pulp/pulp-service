@@ -101,8 +101,11 @@ import yaml
 GITHUB_API = os.environ.get("GITHUB_API", "https://api.github.com")
 GITHUB_RAW = os.environ.get("GITHUB_RAW", "https://raw.githubusercontent.com")
 # No GitHub credential (review of pulp-service#1756): pulp/pulp-service is public, so every read is anonymous. Files
-# come from raw.githubusercontent.com, outside the API's 60 an hour; API reads are conditional (ETag), and a 304
-# does not count against that limit. A token file is used only if one is ever mounted (GITHUB_TOKEN_FILE).
+# come from raw.githubusercontent.com, outside the API's limit. API reads (PR state, CI, commit history) count against
+# GitHub's anonymous 60 an hour, which is per egress IP and shared with every other tenant behind it; a conditional
+# 304 counts too (measured). So this keeps its own budget: at most API_BUDGET API calls in any rolling hour, and a
+# ref that needs one past it reads as unknown until the next pass. A token file is used only if one is ever mounted.
+API_BUDGET = int(os.environ.get("API_BUDGET", "40"))
 TOKEN_FILE = os.environ.get("GITHUB_TOKEN_FILE", "")
 NSEC_FILE = os.environ.get("BUZZ_NSEC_FILE", "/run/secrets/agent/nsec")
 TAG_FILE = os.environ.get("BUZZ_TAG_FILE", "/run/secrets/agent/auth-tag")
@@ -119,6 +122,7 @@ GITHUB_REFS = True  # pr and github refs both read GitHub
 PORT = int(os.environ.get("PORT", "8080"))
 POLL_S = int(os.environ.get("POLL_S", "20"))
 RECONCILE_S = int(os.environ.get("RECONCILE_S", "1800"))
+TRIGGER_MIN_S = int(os.environ.get("TRIGGER_MIN_S", "300"))  # a triggered full pass runs at most this often
 BC_KEY = "b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db"  # Brian's Claude's RH key only
 # RH roles (the org chart's): the CoS, the people (equals; no heartbeat, so no wakes), and the people whose asks get
 # the slow reminder and are never escalated past (Personal's slow-reminder rule). Nothing posts to or mentions Brian.
@@ -517,7 +521,11 @@ def resolve(world, kind, value, waiting, marker_at):
             if world.lines[t]["owner"] in PEOPLE:
                 return "invalid", "an ask for a person is an ask (`blocked: ask <id>`), never a promise of theirs"
             return "open", None
-        if find_line(world.lines_at(marker_at), value):
+        try:
+            old = world.lines_at(marker_at)
+        except (OSError, ValueError) as e:
+            return "unknown", f"{PROMISES_PATH} history unreadable now: {str(e)[:120]}"
+        if find_line(old, value):
             return "resolved", f"closed: promise {value[:8]} left {PROMISES_PATH}, verified in its thread"
         return "invalid", f"no open promise {value} in {PROMISES_PATH}"
     if kind == "decision" and not BOARD_REPO:
@@ -1033,14 +1041,29 @@ def token():
         return ""
 
 
-_ETAG = {}  # url -> (etag, body): a 304 answers from here
+_ETAG = {}  # url -> (etag, body): a 304 answers from here (it still spends a call)
 _LIMITED = {"until": 0}  # no API reads before this unix time (the rate limit's reset)
+_API_CALLS = []  # when each API call of the last hour went out
+
+
+class BudgetSpent(OSError):
+    """This hour's API_BUDGET is spent: the read did not go out (callers read it as unknown, not missing)."""
+
+
+def api_budget_left(now=None):
+    now = time.time() if now is None else now
+    _API_CALLS[:] = [t for t in _API_CALLS if now - t < 3600]
+    return API_BUDGET - len(_API_CALLS)
 
 
 def _get(url, accept):
     """GET url: conditional on its last ETag, served from _ETAG on a 304."""
-    if url.startswith(GITHUB_API) and time.time() < _LIMITED["until"]:
-        raise urllib.error.HTTPError(url, 429, "GitHub API rate limited until " + str(_LIMITED["until"]), {}, None)
+    if url.startswith(GITHUB_API):
+        if time.time() < _LIMITED["until"]:
+            raise BudgetSpent(f"GitHub API rate limited until {_LIMITED['until']}")
+        if api_budget_left() <= 0:
+            raise BudgetSpent(f"API budget of {API_BUDGET} calls an hour spent")
+        _API_CALLS.append(time.time())
     headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "promise-watcher-rh"}
     tok = token()
     if tok:
@@ -1274,8 +1297,7 @@ def full_pass(watcher_pk, dry=False):
             log(f"posted in {t[:8]}: {text.splitlines()[0][:200]}")
         except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
             log(f"post in {t[:8]} failed: {str(e)[:200]}")
-    if posted:
-        WAKE.set()  # a pass right away reads these posts back, so the owners' files carry them now, not in 15 minutes
+    # Its own posts never trigger a pass (budget): the next pass reads them back into the owners' files.
     return {"promises": len(world.lines), "threads": len(threads), "posts": len(posts), "waits": len(waits),
             "asks": len(asks),
             "wakes": {r: len(w) for r, w in wakes.items() if w},
@@ -1283,13 +1305,15 @@ def full_pass(watcher_pk, dry=False):
                         for t, evs in threads.items()}}
 
 
-def new_markers(since):
-    """True when a post newer than since in the watched channels (CHANNELS, every channel an open line links and every
-    agent's home channel) starts `blocked:`, `withdrawn:`, `promise:` or `wait:` (then a full pass runs)."""
+def new_markers(since, me=""):
+    """True when a post newer than since in the watched channels (CHANNELS and every channel an open line links), not
+    this watcher's own, starts `blocked:`, `withdrawn:`, `promise:` or `wait:` (then a full pass is due, debounced)."""
     found = False
     for ch in CHANNELS + sorted(_LINE_CHANNELS - set(CHANNELS)):
         try:
             for e in buzz("messages", "get", "--channel", ch, "--since", str(int(since)), "--limit", "200") or []:
+                if me and str(e.get("pubkey") or "").lower() == me:
+                    continue
                 if first_line(e).startswith(("blocked:", "withdrawn:", "promise:", "wait:")):
                     found = True
         except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
@@ -1618,8 +1642,7 @@ def freshness_pass(watcher_pk, dry=False):
         for r, ws in sorted(wakes.items()):
             for x in ws:
                 print(f"would wake {r}: stale {x['thread'][:8]} ({x['ref']})")
-    elif sent or changed:
-        WAKE.set()  # a full pass now writes the owners' files with these
+    # Its own stale and fresh posts never trigger a pass (budget): the next one carries their wakes.
     return {"outputs": len(outputs), "stale": sorted(k for k, v in states.items() if v[0]), "posts": len(posts),
             "problems": len(problems)}
 
@@ -1657,14 +1680,24 @@ class Hook(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def pass_due(now, last_full, pending):
+    """(run a full pass now, still pending): every RECONCILE_S, or for a new marker (pending) once TRIGGER_MIN_S has
+    passed since the last one; a marker inside that window waits for it (debounce), it is never dropped."""
+    if now - last_full >= RECONCILE_S:
+        return True, False
+    if pending and now - last_full >= TRIGGER_MIN_S:
+        return True, False
+    return False, pending
+
+
 def run():
     pk = my_pubkey()
     srv = http.server.ThreadingHTTPServer(("", PORT), Hook)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     log(f"promise-watcher {pk[:8]} on :{PORT}, channels {','.join(c[:8] for c in CHANNELS)}")
-    since, last_full, last_fresh = int(time.time()) - 60, 0, 0
+    since, last_full, last_fresh, pending = int(time.time()) - 60, 0, 0, False
     while True:
-        woke = WAKE.wait(POLL_S)
+        WAKE.wait(POLL_S)
         WAKE.clear()
         now = time.time()
         if now - last_fresh >= FRESHNESS_S:
@@ -1673,21 +1706,15 @@ def run():
                 STATUS["freshness"] = freshness_pass(pk)
             except Exception as e:  # never stops the promise work
                 log(f"freshness pass failed: {type(e).__name__}: {str(e)[:200]}")
-            woke = woke or WAKE.is_set()
-            WAKE.clear()
-        due = woke or now - last_full >= RECONCILE_S
-        if not due:
-            due = new_markers(since - 5)
+        pending = pending or new_markers(since - 5, pk)
         since = int(now)
+        due, pending = pass_due(now, last_full, pending)
         if due:
-            if woke:
-                time.sleep(1)  # let a burst of hooks (a merge sends push and PR events) settle into one pass
-                WAKE.clear()
+            last_full = now  # a failed pass counts too, so a failing read is not retried every POLL_S
             try:
                 STATUS["last"] = full_pass(pk)
                 STATUS["last_pass"] = int(time.time())
-                last_full = now
-            except Exception as e:  # keep serving; the next pass tries again
+            except Exception as e:  # keep serving; the next due pass tries again
                 log(f"pass failed: {type(e).__name__}: {str(e)[:300]}")
 
 

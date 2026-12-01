@@ -53,8 +53,15 @@ spec:
           value: ab32a1ee-7b21-4187-a556-de579d1c6a7a
         - name: CHANNELS  # #staff and #pulpbot-bench
           value: ab32a1ee-7b21-4187-a556-de579d1c6a7a,b161c068-e2bb-4639-9b2b-e55f53cb8c81
-        - name: RECONCILE_S  # anonymous GitHub reads: a full pass every 30 min; new markers are seen within POLL_S
+        # Anonymous GitHub: the API allows 60 calls an hour per egress IP, shared with other tenants, and a 304
+        # counts. A full pass every 30 min; a new marker from someone else brings one forward, at most every 5 min;
+        # at most API_BUDGET API calls in any rolling hour (raw file reads are outside it).
+        - name: RECONCILE_S
           value: '1800'
+        - name: TRIGGER_MIN_S
+          value: '300'
+        - name: API_BUDGET
+          value: '40'
         - name: HOME
           value: /tmp
         readinessProbe:

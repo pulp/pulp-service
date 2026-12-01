@@ -286,5 +286,83 @@ class Anonymous(unittest.TestCase):
             srv.shutdown()
 
 
+class Budget(unittest.TestCase):
+    """Anonymous GitHub: at most API_BUDGET API calls a rolling hour, 304s included; triggered passes debounced."""
+
+    def setUp(self):
+        self.saved = (w.urllib.request.urlopen, w.API_BUDGET)
+        w._API_CALLS.clear()
+        w._ETAG.clear()
+        self.calls = []
+
+        def urlopen(req, timeout=None):
+            self.calls.append(req.full_url)
+            if req.get_header("If-none-match"):
+                raise urllib.error.HTTPError(req.full_url, 304, "not modified", {}, None)
+
+            class Resp:
+                headers = {"ETag": '"e"'}
+
+                def read(self):
+                    return b'{"merged_at": null, "state": "open"}'
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+            return Resp()
+        w.urllib.request.urlopen = urlopen
+        w.API_BUDGET = 5
+
+    def tearDown(self):
+        w.urllib.request.urlopen, w.API_BUDGET = self.saved
+        w._API_CALLS.clear()
+
+    def test_api_calls_stop_at_the_budget_and_refs_read_unknown(self):
+        states = [w.pr_state("pulp/pulp-service", 7) for _ in range(8)]
+        self.assertEqual(states[:5], ["open"] * 5)  # the 304s after the first count too
+        self.assertEqual(states[5:], [None] * 3)  # unknown, never "missing"
+        self.assertEqual(len(self.calls), 5)
+        self.assertEqual(w.ci_state("pulp/pulp-service", "a" * 40), None)
+        self.assertEqual(len(self.calls), 5)
+
+    def test_raw_file_reads_are_outside_the_budget(self):
+        for _ in range(8):
+            w.gh_file("pulp/pulp-service", ".buzz/staff/promises.md")
+        self.assertEqual(len(self.calls), 8)
+        self.assertEqual(w.api_budget_left(), 5)
+
+    def test_the_budget_rolls_over_after_an_hour(self):
+        w._API_CALLS[:] = [w.time.time() - 3601] * 5
+        self.assertEqual(w.pr_state("pulp/pulp-service", 7), "open")
+
+    def test_a_promise_ref_needing_history_past_the_budget_is_unknown(self):
+        world = w.World({}, {}, {}, lines_at=lambda ts: (_ for _ in ()).throw(w.BudgetSpent("spent")))
+        st, why = w.resolve(world, "promise", "a" * 8, "b" * 64, 0)
+        self.assertEqual(st, "unknown")
+
+
+class Debounce(unittest.TestCase):
+    def test_a_triggered_pass_runs_at_most_once_per_trigger_window(self):
+        last = 10_000
+        self.assertEqual(w.pass_due(last + 60, last, True), (False, True))  # held, not dropped
+        self.assertEqual(w.pass_due(last + w.TRIGGER_MIN_S, last, True), (True, False))
+        self.assertEqual(w.pass_due(last + w.TRIGGER_MIN_S, last, False), (False, False))
+        self.assertEqual(w.pass_due(last + w.RECONCILE_S, last, False), (True, False))
+
+    def test_the_watchers_own_posts_never_trigger(self):
+        me, other = "1" * 64, "2" * 64
+        saved, saved_ch = w.buzz, list(w.CHANNELS)
+        w.CHANNELS[:] = [w.STAFF_CHANNEL]
+        try:
+            w.buzz = lambda *a: [{"pubkey": me, "content": "blocked: pr pulp/pulp-service#1"}]
+            self.assertFalse(w.new_markers(0, me))
+            w.buzz = lambda *a: [{"pubkey": other, "content": "wait: pr pulp/pulp-service#1 | then: x"}]
+            self.assertTrue(w.new_markers(0, me))
+        finally:
+            w.buzz, w.CHANNELS[:] = saved, saved_ch
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -24,8 +24,12 @@ here writes to the repository, and pulp/pulp-service is public, so no message co
 
 Credentials: only its own Buzz key and owner tag, from the vault-secret `agent-promise-watcher-rh`
 (app-interface/pulp/stage/agents/agent-promise-watcher-rh, keys `nsec` and `auth-tag`). It holds no GitHub credential:
-pulp/pulp-service is public, so files come from raw.githubusercontent.com and API reads (PR state, CI) are anonymous
-and conditional (ETag), with a full pass every 30 minutes. It never writes to GitHub.
+pulp/pulp-service is public, so files come from raw.githubusercontent.com (outside the API limit) and API reads
+(PR state, CI, commit history) are anonymous. GitHub's anonymous limit is 60 an hour per egress IP, shared with other
+tenants, and a conditional 304 counts against it too, so the watcher spends at most 40 API calls in any rolling hour
+(API_BUDGET); a ref that needs one past that reads as unknown until a later pass. Full passes run every 30 minutes,
+and a new `blocked:`, `withdrawn:`, `promise:` or `wait:` post from someone else brings one forward, at most one every
+5 minutes. Its own posts never trigger a pass. It never writes to GitHub.
 
 Run the tests: `python3 -m unittest discover -s .buzz/images/promise-watcher-rh/tests`.
 Release: tag `promise-watcher-rh-v<x.y.z>`, then pin the digest the build prints in
