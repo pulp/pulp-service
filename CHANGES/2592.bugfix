@@ -1,0 +1,1 @@
+Forward the verified client certificate identity (x-rh-certauth-cn, x-rh-certauth-issuer) from the VPN proxy so entitlement certificate requests over the VPN are authorized by their org identity instead of falling back to the VPN access header.

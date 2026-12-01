@@ -19,7 +19,7 @@ after `sudo -u pulp`; sudo can remove it even with `-E`.
 | `pulp_container/`| [pulp/pulp_container](https://github.com/pulp/pulp_container) | pulp-container | 2.28.0              |
 | `pulp_python/`   | [pulp/pulp_python](https://github.com/pulp/pulp_python)    | pulp-python      | 3.38.0              |
 | `pulp_maven/`    | [pulp/pulp_maven](https://github.com/pulp/pulp_maven)      | pulp-maven       | 0.37.2              |
-| `pulp_rpm/`      | [pulp/pulp_rpm](https://github.com/pulp/pulp_rpm)          | pulp-rpm         | 3.39.0              |
+| `pulp_rpm/`      | [pulp/pulp_rpm](https://github.com/pulp/pulp_rpm)          | pulp-rpm         | 3.39.2              |
 | `storages/`      | [jschneier/django-storages](https://github.com/jschneier/django-storages) | django-storages | 1.14.6 |
 
 Versions are pinned in `pulp_service/requirements.txt`. Django-storages is a
@@ -38,6 +38,27 @@ The custom OCI storage backend (`OCIStorage`, ORAS client, Quay.io blob storage)
 The separate `oci-storage-backup-setup` repository is unaffected.
 
 ## Patches
+
+### 0085 - Batch RepositoryContent inserts in add_content
+
+- **Package:** pulpcore
+- **Files:** `pulpcore/app/models/repository.py`
+- **Description:** `RepositoryVersion.add_content()` materialized one `RepositoryContent` instance per content unit into a single Python list and then called `RepositoryContent.objects.bulk_create()` with no `batch_size`. For a large `base_version` (millions of units, e.g. a ~2M-unit copy) the per-instance list alone consumes several GB of RAM, scaling linearly with repository size, and can trigger an OOM kill of a memory-constrained worker (8 GiB observed). Fix: introduce a module-level `REPOSITORY_CONTENT_BATCH_SIZE = 2000` and construct + insert the `RepositoryContent` rows in fixed-size batches, so peak memory is O(batch) instead of O(len(to_add)). The to-add pks are sorted before batching so concurrent inserts acquire row locks in a consistent order. Delivers the fix for https://github.com/pulp/pulpcore/issues/8374.
+- **Upstream:** not yet submitted (GitHub issue [pulp/pulpcore#8374](https://github.com/pulp/pulpcore/issues/8374) open; PR deferred). The fix + a discriminating unit test are committed on the local pulpcore branch `8374-batch-repository-content`. Drop this patch once a pulpcore release containing the change is pinned.
+
+### 0084 - Fix comps.xml upload 500 for non-superusers
+
+- **Package:** pulp_rpm
+- **Files:** `pulp_rpm/app/viewsets/comps.py`
+- **Description:** `CompsXmlViewSet` is a plain `ViewSet` with no `serializer_class`, but its access policy uses the `has_required_repo_perms_on_upload` condition, which instantiates `view.serializer_class` to validate the request for every non-superuser. That raised `AttributeError` during the permission check, so `POST /rpm/comps/` returned a 500 for any regular user (seen in prod on 2026-11-27 for the `public-copr-stage` domain). Fix: set `serializer_class = CompsXmlSerializer` on the viewset. The condition then validates the payload and checks `rpm.modify_content_rpmrepository` / `rpm.view_rpmrepository` on the target repository, as intended. Note that a non-superuser upload without `repository` now gets a 400 (`Destination upload repository was not provided.`) instead of a 500.
+- **Upstream:** Candidate for a pulp_rpm fix. Drop this patch once a pulp-rpm release with the fix is pinned.
+
+### 0083 - Per-domain DB application_name for Performance Insights
+
+- **Package:** pulpcore
+- **Files:** `pulpcore/app/util.py`, `pulpcore/middleware.py`, `pulpcore/content/authentication.py`, `pulpcore/app/contexts.py`
+- **Description:** Tags each DB connection's `application_name` with `pulp-<proc>:<domain>` (proc ∈ {api, content, worker}) at the four points where the domain becomes known — API middleware (`DomainMiddleware.process_view`), content auth (`validate_domain`), and the sync/async worker task contexts — so RDS Performance Insights can break down `db.load` per tenant via its Top Applications dimension, without touching individual query call sites. The `set_db_application_name` helper truncates the value to the 63-byte Postgres cap (UTF-8 safe) and suppresses DB errors so it never breaks a request, task, management command, or migration. No setting/toggle — the patch's presence is the switch. Delivers PULP-2747.
+- **Upstream:** not yet submitted (tracked for a follow-up pulpcore PR). Drop this patch once a pulpcore release with the change is pinned.
 
 ### 0082 - Retry Redis commands on READONLY after a failover
 
