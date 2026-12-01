@@ -64,7 +64,7 @@ spec:
           value: https://api.enmaas.devshift.net
         - name: CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY
           value: '1'
-        - name: ANTHROPIC_AUTH_TOKEN
+        - name: ANTHROPIC_API_KEY
           valueFrom:
             secretKeyRef:
               name: maas
