@@ -172,6 +172,10 @@ Pulp service: pulp-api | pulp-content | n/a
 Contributing cause: pulp-worker (<task type, domain, task id>) | none found
 Confidence: high | medium | low
 
+Sample path: <raw request path of the traced sample, with a leading slash, exactly as logged>
+Distribution base path: <for /api/pulp-content/<domain>/... paths, the base path after the domain> | n/a
+Error signature: <ExceptionType>: <message> (verbatim from the Pulp traceback) | envoy:<flags>: <details> (nsgw) | unknown (<why, e.g. traceback truncated>)
+
 Trace (one sample request):
 - Akamai   <time UTC>  status=<..> errorcode=<..> turnaround=<..>ms
 - NSGW     <time UTC>  status=<..> flags=<..> details=<..> upstream=<cluster>/<pod-ip or -> duration=<..>ms
@@ -181,6 +185,10 @@ Trace (one sample request):
 
 Why: <one or two sentences tying the evidence to the origin>
 ```
+
+The error signature is used to group one code bug that fails on many paths into a single Jira issue,
+so only report it when the logs show it for this group's own sample: never infer it from another
+group or from a similar-looking error.
 
 Also include the environment, the Sumo Logic time range, and the CloudWatch windows you queried.
 Redact credentials, tokens, `X-RH-IDENTITY` values, and `x-akamai-origin-secret` values if any

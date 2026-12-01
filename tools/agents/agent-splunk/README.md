@@ -22,9 +22,40 @@ client → Akamai (Sumo Logic: _index=rh_akamai) → NSGW Envoy gateway (CloudWa
 Requests are correlated by method, path, and timestamp (± 2 min); the Akamai client IP appears in the
 Envoy `x-forwarded-for` field, and pulp-api correlation IDs link the access line to tracebacks.
 The origin is decided from the Envoy response flags and details (see `skills/trace-requests.md`,
-which is embedded into the system prompt). Jira issues are keyed by error origin, HTTP method, exact HTTP status
-code, and normalized endpoint path (only generated identifiers such as ids, UUIDs, digests and content file paths
-are replaced); an existing issue is reused only when all four match. An unconfirmed origin is keyed as `unknown`.
+which is embedded into the system prompt). An unconfirmed origin is reported as `unknown`.
+
+## Jira deduplication
+
+The model only extracts the raw attributes of each error group (origin, method, status, a sample request path,
+the distribution base path, and the error signature). Whether an issue already exists is decided in Go
+(`jira/errorkey.go`, `jira/errorissue.go`), not by a model-written JQL search:
+
+| Label | Derived from | Groups |
+|---|---|---|
+| `agent-splunk` | always set | every issue the agent creates |
+| `splunk-key-<hash>` | origin + method + exact status + normalized path (ids, UUIDs, digests → placeholders; content file paths → `<file>`; domain and distribution base path literal) | one endpoint |
+| `splunk-sig-<hash>` | origin + error type + normalized message (ids, digests, numbers stripped), e.g. `UnboundLocalError` + `cannot access local variable '_' ...` | one code bug on any number of endpoints |
+
+- `jira_find_error_issue` looks up the open issues carrying either label (plus legacy agent issues whose summary
+  starts with `[origin] [METHOD] [status] <path>:`) and tells the model where to record the occurrence.
+- `jira_record_error_occurrence` comments on a matching issue and adds the key label to it (and the signature label,
+  unless the issue already tracks a different signature), so the next lookup for that path finds it directly. It
+  refuses non-matching, `triaged` and closed issues, and issues outside the `PULP` project.
+- `jira_create_error_issue` builds the summary and the "Issue key" section, sets both labels, and refuses to create
+  an issue when one already matches the key or the signature (including issues created earlier in the same run,
+  which JQL search may not have indexed yet). There is no generic create-issue tool, so every issue the agent
+  creates carries `agent-splunk` and its `splunk-key-<hash>` label.
+- `jira_edit_issue` keeps the `agent-splunk`, `splunk-key-*` and `splunk-sig-*` labels when the model replaces an
+  issue's labels.
+
+Content paths always need the distribution base path, so a distribution and its subdirectories get one key. A lookup
+fails instead of returning a partial result when the search exceeds 1,000 issues. Credentials in error messages
+(auth headers, `key=value` secrets, URL user info, long opaque tokens) are redacted before the message is hashed or
+written into an issue. New issues get the `services` component.
+
+A signature is only used when both the error type and a message are known: a bare type such as `TimeoutError` is too
+generic to group on. To fold an existing issue into the signature grouping, add its `splunk-sig-<hash>` label (shown
+in the "Issue key" section of any issue created with that signature).
 
 CloudWatch is optional: without AWS credentials, the agent still analyzes the Akamai logs but reports the origin as
 `unknown (trace unavailable)`.
