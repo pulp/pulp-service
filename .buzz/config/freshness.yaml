@@ -1,0 +1,4 @@
+# Outputs promise-watcher-rh keeps fresh (.buzz/images/promise-watcher-rh/watcher.py, "Freshness"). Each names its
+# owner role, a max age and one source; a stale one gets a `stale:` post in the owner's home channel. Agents declare
+# their own outputs in their agent.yaml `outputs:`. No liveness block yet: RH transcripts sidecars have no tick port.
+outputs: []

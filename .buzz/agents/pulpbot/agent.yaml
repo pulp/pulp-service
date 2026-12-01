@@ -20,6 +20,10 @@ session_policy: thread
 effort: medium
 model: opus
 relay: wss://buzz-rh.bouterse.casa
+# PulpBot's public key and home channel (#pulpbot-bench), read by promise-watcher-rh: its promise lines, asks and
+# waits are checked against this key, and its stale posts go to this channel.
+pubkey: 849e1ead3d5b32f9867673c57b4780cd4b5c9aa986496a712b5a79f3a1c3aa51
+home_channel: b161c068-e2bb-4639-9b2b-e55f53cb8c81
 # Request driven today: no heartbeat.md ships with this definition. If cos-rh wants
 # periodic work (credential-expiry sweeps, a fleet post), it adds a heartbeat.md as
 # a reviewed change. The interval below is the base default and arms nothing on its
