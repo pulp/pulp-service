@@ -1,0 +1,80 @@
+# merge-bot-rh: merges the Pulp team's Buzz agent pull requests in pulp/pulp-service by code (.buzz/images/merge-bot-rh).
+# Maintained by hand. Replicas stay 0 until the vault-secret agent-merge-bot-rh is in the namespace and the image
+# below is pinned by its registry digest (ghcr.io/pulp/merge-bot-rh@sha256:...), never a tag; a test enforces that.
+# It shares the hosted-pulp-bot GitHub token with cos-rh and PulpBot (Brian, 2026-12-01), mounted read only, so it is
+# automation and an audit trail, not a fence: see .buzz/images/merge-bot-rh/README.md.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: merge-bot-rh
+  labels:
+    app: merge-bot-rh
+  annotations:
+    qontract.recycle: 'true'
+spec:
+  replicas: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: merge-bot-rh
+  template:
+    metadata:
+      labels:
+        app: merge-bot-rh
+    spec:
+      serviceAccountName: default
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: merge-bot
+        image: ghcr.io/pulp/merge-bot-rh:v0.1.0
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        env:
+        - name: REPO
+          value: pulp/pulp-service
+        - name: BUZZ_RELAY_URL
+          value: wss://buzz-rh.bouterse.casa
+        - name: GITHUB_TOKEN_FILE
+          value: /run/secrets/github/token
+        - name: WORK_DIR
+          value: /state/merge-bot-rh
+        - name: HOME
+          value: /state
+        - name: POLL_S
+          value: '60'
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        volumeMounts:
+        - name: state
+          mountPath: /state
+        - name: agent-secret
+          mountPath: /run/secrets/agent
+          readOnly: true
+        - name: github-token
+          mountPath: /run/secrets/github
+          readOnly: true
+      volumes:
+      - name: state
+        emptyDir: {}
+      - name: agent-secret
+        secret:
+          secretName: agent-merge-bot-rh
+          defaultMode: 0440
+      - name: github-token
+        secret:
+          secretName: github-cos-rh
+          defaultMode: 0440

@@ -1,0 +1,45 @@
+# merge-bot-rh's change types for the Buzz paths in pulp/pulp-service. Each changed path takes the first type whose
+# paths match. A type merges when a review line from one of its roles is in RH #staff for the pull request's head
+# sha, from a role other than the author's and not below it on the org chart; or with no line when the author's role
+# is in author_alone. authors, when set, limits who may open a pull request touching the type at all. A path no type
+# matches is never merged. Paths outside the Buzz paths are not the bot's business.
+# Author roles come from GitHub logins (roster.yaml login_roles): bmbouter is brians-claude, hosted-pulp-bot is pulpbot.
+# Review line: `review: pulp/pulp-service#<n> <40 hex head sha> approve`.
+people: &people [brian, dkliban, ddebrito]
+approvers: &approvers [brians-claude, brian, dkliban, ddebrito]
+types:
+# Enforcement: the bot, its config, the org chart, its build and deploy, and the auditor that checks everyone. Only
+# Brian's Claude (the bmbouter login) may author it, and only a person may approve it.
+- name: enforcement
+  paths: [.buzz/config/**, .buzz/images/merge-bot-rh/**, deploy/buzz-agents/merge-bot-rh-*,
+          .github/workflows/build-buzz-merge-bot-rh.yml,
+          .buzz/agents/auditor-rh/**, .buzz/images/buzz-agent-auditor-rh/**, deploy/buzz-agents/auditor-rh-*,
+          .github/workflows/build-buzz-agent-auditor-rh.yml]
+  authors: [brians-claude]
+  review: {roles: *people}
+# Trust and credentials: who an agent answers to, its keys and owner tags.
+- name: trust
+  paths: [.buzz/agents/*/agent.yaml, .buzz/agents/*/auth-tag, .buzz/agents/*/mcp.json,
+          .buzz/images/agent-base/definition-env]
+  review: {roles: *approvers}
+# Images, their builds and the deployments.
+- name: images
+  paths: [.buzz/images/**, .github/workflows/build-buzz-*]
+  review: {roles: *approvers}
+- name: deploy
+  paths: [deploy/buzz-agents/**, deploy/buzz-agents*]
+  review: {roles: *approvers}
+# Promises and staff state: a line until promise automation lands.
+- name: staff
+  paths: [.buzz/staff/**]
+  review: {roles: *approvers}
+# Agent definitions cos-rh owns: charters, heartbeats, skills and benchmarks. A pull request from the shared
+# hosted-pulp-bot login needs a line from Brian's Claude or a person; Brian's Claude and the people merge their own.
+- name: definition
+  paths: [.buzz/agents/**, .buzz/benchmarks/**]
+  review: {roles: *approvers}
+  author_alone: *approvers
+- name: docs
+  paths: [.buzz/*.md, .buzz/**/README.md]
+  review: {roles: *approvers}
+  author_alone: *approvers

@@ -1,0 +1,22 @@
+name: Test merge-bot-rh
+on:
+  pull_request:
+    paths:
+      - '.buzz/images/merge-bot-rh/**'
+      - '.buzz/config/merge-bot/**'
+      - '.buzz/config/org-chart.yaml'
+      - 'deploy/buzz-agents/merge-bot-rh-deployment.yaml'
+      - '.github/workflows/build-buzz-merge-bot-rh.yml'
+      - '.github/workflows/test-buzz-merge-bot-rh.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Test
+        run: |
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+          python3 -m unittest discover -s .buzz/images/merge-bot-rh/tests
