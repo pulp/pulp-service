@@ -17,6 +17,16 @@ mention_pubkeys holds the decider. promise-watcher reads that post: it re-mentio
 waited 4 hours (Dennis and Decko: 24 hours; Brian: never) with no answer from them in the thread, escalates an ask
 to an agent or Brian's Claude one level up the org chart at 24 hours (never to a person), and wakes you (a `Wake:` line on your heartbeat) once the answer is there. To wait on the answer, block a
 promise with `blocked: ask <event id>` or register `wait-for --for "ask <event id>" --then "<next step>"`. `--to-key` with `--to-name` asks another agent, by the key and the display name its owner gave.
+An ask to Brian never mentions him (nothing on the RH relay mentions Brian): `--to brian` posts at the top level of
+RH #staff, wherever --channel and --reply-to point, as
+
+    Waiting on Brian: <first line>
+    for: <channel uuid>/<thread root id>
+
+    <detail>
+
+with no mention, and checks the relay recorded none. The team reads #staff; promise-watcher never reminds or
+escalates it.
 It prints the event id and exits 0; on any failure it prints why and exits 1, and you must say so in your reply rather
 than treat the ask as made. Exit 2 is a usage error.
 """
@@ -33,6 +43,8 @@ DECIDERS = {  # role: (name in the post, pubkey)
     "cos-rh": ("cos-rh", "6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d"),
 }
 MENTION = {"brian": "Brian Bouterse"}  # the display name a mention shows, where it differs from the post's name
+STAFF = "ab32a1ee-7b21-4187-a556-de579d1c6a7a"  # RH #staff: where an ask to Brian goes, unmentioned
+UNMENTIONED = ("brian",)
 UUID = re.compile(r"\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 HEX64 = re.compile(r"\A[0-9a-f]{64}\Z")
 NAME = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9 '._-]{0,39}\Z")  # no ":" (it ends the name) and no "@"
@@ -78,7 +90,7 @@ def parse(argv):
     return opts, name, shown, key
 
 
-def compose(text, name, shown):
+def compose(text, name, shown, about=None):
     lines = text.strip("\n").split("\n")
     first, rest = lines[0].strip(), "\n".join(lines[1:]).strip("\n")
     if not first:
@@ -87,15 +99,23 @@ def compose(text, name, shown):
         usage("write the ask itself; ask adds the Waiting on prefix")
     if len(first) > FIRST_MAX:
         usage(f"the first line is {len(first)} characters; keep the decision to {FIRST_MAX} and put the rest below it")
-    head = f"@{shown} Waiting on {name}: " + first
+    if about:  # unmentioned, linking the thread it belongs to
+        head = f"Waiting on {name}: {first}\nfor: {about}"
+    else:
+        head = f"@{shown} Waiting on {name}: " + first
     return head + ("\n\n" + rest if rest else "") + "\n"
 
 
 def main():
     opts, name, shown, key = parse(sys.argv[1:])
-    content = compose(sys.stdin.read(), name, shown)
-    cmd = ["buzz", "messages", "send", "--channel", opts["--channel"], "--reply-to", opts["--reply-to"],
-           "--mention", key, "--content", "-"]
+    quiet = opts.get("--to") in UNMENTIONED
+    if quiet:
+        content = compose(sys.stdin.read(), name, shown, about=f"{opts['--channel']}/{opts['--reply-to']}")
+        cmd = ["buzz", "messages", "send", "--channel", STAFF, "--content", "-"]
+    else:
+        content = compose(sys.stdin.read(), name, shown)
+        cmd = ["buzz", "messages", "send", "--channel", opts["--channel"], "--reply-to", opts["--reply-to"],
+               "--mention", key, "--content", "-"]
     try:
         p = subprocess.run(cmd, input=content, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -108,6 +128,13 @@ def main():
     if p.returncode != 0 or not isinstance(res, dict) or res.get("accepted") is not True:
         print(f"ask: the send failed (exit {p.returncode}): {(p.stdout + p.stderr).strip()[:500]}")
         sys.exit(1)
+    if quiet:
+        if res.get("mention_pubkeys"):
+            print(f"ask: posted {res.get('event_id')} with a mention it must not carry; delete it and tell the person")
+            sys.exit(1)
+        print(f"ask: asked {name} in #staff, unmentioned, in {res.get('event_id')}; wait on it with "
+              f"`ask {res.get('event_id')}`")
+        return
     if key not in (res.get("mention_pubkeys") or []):
         print(f"ask: posted {res.get('event_id')} but it does not mention {name} (not a member of this channel?); "
               f"delete it and tell the person")

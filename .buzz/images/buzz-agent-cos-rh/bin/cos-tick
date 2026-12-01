@@ -12,6 +12,9 @@ Claude. It never mentions a person (Brian, Dennis, Decko). A step whose target i
 (the reply then carries no mention); Brian's Claude is mentioned. Its own replies are the state: each step is posted
 once per stall, and a post from the owner ends the stall.
 
+Every event it acts on is checked (BIP340 signature and id): the owner's posts, blocks and withdrawals, a verified
+from above, promise-watcher-rh's unblocks and its own stalled replies. One that does not check counts for nothing.
+
 Blocked: a `blocked: <ref>` from the owner or a role above it that promise-watcher-rh (PROMISE_WATCHER_KEY) has not
 answered with `unblocked: <ref>` or `ignored: <its id8>`, and that the owner or a role above has not withdrawn with
 `withdrawn: <ref>`. A time wait (`blocked: until <time> <reason>`) blocks until its time, and the watcher's unblock of
@@ -25,6 +28,7 @@ once an hour for the same failure, and never stops the rest.
   GATE_NOW=<unix>     tests only: the current time
 """
 import calendar
+import hashlib
 import json
 import os
 import re
@@ -129,14 +133,90 @@ def below_cos(org, role):
     return role == COS or COS in above(org, role)
 
 
+# ---------- Signatures (BIP340, verify only; the same arithmetic as merge-bot-rh and promise-watcher-rh) ----------
+
+_P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
+_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+_G = (0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798,
+      0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8)
+
+
+def _add(p1, p2):
+    if p1 is None:
+        return p2
+    if p2 is None:
+        return p1
+    if p1[0] == p2[0] and p1[1] != p2[1]:
+        return None
+    if p1 == p2:
+        lam = (3 * p1[0] * p1[0] * pow(2 * p1[1], _P - 2, _P)) % _P
+    else:
+        lam = ((p2[1] - p1[1]) * pow(p2[0] - p1[0], _P - 2, _P)) % _P
+    x = (lam * lam - p1[0] - p2[0]) % _P
+    return (x, (lam * (p1[0] - x) - p1[1]) % _P)
+
+
+def _mul(p, k):
+    r = None
+    for i in range(256):
+        if (k >> i) & 1:
+            r = _add(r, p)
+        p = _add(p, p)
+    return r
+
+
+def _lift_x(x):
+    if x >= _P:
+        return None
+    y_sq = (pow(x, 3, _P) + 7) % _P
+    y = pow(y_sq, (_P + 1) // 4, _P)
+    if pow(y, 2, _P) != y_sq:
+        return None
+    return (x, y if y % 2 == 0 else _P - y)
+
+
+def _tagged(tag, msg):
+    t = hashlib.sha256(tag.encode()).digest()
+    return hashlib.sha256(t + t + msg).digest()
+
+
+def schnorr_verify(msg, pubkey, sig):
+    if len(msg) != 32 or len(pubkey) != 32 or len(sig) != 64:
+        return False
+    p = _lift_x(int.from_bytes(pubkey, "big"))
+    r, s = int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")
+    if p is None or r >= _P or s >= _N:
+        return False
+    e = int.from_bytes(_tagged("BIP0340/challenge", sig[:32] + pubkey + msg), "big") % _N
+    big_r = _add(_mul(_G, s), _mul(p, _N - e))
+    return big_r is not None and big_r[1] % 2 == 0 and big_r[0] == r
+
+
+def event_id(ev):
+    ser = json.dumps([0, ev["pubkey"], ev["created_at"], ev["kind"], ev["tags"], ev["content"]],
+                     separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(ser.encode()).hexdigest()
+
+
+def verify_event(ev):
+    try:
+        eid = event_id(ev)
+        return eid == ev.get("id") and schnorr_verify(bytes.fromhex(eid), bytes.fromhex(ev["pubkey"]), bytes.fromhex(ev["sig"]))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 # ---------- deciding ----------
 
-def blocked(thread, owner_keys, now):
+def blocked(thread, owner_keys, now, valid=None):
     """True while an unanswered `blocked:` from the owner or above holds; and the time of the watcher's last unblock
     that counts as movement (not of an until)."""
+    valid = valid or verify_event
     open_refs, last_unblock = {}, 0
     for ev in sorted(thread, key=at):
         line, pk = first_line(ev), str(ev.get("pubkey") or "").lower()
+        if (pk in owner_keys or (WATCHER and pk == WATCHER)) and not valid(ev):
+            continue  # a block, withdrawal or unblock whose signature does not check counts for nothing
         if pk in owner_keys and line.startswith("blocked: "):
             ref = line[len("blocked: "):].strip()
             m = UNTIL.match(ref)
@@ -166,9 +246,10 @@ def _utc(t):
     return calendar.timegm(time.strptime(t, "%Y-%m-%dT%H:%MZ"))
 
 
-def plan(org, lines, threads, me, now):
+def plan(org, lines, threads, me, now, valid=None):
     """[(line, step target role or None, stalled hours, the step's index)] for each stalled line whose next step is
     due; target None means the chain is done (nothing to post, no brief)."""
+    valid = valid or verify_event
     out = []
     for ln in lines:
         owner, root = ln["owner"], ln["root"]
@@ -183,20 +264,20 @@ def plan(org, lines, threads, me, now):
         ups = above(org, owner)
         up_keys = {org[r][0] for r in ups if org[r][0]}
         if any(str(e.get("pubkey") or "").lower() in up_keys and VERIFIED.match(str(e.get("content") or ""))
-               for e in thread):
+               and valid(e) for e in thread):
             continue  # verified: its removal is due, not a nudge
-        is_blocked, last_unblock = blocked(thread, {okey} | up_keys, now)
+        is_blocked, last_unblock = blocked(thread, {okey} | up_keys, now, valid)
         if is_blocked:
             continue
         root_ev = next((e for e in thread if e.get("id") == root), None)
-        moved = max([at(root_ev) if root_ev else 0, last_unblock] +
-                    [at(e) for e in thread if str(e.get("pubkey") or "").lower() == okey])
+        moved = max([at(root_ev) if root_ev and valid(root_ev) else 0, last_unblock] +
+                    [at(e) for e in thread if str(e.get("pubkey") or "").lower() == okey and valid(e)])
         if not moved or now - moved < STALL_H * 3600:
             continue
         chain = [r for r in ups if r not in PEOPLE and r != owner]
         chain = chain[:chain.index("brians-claude") + 1] if "brians-claude" in chain else chain
         steps = sum(1 for e in thread if str(e.get("pubkey") or "").lower() == me and at(e) > moved
-                    and STALLED.match(first_line(e)) and STALLED.match(first_line(e)).group(1) == owner)
+                    and STALLED.match(first_line(e)) and STALLED.match(first_line(e)).group(1) == owner and valid(e))
         if steps >= len(chain):
             continue
         if now < moved + STALL_H * 3600 + steps * STEP_S:

@@ -1,5 +1,4 @@
 From 793499e61a4cf72b105778056058a0c2acf9f3f3 Mon Sep 17 00:00:00 2001
-From: "GM (AI agent)" <gm@agents.bouterse.casa>
 Date: Thu, 22 Oct 2026 01:32:10 +0000
 Subject: [PATCH 1/2] feat(buzz-acp): add --heartbeat-gate to skip idle
  heartbeat turns
@@ -26,7 +25,6 @@ buzz_acp_heartbeat_gate_skips_total and
 buzz_acp_heartbeat_wakes_total{reason="output|error|timeout"}, using a
 minimal tokio TcpListener responder (no new dependencies).
 
-Signed-off-by: GM (AI agent) <gm@agents.bouterse.casa>
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  crates/buzz-acp/README.md             |  15 +
@@ -1212,7 +1210,6 @@ index ac387817f..7a44d07ca 100644
 
 
 From 2760f2a7db1147775f0f62c726ba4c733001b8a6 Mon Sep 17 00:00:00 2001
-From: "GM (AI agent)" <gm@agents.bouterse.casa>
 Date: Thu, 22 Oct 2026 01:58:01 +0000
 Subject: [PATCH 2/2] fix(buzz-acp): tighten heartbeat gate cleanup, session
  close, and metrics
@@ -1235,7 +1232,6 @@ Address review findings on the heartbeat gate:
 - Add buzz_acp_heartbeat_gate_wakes_dropped_total.
 - Neutralize `</heartbeat-gate-brief` (any ASCII case) inside gate output.
 
-Signed-off-by: GM (AI agent) <gm@agents.bouterse.casa>
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  crates/buzz-acp/README.md             |   8 +-

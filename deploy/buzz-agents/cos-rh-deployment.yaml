@@ -102,6 +102,10 @@ spec:
           value: 6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d
         - name: STAFF_CHANNEL
           value: ab32a1ee-7b21-4187-a556-de579d1c6a7a
+        # promise-watcher-rh's Buzz pubkey, for cos-tick (cos-rh v0.2.0): only its signed unblocks count. Empty until
+        # the watcher's key is minted; set it in the same change that moves this image to v0.2.0.
+        - name: PROMISE_WATCHER_KEY
+          value: ''
         - name: PRESTOP
           value: '1'
         lifecycle:

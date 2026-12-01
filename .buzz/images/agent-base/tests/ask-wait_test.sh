@@ -26,9 +26,14 @@ check "ask the CoS: exit 0, prints the event" '[ "$rc" = 0 ] && [[ "$out" == "as
 check "ask: first line" '[ "$(head -1 "$D/stdin")" = "@cos-rh Waiting on cos-rh: Bench PulpBot again?" ]'
 check "ask: detail after a blank line, mention and thread" '[ "$(sed -n 3p "$D/stdin")" = "It has 12 items." ] && grep -qx "$COS" "$D/args" && grep -qx "$ROOT" "$D/args"'
 
+export FAKE_RESULT="$(res)"
+ask 'Ship it?\nThe bench is green.\n' --to brian --channel $CH --reply-to $ROOT
+check "ask Brian: exit 0" '[ "$rc" = 0 ] && [[ "$out" == "ask: asked Brian in #staff, unmentioned"* ]]'
+check "ask Brian: top level in RH #staff, linking the thread" '[ "$(head -2 "$D/stdin")" = "$(printf "Waiting on Brian: Ship it?\nfor: $CH/$ROOT")" ] && [ "$(sed -n 4p "$D/stdin")" = "The bench is green." ] && grep -qx ab32a1ee-7b21-4187-a556-de579d1c6a7a "$D/args" && ! grep -qx -- "--reply-to" "$D/args"'
+check "ask Brian: never a mention" '! grep -qx -- "--mention" "$D/args" && ! grep -q "763c8708" "$D/args" && ! grep -q "@Brian" "$D/stdin"'
 export FAKE_RESULT="$(res 763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1)"
 ask 'Ship it?\n' --to brian --channel $CH --reply-to $ROOT
-check "ask Brian" '[ "$rc" = 0 ] && [ "$(cat "$D/stdin")" = "@Brian Bouterse Waiting on Brian: Ship it?" ]'
+check "ask Brian: a recorded mention fails" '[ "$rc" = 1 ] && [[ "$out" == *"must not carry"* ]]'
 
 export FAKE_RESULT="$(res $DENNIS)"
 ask 'Which release?\n' --to dkliban --channel $CH --reply-to $ROOT
