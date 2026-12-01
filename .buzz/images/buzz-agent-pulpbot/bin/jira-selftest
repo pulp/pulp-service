@@ -103,18 +103,27 @@ def main():
             fail(2, f"initialize failed: {init['error']}")
         send("notifications/initialized", {}, notify=True)
 
-        # discover the Jira search tool rather than hard-coding its name, so a future
-        # mcp-atlassian rename does not silently break the self-test.
+        # Pick the JQL search tool. Matching on "search" and "jira" in the name is not
+        # enough: mcp-atlassian 0.23 lists jira_search_assignable_users (which takes
+        # query, not jql) before jira_search, and the self-test called it and failed.
+        # Prefer jira_search by name; if a future release renames it, fall back to the
+        # one tool whose input schema requires jql.
         rid = send("tools/list")
-        tools = read_reply(rid)
-        names = [t.get("name", "") for t in tools.get("result", {}).get("tools", [])]
-        search_tool = next(
-            (n for n in names if "search" in n.lower() and "jira" in n.lower()), None
-        )
+        tools = read_reply(rid).get("result", {}).get("tools", [])
+        names = [t.get("name", "") for t in tools]
+        if "jira_search" in names:
+            search_tool = "jira_search"
+        else:
+            search_tool = next(
+                (
+                    t.get("name")
+                    for t in tools
+                    if "jql" in (t.get("inputSchema", {}).get("required") or [])
+                ),
+                None,
+            )
         if not search_tool:
-            search_tool = "jira_search" if "jira_search" in names else None
-        if not search_tool:
-            fail(2, f"no Jira search tool registered; tools seen: {names}")
+            fail(2, f"no Jira JQL search tool registered; tools seen: {names}")
 
         rid = send(
             "tools/call",

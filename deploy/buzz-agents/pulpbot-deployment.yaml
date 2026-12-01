@@ -1,5 +1,6 @@
-# Rendered from deploy/buzz-agents.yaml by gm-rh. Do not edit by hand;
-# change the template or the per-agent values and re-render.
+# Maintained by hand since gm-rh's retirement (2026-11-30): gm-rh rendered this from deploy/buzz-agents.yaml,
+# but PulpBot now runs on the EnMaaS gateway, which that template does not describe. Edit this file directly;
+# do not re-render it from the template.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
