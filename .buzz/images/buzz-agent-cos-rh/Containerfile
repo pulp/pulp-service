@@ -7,6 +7,10 @@
 # definition at .buzz/agents/cos-rh/, so a charter or heartbeat edit is a push,
 # not an image rebuild. Built by pulp-service CI to ghcr.io/pulp/buzz-agent-cos-rh.
 #
+# cos-tick (v0.2.0, RH parity phase C) is cos-rh's heartbeat gate (agent.yaml heartbeat_gate): stall escalation of
+# promises by code. agent-entrypoint runs it, then promise-check, only on a buzz-acp with --heartbeat-gate; the FROM
+# moves to the buzz-agent-base build that carries promise-check and sprig-rh once their tags are built and pinned.
+#
 # The patched base: buzz-agent-base v0.2.1 carries the heartbeat
 # (patches/agent-base-heartbeat.diff), tzdata, the mcp.json fix (no /dev/fd) and
 # the empty-channels fix, so cos-rh's heartbeat arms. Bump the tag and digest
@@ -25,7 +29,7 @@ RUN chmod 0755 /usr/local/bin/agent-alive-touch /usr/local/bin/agent-prestop \
       /usr/local/bin/agent-register /usr/local/bin/agent-restart-back \
       /usr/local/bin/agent-restart-floor /usr/local/bin/agent-restart-stuck \
       /usr/local/bin/staff-bench /usr/local/bin/cos-pending /usr/local/bin/staff-entrypoint /usr/local/bin/boot-resume \
-      /usr/local/bin/github-api \
+      /usr/local/bin/github-api /usr/local/bin/cos-tick \
  && chmod 0644 /opt/agent/approval-check.env /opt/agent/boot-resume.md \
  && chmod -R go-w /opt/agent
 USER 1000

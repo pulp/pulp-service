@@ -1,0 +1,27 @@
+name: Build sprig-rh
+on:
+  push:
+    tags: ['sprig-rh-v*']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Log in to ghcr.io
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Build (buzz-acp's own tests gate the image)
+        run: |
+          TAG="${GITHUB_REF_NAME#sprig-rh-}"
+          [ "${{ github.event_name }}" = "workflow_dispatch" ] && TAG="dev-${GITHUB_SHA::12}"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          podman build -t "ghcr.io/${{ github.repository_owner }}/sprig-rh:$TAG" .buzz/images/sprig-rh
+      - name: Push
+        run: |
+          podman push --digestfile /tmp/digest "ghcr.io/${{ github.repository_owner }}/sprig-rh:$TAG"
+          echo "IMAGE ghcr.io/${{ github.repository_owner }}/sprig-rh:$TAG@$(cat /tmp/digest)" | tee -a "$GITHUB_STEP_SUMMARY"

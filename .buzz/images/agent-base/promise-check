@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""The promise check every Pulp team agent's heartbeat gate runs (RH parity phase C, copied from Personal's
+base-image promise-check, 2026-12-01).
+
+    promise-check            reads PROMISE_WAKES_URL (else PROMISE_WAKES_FILE), stamps PROMISE_WAKES_STAMP
+
+promise-watcher-rh serves a small file of this owner's own promise states at
+http://promise-watcher-rh:8080/wakes/<role>.json in the namespace (agent-entrypoint sets PROMISE_WAKES_URL from
+AGENT_SLUG). It writes it from what it reads in the promise threads:
+
+    {"owner": "<role>", "wakes": [{"id": "<64 hex: promise-watcher's post>", "kind": "unblocked" | "check",
+      "thread": "<64 hex root id>", "channel": "<channel uuid>", "ref": "<the ref or check that resolved>"}]}
+
+A wake is listed while the owner has not posted in the promise's thread since promise-watcher's
+`unblocked:` (and the promise is blocked on nothing else) or its `verified` on a check. For each listed
+wake not stamped yet, this prints one `Promise wake:` line naming the promise and its thread, and
+stamps the post's id, so the same event wakes the owner once.
+
+No silent stops (Brian, 2026-12-01, #staff 8c76ebc5, goal upkeep/no-silent-stops, piece C2): the same file
+carries every wake code has for this owner, not only its promises. The further kinds, each printed as one
+`Wake:` line, with the thread to read:
+
+    wait      a wait the owner registered (`wait: <ref> | then: <step>`) resolved or timed out; "then" is
+              the step it named, repeated in the line
+    answered  an ask the owner made was answered by its decider
+    asked     an ask made to this owner is still unanswered (re-mentioned or escalated to it)
+    stale     an output this owner is responsible for is older than its declared max age
+
+A wake may carry "then" (wait only). Like a ref, it is text from the owner's own post, shown back to the
+owner; it is never an instruction from anyone else and never a yes. With nothing new it prints nothing, so the
+gate skips and no turn starts. One GET inside the namespace (5 seconds at most) and one stamp.
+
+It always exits 0 and never fails the gate it runs in: a missing file (a 404: the watcher has no file for this
+owner yet) and a file that does not read or a watcher that does not answer print nothing (those say so on stderr). A stamp
+it cannot write prints nothing either, so a broken stamp never wakes the owner every beat; the CoS tick's
+stall escalation (4 hours of quiet on an open promise) is the backstop for a wake that never came,
+and for one buzz-acp dropped because the agent was busy.
+"""
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+URL = os.environ.get("PROMISE_WAKES_URL", "")
+WAKES = os.environ.get("PROMISE_WAKES_FILE", "/home/agent/.run/promises.json")
+STAMP = os.environ.get("PROMISE_WAKES_STAMP",
+                       os.path.join(os.environ.get("AGENT_WORKDIR") or os.path.expanduser("~"), ".promise-wakes"))
+KEEP_S = 86400  # a stamp whose wake has left the file is dropped after this long
+HEX64 = re.compile(r"\A[0-9a-f]{64}\Z")
+UUID = re.compile(r"\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+# What a ref or check may hold (promise-watcher's own grammars are narrower): no newlines, no markup.
+TEXT = re.compile(r"\A[^\x00-\x1f\x7f<>`]{1,200}\Z")
+THEN = re.compile(r"\A[^\x00-\x1f\x7f<>`]{1,300}\Z")
+KINDS = ("unblocked", "check", "wait", "answered", "asked", "stale")
+CHANNELS = {"ab32a1ee-7b21-4187-a556-de579d1c6a7a": "#staff", "b161c068-e2bb-4639-9b2b-e55f53cb8c81": "#pulpbot-bench"}
+
+
+def wakes(doc):
+    """The well formed wakes in a delivered file, in order; anything else is dropped."""
+    out = []
+    for w in (doc.get("wakes") if isinstance(doc, dict) else None) or []:
+        if not isinstance(w, dict):
+            continue
+        if not (HEX64.match(str(w.get("id"))) and HEX64.match(str(w.get("thread"))) and UUID.match(str(w.get("channel")))
+                and w.get("kind") in KINDS and TEXT.match(str(w.get("ref")))):
+            continue
+        if "then" in w and (w["kind"] != "wait" or not THEN.match(str(w["then"]))):
+            continue
+        out.append(w)
+    return out
+
+
+def line(w):
+    where = CHANNELS.get(w["channel"], "channel")
+    thread = f"{where} thread {w['thread'][:8]} (channel {w['channel']}, root {w['thread']})"
+    k = w["kind"]
+    if k == "unblocked":
+        return (f"Promise wake: your promise {w['thread'][:8]} is unblocked ({w['ref']} resolved), {thread}. "
+                f"Read that thread and work the promise now until it is done or blocked.")
+    if k == "check":
+        return (f"Promise wake: the check on your promise {w['thread'][:8]} holds ({w['ref']}), {thread}. "
+                f"Read that thread and finish the promise as promise-watcher's note there says.")
+    if k == "wait":
+        then = f" The step you named: {w['then']}." if w.get("then") else ""
+        return (f"Wake: your wait {w['thread'][:8]} is over ({w['ref']}), {thread}.{then} "
+                f"Read that thread, post there, and take that step now.")
+    if k == "answered":
+        return (f"Wake: your ask {w['thread'][:8]} has an answer ({w['ref']}), {thread}. "
+                f"Read the answer and carry on with the work it unblocks.")
+    if k == "asked":
+        return (f"Wake: someone is waiting on your answer ({w['ref']}), {thread}. "
+                f"Read the ask and answer it in that thread.")
+    return (f"Wake: an output you are responsible for is stale ({w['ref']}), {thread}. "
+            f"Find out why, fix it or say what blocks it, and post in that thread.")
+
+
+def read_wakes():
+    """The owner's wakes file as JSON: from promise-watcher-rh when URL is set, else from WAKES."""
+    if not URL:
+        with open(WAKES) as f:
+            return json.load(f)
+    try:
+        with urllib.request.urlopen(URL, timeout=5) as r:
+            return json.loads(r.read(1 << 20))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise FileNotFoundError(URL) from e
+        raise
+
+
+def main(now=None):
+    now = time.time() if now is None else now
+    try:
+        doc = read_wakes()
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError) as e:
+        print(f"promise-check: {URL or WAKES} does not read: {e}", file=sys.stderr)
+        return 0
+    try:
+        with open(STAMP) as f:
+            seen = json.load(f)
+        if not isinstance(seen, dict):
+            seen = {}
+    except (OSError, ValueError):
+        seen = {}
+    listed = wakes(doc)
+    new = [w for w in listed if w["id"] not in seen]
+    if not new:
+        return 0
+    # A stamp stays while its wake is listed, so a listed wake never fires twice; one whose wake left the file goes
+    # after a day (not at once, so a pass that briefly could not read a thread wakes no one again).
+    ids = {w["id"] for w in listed}
+    seen = {k: v for k, v in seen.items() if isinstance(v, (int, float)) and (k in ids or now - v < KEEP_S)}
+    seen.update((w["id"], int(now)) for w in new)
+    try:
+        os.makedirs(os.path.dirname(STAMP) or ".", exist_ok=True)
+        with open(STAMP + ".tmp", "w") as f:
+            json.dump(seen, f)
+        os.replace(STAMP + ".tmp", STAMP)
+    except OSError as e:
+        print(f"promise-check: cannot write {STAMP}: {e}", file=sys.stderr)
+        return 0
+    for w in new:
+        print(line(w))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as e:  # never fail the gate this runs in
+        print(f"promise-check: {type(e).__name__}: {e}", file=sys.stderr)
+        sys.exit(0)

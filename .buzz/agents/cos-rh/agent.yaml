@@ -17,6 +17,9 @@ effort: medium
 model: opus
 relay: wss://buzz-rh.bouterse.casa
 heartbeat_interval: 3600
+# The heartbeat gate (bin/cos-tick in the image): stall escalation by code, then agent-entrypoint's promise-check for
+# promise-watcher-rh's wakes. It prints a Routine line every hour, so heartbeat.md still runs each beat.
+heartbeat_gate: cos-tick
 respond_to: allowlist
 # The Pulp team (equals), Brian's Claude's RH key, and the agent cos-rh manages.
 # A change here is a reviewed pulp-service PR.

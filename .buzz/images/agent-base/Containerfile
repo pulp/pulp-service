@@ -11,7 +11,13 @@ RUN apk add --no-cache nodejs npm git bash jq curl ca-certificates python3 py3-y
 COPY agent-entrypoint /usr/local/bin/agent-entrypoint
 COPY definition-env /usr/local/bin/definition-env
 COPY agent-stop-hold /usr/local/bin/agent-stop-hold
+# No silent stops (RH parity phases C and E1): ask and wait-for post what promise-watcher-rh reads, promise-check is
+# the heartbeat gate's check, and promise-heartbeat.md the prompt of a check-only heartbeat.
+COPY ask wait-for promise-check /usr/local/bin/
+COPY promise-heartbeat.md /opt/agent/promise-heartbeat.md
 RUN chmod 755 /usr/local/bin/agent-entrypoint /usr/local/bin/definition-env /usr/local/bin/agent-stop-hold \
+      /usr/local/bin/ask /usr/local/bin/wait-for /usr/local/bin/promise-check \
+ && chmod 644 /opt/agent/promise-heartbeat.md \
  && mkdir -p /home/agent /state \
  && chgrp -R 0 /home/agent /state && chmod -R g=u /home/agent /state
 ENV HOME=/home/agent

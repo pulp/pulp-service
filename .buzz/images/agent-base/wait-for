@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""wait-for: a wait that outlives your session (RH parity phase E1, copied from Personal's base-image wait-for,
+2026-12-01). Never wait inside a session (a sleep loop, a background watcher): it dies with the session. Register the
+wait with this and end your turn.
+
+    wait-for --channel <your home channel uuid, or #staff for cos-rh> --for "<ref>" --then "<next step>" [--about <channel uuid>/<thread root id>]
+
+It posts, at the top level of your home channel,
+
+    wait: <ref> | then: <next step>
+    for: <channel uuid>/<thread root id>          (with --about: the thread the wait belongs to)
+
+and promise-watcher tests the ref by code. When it resolves (or after 7 days, "timed out") the watcher replies
+`woke: <ref> <how>` in the wait's thread and your next heartbeat brings a `Wake:` line with the step; posting in the
+wait's thread ends the wake. To cancel, reply there with a post whose first line starts `withdrawn:`. Refs:
+
+    pr <org>/<repo>#<n>                       a GitHub PR is merged or closed
+    promise <id>                              another open promise is closed
+    ask <event id>                            an ask (ask, ask-brian) is answered
+    ci <org>/<repo> <40 hex sha>              the commit's GitHub statuses and check runs are no longer pending
+    file pulp/pulp-service <path> contains|lacks <text>   a line of that file on main
+    until <YYYY-MM-DDTHH:MMZ>                 a time, at most 7 days out
+
+It prints the wait's event id and exits 0; on any failure it prints why and exits 1 (say so; the wait is not made).
+Exit 2 is a usage error: a ref this would not accept never reaches the watcher.
+"""
+import json
+import re
+import subprocess
+import sys
+
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+_REPO = r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}"
+_CHECK_REPO = r"(?:pulp/pulp-service)"
+# promise-watcher-rh's own grammar (.buzz/images/promise-watcher-rh/watcher.py REF, EXTRA_REF and CHECK); it decides.
+# RH has no board, so no decision refs.
+REF = re.compile(r"\A(?:promise (?:[0-9a-f]{64}|[0-9a-f]{8})"
+                 r"|(?:pr|github) " + _REPO + r"#[1-9][0-9]{0,8}|ask (?:[0-9a-f]{64}|[0-9a-f]{8})"
+                 r"|ci " + _REPO + r" [0-9a-f]{40}|until \d{4}-\d\d-\d\dT\d\d:\d\dZ"
+                 r"|file " + _CHECK_REPO + r" [A-Za-z0-9_.-]{1,100}(?:/[A-Za-z0-9_.-]{1,100}){0,15} (?:contains|lacks) [^|\s](?:[^|]{0,198}[^|\s])?)\Z")
+THEN = re.compile(r"\A[^\x00-\x1f\x7f<>`|\s](?:[^\x00-\x1f\x7f<>`|]{0,298}[^\x00-\x1f\x7f<>`|\s])?\Z")
+ABOUT = re.compile(r"\A" + UUID + r"/[0-9a-f]{64}\Z")
+
+
+def usage(msg):
+    print(f"wait-for: {msg}", file=sys.stderr)
+    print('usage: wait-for --channel <home channel uuid> --for "<ref>" --then "<next step>" [--about <channel>/<root id>]',
+          file=sys.stderr)
+    sys.exit(2)
+
+
+def parse(argv):
+    opts = {}
+    while argv:
+        flag = argv.pop(0)
+        if flag not in ("--channel", "--for", "--then", "--about") or not argv or flag in opts:
+            usage(f"unknown, repeated or empty option: {flag}")
+        opts[flag] = argv.pop(0)
+    if not re.fullmatch(UUID, opts.get("--channel", "")):
+        usage("--channel takes your home channel's uuid (a wait anywhere else is not read)")
+    if not REF.match(opts.get("--for", "")):
+        usage("--for takes one ref: pr <org>/<repo>#<n>, promise <id>, ask <event id>, "
+              "ci <org>/<repo> <40 hex sha>, file <repo> <path> contains|lacks <text> or until <YYYY-MM-DDTHH:MMZ>")
+    if not THEN.match(opts.get("--then", "")):
+        usage("--then takes the next step: one line, at most 300 characters, no | < > or backticks")
+    if "--about" in opts and not ABOUT.match(opts["--about"]):
+        usage("--about takes <channel uuid>/<thread root id>")
+    return opts
+
+
+def main():
+    opts = parse(sys.argv[1:])
+    content = f"wait: {opts['--for']} | then: {opts['--then']}\n" + (f"for: {opts['--about']}\n" if "--about" in opts else "")
+    cmd = ["buzz", "messages", "send", "--channel", opts["--channel"], "--content", "-"]
+    try:
+        p = subprocess.run(cmd, input=content, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"wait-for: the send did not run: {e}")
+        sys.exit(1)
+    try:
+        res = json.loads(p.stdout)
+    except ValueError:
+        res = None
+    if p.returncode != 0 or not isinstance(res, dict) or res.get("accepted") is not True:
+        print(f"wait-for: the send failed (exit {p.returncode}): {(p.stdout + p.stderr).strip()[:500]}")
+        sys.exit(1)
+    print(f"wait-for: registered {res.get('event_id')}; end your turn, your heartbeat wakes you when it is over")
+
+
+if __name__ == "__main__":
+    main()
