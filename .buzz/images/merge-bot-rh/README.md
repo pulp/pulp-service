@@ -7,7 +7,9 @@ anyone admin merging them. No model decides anything.
   `.github/workflows/build-buzz-*`). Any other pull request is left alone.
 - **Rules:** `.buzz/config/merge-bot/change-types.yaml` maps paths to change types and the review each needs;
   `.buzz/config/merge-bot/roster.yaml` names the review channel (RH #staff) and the org chart, whose roles, Buzz keys
-  and GitHub logins say who may approve. Both are read from `main` only.
+  and GitHub logins say who may approve. Both are read from `main` only. The roster's `login_roles` maps bmbouter to
+  Brian's Claude, which pushes as bmbouter: its pull requests need a line from Brian, Dennis or Decko, and its own
+  line never approves them. hosted-pulp-bot is cos-rh.
 - **A review line** is a Buzz post in RH #staff: `review: pulp/pulp-service#<n> <40 hex head sha> approve`. The bot
   verifies its signature itself, and counts it only from a role the type names, other than the author's and not below
   it on the org chart.

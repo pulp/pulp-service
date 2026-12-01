@@ -139,6 +139,15 @@ def load_org(text):
     return {"keys": keys, "logins": logins, "up": up}
 
 
+def with_login_roles(org, overrides):
+    """org with roster.yaml's login_roles applied: a GitHub login whose pull requests count as another role (Brian's
+    Claude pushes as bmbouter, so bmbouter's pull requests are Brian's Claude's, and Brian's own line approves them)."""
+    logins = dict(org["logins"])
+    for login, role in (overrides or {}).items():
+        logins[str(login).lower()] = str(role)
+    return {**org, "logins": logins}
+
+
 def above(org, role):
     """Every role role reports to, directly or not."""
     out, todo = set(), list(org["up"].get(role, []))
@@ -400,8 +409,8 @@ def review_events(channels):
 # ---------- The pass ----------
 
 def one_pass(only=None, act=True):
-    org = load_org(raw_file(yaml.safe_load(raw_file(ROSTER_PATH)).get("org_chart", ".buzz/config/org-chart.yaml")))
     roster = yaml.safe_load(raw_file(ROSTER_PATH)) or {}
+    org = with_login_roles(load_org(raw_file(roster.get("org_chart", ".buzz/config/org-chart.yaml"))), roster.get("login_roles"))
     channels = [str(c) for c in roster.get("review_channels") or []]
     types = load_types(raw_file(TYPES_PATH))
     prs = [p for p in open_prs() if only is None or p["number"] == only]

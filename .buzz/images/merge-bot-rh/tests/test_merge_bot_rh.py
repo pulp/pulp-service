@@ -117,8 +117,24 @@ class Decide(unittest.TestCase):
 
     def test_a_role_below_the_author_does_not_approve(self):
         fs = files("deploy/buzz-agents/pulpbot-deployment.yaml")
-        self.assertFalse(decide(pr(author="bmbouter"), fs, [review("brians-claude")])["merge"])
-        self.assertTrue(decide(pr(author="bmbouter"), fs, [review("ddebrito")])["merge"])
+        self.assertFalse(decide(pr(author="decko"), fs, [review("brians-claude")])["merge"])
+        self.assertTrue(decide(pr(author="decko"), fs, [review("dkliban")])["merge"])
+
+    def test_bmbouter_pull_requests_are_brians_claudes(self):
+        global ORG
+        saved = ORG
+        with open(os.path.join(REPO_ROOT, ".buzz/config/merge-bot/roster.yaml")) as f:
+            ORG = m.with_login_roles(saved, m.yaml.safe_load(f.read()).get("login_roles"))
+        try:
+            fs = files(".buzz/agents/pulpbot/agent.yaml")
+            self.assertFalse(decide(pr(author="bmbouter"), fs, [review("brians-claude")])["merge"])  # never its own
+            for role in ("brian", "dkliban", "ddebrito"):
+                self.assertTrue(decide(pr(author="bmbouter"), fs, [review(role)])["merge"], role)
+            self.assertFalse(decide(pr(author="bmbouter"), fs, [review("cos-rh")])["merge"])  # below the author
+            self.assertTrue(decide(pr(author="bmbouter"), files(".buzz/agents/pulpbot/charter.md"), [])["merge"])
+            self.assertEqual(ORG["logins"]["hosted-pulp-bot"], "cos-rh")
+        finally:
+            ORG = saved
 
     def test_every_type_must_be_satisfied(self):
         fs = files(".buzz/agents/pulpbot/charter.md", ".buzz/images/buzz-agent-pulpbot/Containerfile")
