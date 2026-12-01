@@ -9,18 +9,17 @@
 # into a general fetch. The session calls transcripts-get and never reads the token
 # file itself.
 #
-#   transcripts-get gm-rh /sessions?hours=24
+#   transcripts-get cos-rh /sessions?hours=24
 #   transcripts-get cos-rh "/session?id=<uuid>"
-#   transcripts-get gm-rh /healthz          # unauthenticated
+#   transcripts-get cos-rh /healthz          # unauthenticated
 set -uo pipefail
 
 slug=${1:-}; path=${2:-}
-[ -n "$slug" ] && [ -n "$path" ] || { echo "usage: transcripts-get <gm-rh|cos-rh> <path>" >&2; exit 2; }
+[ -n "$slug" ] && [ -n "$path" ] || { echo "usage: transcripts-get <cos-rh> <path>" >&2; exit 2; }
 
 case "$slug" in
-  gm-rh)  host="http://buzz-agent-gm-rh-transcripts.pulp-agents-stage.svc:8090" ;;
   cos-rh) host="http://buzz-agent-cos-rh-transcripts.pulp-agents-stage.svc:8090" ;;
-  *) echo "transcripts-get: unknown slug '$slug' (gm-rh or cos-rh only)" >&2; exit 2 ;;
+  *) echo "transcripts-get: unknown slug '$slug' (cos-rh only)" >&2; exit 2 ;;
 esac
 
 # Screen the path as one whole string, anchored, with no ':' and no newline, so a

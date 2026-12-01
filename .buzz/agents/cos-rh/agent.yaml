@@ -4,12 +4,10 @@
 # gateway vars, the GitHub token mount) is in deploy/buzz-agents/cos-rh-deployment.yaml.
 display_name: cos-rh
 description: 'cos-rh, the Red Hat chief of staff: an AI agent (Claude).'
-owner: gm-rh
-# owner_pubkey matches the owner recorded for cos-rh on the RH relay (still gm-rh,
-# which signed its auth-tag in Vault). gm-rh is retired; the owner moves to Brian's
-# Claude's RH key (b2c27984) in a later step that re-signs the tag and the relay record
-# together.
-owner_pubkey: 6c6d64a0b90c4f1dbce52c14cf05f26cc4f2ab6233576c6a23cac7e157dbde93   # gm-rh
+owner: brians-claude
+# owner_pubkey is Brian's Claude's RH key, recorded for cos-rh on the RH relay and the signer of
+# .buzz/agents/cos-rh/auth-tag (pulp-service#1752, 2026-12-01). gm-rh is retired.
+owner_pubkey: b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db   # Brian's Claude (RH)
 # Interim: one worker. buzz-acp has no thread-to-worker affinity, so parallelism
 # above 1 lets several workers answer the same thread with contradictory results.
 # Restore to 3 once the runtime does thread affinity plus single-flight per thread.
