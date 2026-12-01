@@ -8,14 +8,14 @@
 # not an image rebuild. Built by pulp-service CI to ghcr.io/pulp/buzz-agent-cos-rh.
 #
 # cos-tick (v0.2.0, RH parity phase C) is cos-rh's heartbeat gate (agent.yaml heartbeat_gate): stall escalation of
-# promises by code. agent-entrypoint runs it, then promise-check, only on a buzz-acp with --heartbeat-gate; the FROM
-# moves to the buzz-agent-base build that carries promise-check and sprig-rh once their tags are built and pinned.
+# promises by code. agent-entrypoint runs it, then promise-check, only on a buzz-acp with --heartbeat-gate, which
+# buzz-agent-base v0.2.6 (on sprig-rh v0.1.0) carries.
 #
 # The patched base: buzz-agent-base v0.2.1 carries the heartbeat
 # (patches/agent-base-heartbeat.diff), tzdata, the mcp.json fix (no /dev/fd) and
 # the empty-channels fix, so cos-rh's heartbeat arms. Bump the tag and digest
 # below deliberately (same rule as the base).
-FROM ghcr.io/pulp/buzz-agent-base:v0.2.5@sha256:8d3f0a38e1c29293827d28f3ed584d8e032bf524f75bc3defe8bc8820b6cfe98
+FROM ghcr.io/pulp/buzz-agent-base:v0.2.6@sha256:bca4578044321036ecb8083f710a1f45937a5e5f9a902e63eeafb6d755fac46c
 USER root
 # Tools onto PATH; config into /opt/agent. Root owned so the running agent (an
 # arbitrary OpenShift UID in group 0) cannot rewrite its own approver list.

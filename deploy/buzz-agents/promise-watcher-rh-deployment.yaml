@@ -33,7 +33,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: promise-watcher
-        image: ghcr.io/pulp/promise-watcher-rh:v0.1.0  # pin by registry digest after the tag build, before replicas 1
+        image: ghcr.io/pulp/promise-watcher-rh@sha256:9902852cf8749aa4007a134bc1ea5d40757e0d7716981481bef5d37c9308b537  # v0.1.0 (53b1e73a), registry digest
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
