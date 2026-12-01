@@ -208,14 +208,35 @@ def verify_event(ev):
 
 # ---------- deciding ----------
 
+def memo(valid):
+    """valid, checking each event at most once: the result is kept for the run by everything the signature covers
+    (id, pubkey, sig, created_at, kind, tags, content), so a second event reusing an id is checked on its own. A
+    BIP340 check is pure Python here; a busy thread checked twice would push the gate toward its timeout."""
+    if getattr(valid, "memo", None) is not None:
+        return valid
+    seen = {}
+
+    def check(ev):
+        k = json.dumps([ev.get(f) for f in ("id", "pubkey", "sig", "created_at", "kind", "tags", "content")],
+                       sort_keys=True, default=str)
+        if k not in seen:
+            seen[k] = bool(valid(ev))
+        return seen[k]
+    check.memo = seen
+    return check
+
+
 def blocked(thread, owner_keys, now, valid=None):
     """True while an unanswered `blocked:` from the owner or above holds; and the time of the watcher's last unblock
     that counts as movement (not of an until)."""
-    valid = valid or verify_event
+    valid = memo(valid or verify_event)
     open_refs, last_unblock = {}, 0
     for ev in sorted(thread, key=at):
         line, pk = first_line(ev), str(ev.get("pubkey") or "").lower()
-        if (pk in owner_keys or (WATCHER and pk == WATCHER)) and not valid(ev):
+        marker = line.startswith(("blocked: ", "withdrawn: ", "unblocked: ", "ignored: "))
+        if not marker or not (pk in owner_keys or (WATCHER and pk == WATCHER)):
+            continue  # only markers from the owner, above it or the watcher matter here
+        if not valid(ev):
             continue  # a block, withdrawal or unblock whose signature does not check counts for nothing
         if pk in owner_keys and line.startswith("blocked: "):
             ref = line[len("blocked: "):].strip()
@@ -249,7 +270,7 @@ def _utc(t):
 def plan(org, lines, threads, me, now, valid=None):
     """[(line, step target role or None, stalled hours, the step's index)] for each stalled line whose next step is
     due; target None means the chain is done (nothing to post, no brief)."""
-    valid = valid or verify_event
+    valid = memo(valid or verify_event)
     out = []
     for ln in lines:
         owner, root = ln["owner"], ln["root"]
@@ -270,8 +291,10 @@ def plan(org, lines, threads, me, now, valid=None):
         if is_blocked:
             continue
         root_ev = next((e for e in thread if e.get("id") == root), None)
-        moved = max([at(root_ev) if root_ev and valid(root_ev) else 0, last_unblock] +
-                    [at(e) for e in thread if str(e.get("pubkey") or "").lower() == okey and valid(e)])
+        # The owner's newest post that checks: newest first, so a busy thread costs one check, not one per post.
+        newest = next((at(e) for e in sorted(thread, key=at, reverse=True)
+                       if str(e.get("pubkey") or "").lower() == okey and valid(e)), 0)
+        moved = max(at(root_ev) if root_ev and valid(root_ev) else 0, last_unblock, newest)
         if not moved or now - moved < STALL_H * 3600:
             continue
         chain = [r for r in ups if r not in PEOPLE and r != owner]
@@ -349,7 +372,7 @@ def run(now=None, read_file=gh_file, call=buzz):
                     threads[ln["root"]] = evs if isinstance(evs, list) else []
                 except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
                     print(f"cos-tick: thread {ln['root'][:8]}: {str(e)[:200]}", file=sys.stderr)
-        for ln, target, hours, step in plan(org, lines, threads, me, now):
+        for ln, target, hours, step in plan(org, lines, threads, me, now, memo(verify_event)):
             args = ["messages", "send", "--channel", ln["channel"], "--reply-to", ln["root"],
                     "--content", text_for(ln, target, hours)]
             if target != COS and org.get(target, (None,))[0]:

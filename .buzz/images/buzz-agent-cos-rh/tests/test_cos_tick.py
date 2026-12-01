@@ -215,6 +215,30 @@ class Tick(unittest.TestCase):
             self.tick(fake, NOW)
             self.assertEqual(fake.sent, [])
 
+    def test_a_busy_thread_checks_each_event_once(self):
+        r = root(PB, NOW - 40 * H)
+        th = [r, ev(None, PB, NOW - 39 * H, "blocked: pr pulp/pulp-service#5"),
+              ev(None, WATCH, NOW - 30 * H, "unblocked: pr pulp/pulp-service#5 merged")]
+        th += [ev(None, PB, NOW - 29 * H + i, f"note {i}") for i in range(40)]
+        th += [ev(None, COS, NOW - 20 * H + i, f"note {i}") for i in range(20)]
+        th.append(ev(None, COS, NOW - 2 * H, f"stalled: pulpbot {r['id'][:8]} step"))
+        calls = []
+
+        def counting(e):
+            calls.append(e["id"])
+            return t.verify_event(e)
+        org = t.load_org(CHART, lambda role: f"pubkey: {PB}\n" if role == "pulpbot" else None)
+        lines = [{"owner": "pulpbot", "channel": BENCH, "root": r["id"]}]
+        t.plan(org, lines, {r["id"]: th}, COS, NOW, counting)
+        self.assertEqual(len(calls), len(set(calls)))  # no event checked twice across verified, blocked and moved
+        self.assertLessEqual(len(calls), 6)  # root, block, unblock, the owner's newest post, the stalled step
+
+    def test_memo_keys_on_the_whole_event(self):
+        good = ev(None, PB, NOW, "working")
+        check = t.memo(t.verify_event)
+        self.assertTrue(check(good))
+        self.assertFalse(check(dict(good, content="tampered")))  # same id, other content: checked on its own
+
     def test_routine_line_once_per_interval_and_failures_wake_once_an_hour(self):
         fake = Fake({}, promises())
         self.assertIn("Routine:", self.tick(fake, NOW))
