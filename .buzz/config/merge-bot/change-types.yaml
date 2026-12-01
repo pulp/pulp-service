@@ -1,0 +1,36 @@
+# merge-bot-rh's change types for the Buzz paths in pulp/pulp-service. Each changed path takes the first type whose
+# paths match. A type merges when a review line from one of its roles is in RH #staff for the pull request's head
+# sha, from a role other than the author's and not below it on the org chart; or with no line when the author's role
+# is in author_alone. A path no type matches is never merged. Paths outside the Buzz paths are not the bot's business.
+# Review line: `review: pulp/pulp-service#<n> <40 hex head sha> approve`.
+approvers: &approvers [brians-claude, brian, dkliban, ddebrito]
+types:
+# Enforcement: the bot itself, its config and the org chart.
+- name: enforcement
+  paths: [.buzz/config/**, .buzz/images/merge-bot-rh/**, deploy/buzz-agents/merge-bot-rh-*, .github/workflows/build-buzz-merge-bot-rh.yml]
+  review: {roles: *approvers}
+# Trust and credentials: who an agent answers to, its keys and owner tags.
+- name: trust
+  paths: [.buzz/agents/*/agent.yaml, .buzz/agents/*/auth-tag, .buzz/images/agent-base/definition-env]
+  review: {roles: *approvers}
+# Images, their builds and the deployments.
+- name: images
+  paths: [.buzz/images/**, .github/workflows/build-buzz-*]
+  review: {roles: *approvers}
+- name: deploy
+  paths: [deploy/buzz-agents/**, deploy/buzz-agents*]
+  review: {roles: *approvers}
+# Promises and staff state: a line until promise automation lands.
+- name: staff
+  paths: [.buzz/staff/**]
+  review: {roles: [cos-rh, brians-claude, brian, dkliban, ddebrito]}
+# Agent definitions cos-rh owns end to end: charters, heartbeats, skills and benchmarks merge alone when cos-rh
+# authored them; anyone else needs a line.
+- name: definition
+  paths: [.buzz/agents/**, .buzz/benchmarks/**]
+  review: {roles: [cos-rh, brians-claude, brian, dkliban, ddebrito]}
+  author_alone: [cos-rh, brians-claude, brian, dkliban, ddebrito]
+- name: docs
+  paths: [.buzz/*.md, .buzz/**/README.md]
+  review: {roles: [cos-rh, brians-claude, brian, dkliban, ddebrito]}
+  author_alone: [cos-rh, brians-claude, brian, dkliban, ddebrito]

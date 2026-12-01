@@ -1,0 +1,9 @@
+#!/bin/sh
+# Loads merge-bot-rh's Buzz key and owner tag from the mounted secret (never printed), then polls.
+set -eu
+SEC=${AGENT_SECRET_DIR:-/run/secrets/agent}
+[ -s "$SEC/nsec" ] || { echo "merge-bot-rh: $SEC/nsec missing"; exit 1; }
+BUZZ_PRIVATE_KEY="$(cat "$SEC/nsec")"; export BUZZ_PRIVATE_KEY
+if [ -s "$SEC/auth-tag" ]; then BUZZ_AUTH_TAG="$(tr -d '\n' < "$SEC/auth-tag")"; export BUZZ_AUTH_TAG; fi
+[ -s "${GITHUB_TOKEN_FILE:-/run/secrets/github/token}" ] || { echo "merge-bot-rh: GitHub token missing"; exit 1; }
+exec python3 /usr/local/bin/merge-bot-rh run

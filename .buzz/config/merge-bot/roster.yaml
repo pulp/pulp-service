@@ -1,0 +1,5 @@
+# merge-bot-rh's roster. Roles, their Buzz keys and their GitHub logins come from the org chart, so there is one list.
+# A review line counts only when it is posted in one of these channels (RH #staff) and verifies.
+org_chart: .buzz/config/org-chart.yaml
+review_channels:
+- ab32a1ee-7b21-4187-a556-de579d1c6a7a
