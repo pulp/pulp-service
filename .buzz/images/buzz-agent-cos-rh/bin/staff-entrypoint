@@ -14,6 +14,16 @@ mkdir -p "$CLAUDE_CONFIG_DIR" "$AGENT_WORKDIR"
 # helpers need it; a missing one is logged and that step skipped, not fatal.
 AGENT_PUBKEY=${AGENT_PUBKEY:-}
 rm -rf "$CLAUDE_CONFIG_DIR/settings.json" "$CLAUDE_CONFIG_DIR/settings.local.json" "$CLAUDE_CONFIG_DIR/memory" "$CLAUDE_CONFIG_DIR/projects"/*/memory 2>/dev/null || true
+# GitHub auth (hosted-pulp-bot, shared with PulpBot) for pushing branches and opening
+# PRs on pulp/pulp-service, where the RH agents' definitions and state live. Written
+# into HOME's git credential store from the mounted token, so a session's git push
+# works without the session reading the token (github-api covers token-bearing API
+# calls). Optional: an absent or empty token file skips it.
+if [ -n "${GITHUB_TOKEN_FILE:-}" ] && [ -s "${GITHUB_TOKEN_FILE:-}" ]; then
+  git config --global credential.helper store
+  ghuser=$(cat "${GITHUB_USERNAME_FILE:-/run/secrets/github/username}" 2>/dev/null || true)
+  ( umask 077; printf 'https://%s:%s@github.com\n' "${ghuser:-hosted-pulp-bot}" "$(cat "$GITHUB_TOKEN_FILE")" >> "$HOME/.git-credentials" )
+fi
 # Boot resume (see boot-resume), in the background once buzz-acp is up.
 /usr/local/bin/boot-resume &
 # Graceful restart (items 13/14): replay mentions missed since the pod stopped,
