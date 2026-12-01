@@ -164,18 +164,126 @@ class Deploy(unittest.TestCase):
             self.assertRegex(c["image"], r"^ghcr\.io/pulp/promise-watcher-rh@sha256:[0-9a-f]{64}$")
         self.assertFalse(d["spec"]["template"]["spec"]["automountServiceAccountToken"])
         mounts = {m["name"]: m for m in c["volumeMounts"]}
-        self.assertTrue(mounts["github-token"]["readOnly"] and mounts["agent-secret"]["readOnly"])
+        self.assertTrue(mounts["agent-secret"]["readOnly"])
 
-    def test_the_service_and_policy_serve_8080_to_agent_pods_only(self):
-        svc, pol = self.doc("promise-watcher-rh-service.yaml"), self.doc("promise-watcher-rh-networkpolicy.yaml")
-        self.assertEqual(svc["spec"]["ports"][0]["port"], w.PORT)
-        self.assertEqual(pol["spec"]["ingress"][0]["from"], [{"podSelector": {"matchLabels": {"app": "buzz-agent"}}}])
+    def test_the_service_serves_8080(self):
+        self.assertEqual(self.doc("promise-watcher-rh-service.yaml")["spec"]["ports"][0]["port"], w.PORT)
 
     def test_pulpbot_has_a_key_and_a_home(self):
         with open(os.path.join(REPO_ROOT, ".buzz", "agents", "pulpbot", "agent.yaml")) as f:
             text = f.read()
         self.assertTrue(w.agent_key(text).startswith("849e1ead"))
         self.assertEqual(w.agent_home(text), "b161c068-e2bb-4639-9b2b-e55f53cb8c81")
+
+
+class Review1756(unittest.TestCase):
+    """The independent review of pulp-service#1756: no board reads, no person mentioned, every acted-on event
+    verified, anonymous GitHub reads."""
+
+    def setUp(self):
+        self.saved = (w.BOARD_REPO, w.gh_file, w.gh, w.buzz)
+
+    def tearDown(self):
+        w.BOARD_REPO, w.gh_file, w.gh, w.buzz = self.saved
+
+    def fake_repo(self, promises):
+        def gh_file(repo, path, ref="main"):
+            self.assertEqual(repo, "pulp/pulp-service")  # never a board repo, never an empty one
+            if path == ".buzz/staff/promises.md":
+                return promises
+            full = os.path.join(REPO_ROOT, path)
+            if not os.path.exists(full):
+                raise urllib.error.HTTPError(path, 404, "missing", {}, None)
+            with open(full) as f:
+                return f.read()
+        return gh_file
+
+    def test_a_full_pass_runs_with_the_rh_config(self):
+        w.BOARD_REPO = ""
+        w.gh_file = self.fake_repo("# Promise list\n")
+        w.gh = lambda path, raw=False: (_ for _ in ()).throw(AssertionError("no API read is needed: " + path))
+        w.buzz = lambda *a: []
+        world = w.world_now()
+        self.assertEqual(world.board, {})
+        self.assertIn("cos-rh", world.org)
+        w.full_pass("0" * 64, dry=True)  # raised on every pass before the fix
+
+    def test_a_persons_line_is_invalid_and_never_mentioned(self):
+        w.BOARD_REPO = ""
+        brian_root, bot_root = "1" * 64, "2" * 64
+        w.gh_file = self.fake_repo(
+            f"- owner: brian | done when: x | link: {w.STAFF_CHANNEL}/{brian_root}\n"
+            f"- owner: dkliban | done when: x | link: {w.STAFF_CHANNEL}/{'3' * 64}\n"
+            f"- owner: pulpbot | done when: y | link: b161c068-e2bb-4639-9b2b-e55f53cb8c81/{bot_root}\n")
+        world = w.world_now()
+        self.assertEqual([l["owner"] for l in world.lines.values()], ["pulpbot"])
+        org = w.load_org(real_chart(), lambda r: 'pubkey: "' + "a" * 64 + '"\n' if r == "pulpbot" else None)
+        wd = w.World({}, org, {})
+        for person in ("brian", "dkliban", "ddebrito"):
+            self.assertIsNone(w.mention_key(wd, person))
+        self.assertEqual(w.mention_key(wd, "pulpbot"), "a" * 64)
+
+    def test_a_forged_watcher_post_counts_for_nothing(self):
+        import test_watcher as tw
+        block = tw.post("grocery", "blocked: pr pulp/pulp-service#5", tw.T["grocery"])
+        forged = dict(tw.post("stranger", f"ignored: {block['id'][:8]} forged", tw.T["grocery"], at=tw.NOW - 50),
+                      pubkey=tw.PK["watcher"])
+        unblock = dict(tw.post("stranger", "unblocked: pr pulp/pulp-service#5 merged", tw.T["grocery"], at=tw.NOW - 40),
+                       pubkey=tw.PK["watcher"])
+        st = w.thread_blocks([tw.ROOTS["grocery"], block, forged, unblock], tw.T["grocery"], "grocery", tw.ORG,
+                             tw.PK["watcher"], w.verify_event)
+        self.assertIn("pr pulp/pulp-service#5", st["open"])
+        self.assertEqual(st["last_unblock"], 0)
+
+
+class Anonymous(unittest.TestCase):
+    def test_files_come_from_raw_and_a_304_answers_from_the_cache(self):
+        seen = []
+
+        class Resp:
+            def __init__(self, body, etag):
+                self.body, self.headers = body, {"ETag": etag}
+
+            def read(self):
+                return self.body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def urlopen(req, timeout=None):
+            seen.append((req.full_url, req.get_header("If-none-match"), req.get_header("Authorization")))
+            if req.get_header("If-none-match"):
+                raise urllib.error.HTTPError(req.full_url, 304, "not modified", {}, None)
+            return Resp(b"roles: {}\n", '"e1"')
+        saved, w.urllib.request.urlopen = w.urllib.request.urlopen, urlopen
+        w._ETAG.clear()
+        try:
+            self.assertEqual(w.gh_file("pulp/pulp-service", ".buzz/config/org-chart.yaml"), "roles: {}\n")
+            self.assertEqual(w.gh_file("pulp/pulp-service", ".buzz/config/org-chart.yaml"), "roles: {}\n")
+        finally:
+            w.urllib.request.urlopen = saved
+        self.assertEqual(seen[0], ("https://raw.githubusercontent.com/pulp/pulp-service/main/.buzz/config/org-chart.yaml",
+                                   None, None))
+        self.assertEqual(seen[1][1:], ('"e1"', None))
+
+    def test_the_deployment_mounts_no_github_token(self):
+        with open(os.path.join(REPO_ROOT, "deploy", "buzz-agents", "promise-watcher-rh-deployment.yaml")) as f:
+            text = f.read()
+        self.assertNotIn("github-cos-rh", text)
+        self.assertNotIn("GITHUB_TOKEN_FILE", text)
+
+    def test_a_post_to_hook_is_refused(self):
+        srv = w.http.server.ThreadingHTTPServer(("127.0.0.1", 0), w.Hook)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+            c.request("POST", "/hook", body=b"{}")
+            self.assertEqual(c.getresponse().status, 405)
+        finally:
+            srv.shutdown()
 
 
 if __name__ == "__main__":

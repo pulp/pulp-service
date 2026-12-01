@@ -49,8 +49,8 @@ When a ref resolves, the watcher replies in the waiting thread with a first line
 gets a reply whose first line is `ignored: <marker id8> <why>`, so the board and the CoS tick, which read the same
 markers without checking signatures, leave it out too.
 
-It keeps no state of its own: every pass derives each thread's blockers from the thread. A POST to /hook only says
-"look now"; the payload is never trusted (RH sends none). It polls the relay for new `blocked:` posts and runs a full pass every RECONCILE_S.
+It keeps no state of its own: every pass derives each thread's blockers from the thread. On RH there is
+no /hook (a POST gets 405). It polls the relay for new `blocked:` posts and runs a full pass every RECONCILE_S.
 
 Personal's second job (exec-audit of OpenShell sandboxes) is left out: RH runs none.
 
@@ -99,7 +99,11 @@ import urllib.request
 import yaml
 
 GITHUB_API = os.environ.get("GITHUB_API", "https://api.github.com")
-TOKEN_FILE = os.environ.get("GITHUB_TOKEN_FILE", "/run/secrets/github/token")
+GITHUB_RAW = os.environ.get("GITHUB_RAW", "https://raw.githubusercontent.com")
+# No GitHub credential (review of pulp-service#1756): pulp/pulp-service is public, so every read is anonymous. Files
+# come from raw.githubusercontent.com, outside the API's 60 an hour; API reads are conditional (ETag), and a 304
+# does not count against that limit. A token file is used only if one is ever mounted (GITHUB_TOKEN_FILE).
+TOKEN_FILE = os.environ.get("GITHUB_TOKEN_FILE", "")
 NSEC_FILE = os.environ.get("BUZZ_NSEC_FILE", "/run/secrets/agent/nsec")
 TAG_FILE = os.environ.get("BUZZ_TAG_FILE", "/run/secrets/agent/auth-tag")
 RELAY = os.environ.get("BUZZ_RELAY", "wss://buzz-rh.bouterse.casa")
@@ -114,7 +118,7 @@ BOARD_REPO = ""  # RH has no board: decision refs are refused
 GITHUB_REFS = True  # pr and github refs both read GitHub
 PORT = int(os.environ.get("PORT", "8080"))
 POLL_S = int(os.environ.get("POLL_S", "20"))
-RECONCILE_S = int(os.environ.get("RECONCILE_S", "900"))
+RECONCILE_S = int(os.environ.get("RECONCILE_S", "1800"))
 BC_KEY = "b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db"  # Brian's Claude's RH key only
 # RH roles (the org chart's): the CoS, the people (equals; no heartbeat, so no wakes), and the people whose asks get
 # the slow reminder and are never escalated past (Personal's slow-reminder rule). Nothing posts to or mentions Brian.
@@ -328,11 +332,15 @@ def thread_blocks(evs, thread, owner, org, watcher_pk, valid=None):
     allowed = {org[r][0]: r for r in [owner] + above(org, owner) if r in org}
     owner_pk = org.get(owner, ("",))[0]
     evs = sorted((e for e in evs if e.get("id") != thread), key=lambda e: (int(e.get("created_at") or 0), e.get("id", "")))
-    ignored = {m.group("id") for e in evs if e.get("pubkey") == watcher_pk for m in [IGNORED.match(first_line(e))] if m}
+    ok = (lambda e: True) if valid is None else valid
+    ignored = {m.group("id") for e in evs if e.get("pubkey") == watcher_pk and ok(e)
+               for m in [IGNORED.match(first_line(e))] if m}
     out = {"open": {}, "rejected": [], "last_owner": 0, "last_unblock": 0}
     for e in evs:
         pk, at, first = e.get("pubkey"), int(e.get("created_at") or 0), first_line(e)
-        if pk == owner_pk:
+        if pk == watcher_pk and not ok(e):
+            continue  # a forged post with this watcher's key counts for nothing
+        if pk == owner_pk and ok(e):  # one with the owner's key is not movement (a marker in it is rejected below)
             out["last_owner"] = max(out["last_owner"], at)
         if pk == watcher_pk:
             m = UNBLOCKED.match(first)
@@ -616,7 +624,7 @@ def plan(world, threads, watcher_pk, valid=verify_event):
                 out.append((line["channel"], t, e["id"], None, f"ignored: {e['id'][:8]} {text}"))
             elif state == "resolved":
                 owner = line["owner"]
-                pk = world.org.get(owner, (None,))[0]
+                pk = mention_key(world, owner)
                 out.append((line["channel"], t, e["id"], pk,
                             f"unblocked: {ref} {text}\n{owner}: what this promise waited on has resolved, so it is open "
                             f"again. Work it now until it is done or blocked."))
@@ -625,7 +633,7 @@ def plan(world, threads, watcher_pk, valid=verify_event):
     for t, evs in threads.items():
         line = world.lines[t]
         if not line.get("check") or any(e.get("pubkey") == watcher_pk and BARE_VERIFIED.match(e.get("content") or "")
-                                        for e in evs if e.get("id") != t):
+                                        and (valid is None or valid(e)) for e in evs if e.get("id") != t):
             continue
         state, how = world.check_state(line["check"])
         if state is None:
@@ -633,7 +641,7 @@ def plan(world, threads, watcher_pk, valid=verify_event):
         if state is not True:
             continue
         owner = line["owner"]
-        pk = world.org.get(owner, (None,))[0]
+        pk = mention_key(world, owner)
         out.append((line["channel"], t, "check", pk, "verified"))
         # The note asks the owner for the removal PR, so it mentions the owner too (Brian, 2026-11-18,
         # watcher-wakes-how); notes that ask for nothing (ignored:) still mention no one.
@@ -1015,16 +1023,48 @@ def top_level(ev):
 # ---------- IO ----------
 
 def token():
-    with open(TOKEN_FILE) as f:
-        return f.read().strip()
+    """The token in TOKEN_FILE, or "" (the default: anonymous reads)."""
+    if not TOKEN_FILE:
+        return ""
+    try:
+        with open(TOKEN_FILE) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
 
 
-def _gh_req(path, accept="application/vnd.github+json", method="GET", body=None):
-    req = urllib.request.Request(GITHUB_API + path, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Authorization": f"Bearer {token()}", "Accept": accept,
-                                          "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "promise-watcher-rh"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read().decode()
+_ETAG = {}  # url -> (etag, body): a 304 answers from here
+_LIMITED = {"until": 0}  # no API reads before this unix time (the rate limit's reset)
+
+
+def _get(url, accept):
+    """GET url: conditional on its last ETag, served from _ETAG on a 304."""
+    if url.startswith(GITHUB_API) and time.time() < _LIMITED["until"]:
+        raise urllib.error.HTTPError(url, 429, "GitHub API rate limited until " + str(_LIMITED["until"]), {}, None)
+    headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "promise-watcher-rh"}
+    tok = token()
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    if url in _ETAG:
+        headers["If-None-Match"] = _ETAG[url][0]
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            body = r.read().decode()
+            if r.headers.get("ETag"):
+                _ETAG[url] = (r.headers["ETag"], body)
+            return body
+    except urllib.error.HTTPError as e:
+        if e.code == 304 and url in _ETAG:
+            return _ETAG[url][1]
+        if e.code in (403, 429) and e.headers and e.headers.get("X-RateLimit-Remaining") == "0":
+            _LIMITED["until"] = int(e.headers.get("X-RateLimit-Reset") or time.time() + 900)
+            log(f"GitHub API rate limited until {_LIMITED['until']}")
+        raise
+
+
+def _gh_req(path, accept="application/vnd.github+json"):
+    return _get(GITHUB_API + path, accept)
 
 
 def gh(path, raw=False):
@@ -1034,9 +1074,9 @@ def gh(path, raw=False):
 
 
 def gh_file(repo, path, ref="main"):
-    """The file's text at ref; an HTTPError 404 when it is not there."""
-    return _gh_req(f"/repos/{repo}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(ref)}",
-                   accept="application/vnd.github.raw")
+    """The file's text at ref, from raw.githubusercontent.com (no API rate limit); an HTTPError 404 when it is not
+    there."""
+    return _get(f"{GITHUB_RAW}/{repo}/{urllib.parse.quote(ref)}/{urllib.parse.quote(path)}", "text/plain")
 
 
 _AT = {}
@@ -1107,14 +1147,33 @@ def my_pubkey():
     return _mul(_G, sk)[0].to_bytes(32, "big").hex()
 
 
+def people_dropped(lines, org, warn=False):
+    """lines without the ones a person owns: a person's line is invalid (an ask for a person is an ask, never a
+    promise of theirs), so this watcher never answers it and never mentions a person for it."""
+    out = {}
+    for t, line in lines.items():
+        if line["owner"] in PEOPLE:
+            if warn:
+                log(f"promise {t[:8]}: owned by {line['owner']}, a person: invalid, left alone")
+            continue
+        out[t] = line
+    return out
+
+
+def mention_key(world, role):
+    """The key a post may mention for role: never a person's (Brian, Dennis, Decko), whoever owns the line."""
+    pk = world.org.get(role, (None,))[0]
+    return None if role in PEOPLE or pk in {world.org.get(p, (None,))[0] for p in PEOPLE} else pk
+
+
 def world_now():
     homes = {}
     org = agent_org(AGENTS_REPO, homes)
-    lines = promise_lines(gh_file(AGENTS_REPO, PROMISES_PATH))
-    board = board_ids(yaml.safe_load(gh_file(BOARD_REPO, PROJECTS_PATH)))
+    lines = people_dropped(promise_lines(gh_file(AGENTS_REPO, PROMISES_PATH)), org, warn=True)
+    board = board_ids(yaml.safe_load(gh_file(BOARD_REPO, PROJECTS_PATH))) if BOARD_REPO else {}
     return World(lines, org, board,
-                 lines_at=lambda ts: promise_lines(file_at(AGENTS_REPO, PROMISES_PATH, ts)),
-                 board_at=lambda ts: board_ids(yaml.safe_load(file_at(BOARD_REPO, PROJECTS_PATH, ts) or "{}")),
+                 lines_at=lambda ts: people_dropped(promise_lines(file_at(AGENTS_REPO, PROMISES_PATH, ts)), org),
+                 board_at=lambda ts: board_ids(yaml.safe_load(file_at(BOARD_REPO, PROJECTS_PATH, ts) or "{}")) if BOARD_REPO else {},
                  pr_state=pr_state, github_state=github_state if GITHUB_REFS else None,
                  check_state=lambda text: check_state(text, pr_state, file_text), homes=homes, ci_state=ci_state)
 
@@ -1257,7 +1316,7 @@ def new_markers(since):
 
 FRESHNESS_REPO = AGENTS_REPO  # RH: .buzz/config/freshness.yaml on pulp/pulp-service
 FRESHNESS_PATH = ".buzz/config/freshness.yaml"
-FRESHNESS_S = int(os.environ.get("FRESHNESS_S", "300"))
+FRESHNESS_S = int(os.environ.get("FRESHNESS_S", "1800"))
 STALE_ESCALATE_S = int(os.environ.get("STALE_ESCALATE_S", str(4 * 3600)))
 STALE_WINDOW_S = int(os.environ.get("STALE_WINDOW_S", str(3 * 86400)))  # a stale thread older is posted afresh
 TICK_URL = os.environ.get("TICK_URL", "http://buzz-agent-{agent}-transcripts:8091/tick")  # RH sidecars have no tick port yet
@@ -1573,15 +1632,9 @@ STATUS = {"last_pass": 0, "last": None, "hooks": 0}
 
 class Hook(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > 4 << 20:
-            self.send_response(413)
-            self.end_headers()
-            return
-        self.rfile.read(n)  # never trusted: a hook only means "look now"
-        STATUS["hooks"] += 1
-        WAKE.set()
-        self.send_response(204)
+        # No /hook on RH: nothing sends webhooks, and the namespace's allow-from-same-namespace policy lets every pod
+        # reach this port, so a hook would let any of them force passes. It polls instead.
+        self.send_response(405)
         self.end_headers()
 
     def do_GET(self):

@@ -9,8 +9,7 @@ RUN chmod 755 /usr/local/bin/promise-watcher-rh
 USER 1000
 ENV BUZZ_BIN=/usr/local/bin/buzz \
     BUZZ_NSEC_FILE=/run/secrets/agent/nsec \
-    BUZZ_TAG_FILE=/run/secrets/agent/auth-tag \
-    GITHUB_TOKEN_FILE=/run/secrets/github/token
+    BUZZ_TAG_FILE=/run/secrets/agent/auth-tag
 EXPOSE 8080
 ENTRYPOINT ["python3", "/usr/local/bin/promise-watcher-rh"]
 CMD ["run"]
