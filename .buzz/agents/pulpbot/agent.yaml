@@ -1,7 +1,7 @@
 # PulpBot, the Red Hat Hosted Pulp team agent, on OpenShift (pulp-agents-stage).
 # cos-rh reviews changes to this definition. Keys never live here: its existing
 # nsec and auth-tag (identity 849e1ead) arrive as the Secret agent-pulpbot. Runtime env the template sets per target and
-# NOT here: AGENT_PUBKEY, the Vertex vars, AGENT_GIT_NAME/EMAIL, BUZZ_GIT_IDENTITY.
+# NOT here: AGENT_PUBKEY, the EnMaaS gateway vars, AGENT_GIT_NAME/EMAIL, BUZZ_GIT_IDENTITY.
 display_name: PulpBot
 description: 'PulpBot, the Red Hat Hosted Pulp team SRE and ops agent: an AI agent (Claude).'
 # Owner is Brian: the auth-tag (identity 849e1ead) was signed by Brian's key, so
@@ -30,13 +30,13 @@ respond_to: allowlist
 # pubkey arrived 2026-11-02 (Brian via Brian's Claude, from Decko's own email reply
 # to Brian's Buzz invite) and is added below.
 # The tester key 61020f75 was retired 2026-11-16 and removed from this list.
-# cos-rh (its owner) and the platform key e5abab3a were
-# added 2026-10-20 at Brian's direction (Brian's Claude counts as Brian for every
-# agent); cos-rh can bench and direct PulpBot live.
+# cos-rh (its owner) and Brian's Claude were added 2026-10-20 at Brian's direction
+# (Brian's Claude counts as Brian for every agent); cos-rh can bench and direct
+# PulpBot live. Brian's Claude uses its RH-only key b2c27984 here since 2026-12-01.
 allowlist:
   - 763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1   # Brian Bouterse (bmbouter)
   - 643fc9b6baf936feaa6b8dc3951948de4fb3bc16eef0ec08b5f00b11db84d710   # Dennis Kliban (dkliban)
   - 6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d   # cos-rh (RH chief of staff, PulpBot's owner)
-  - e5abab3a573180128c205fd9b7764511c81ee641b8594e6c7acbb2f90631a0a4   # Brian's Claude (platform key; counts as Brian)
+  - b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db   # Brian's Claude (RH key; counts as Brian)
   - 84fc6f8fd8b69388481a16467564845ed2d9d8f351a33e444453c81c6afa06bd   # Decko de Brito (ddebrito)
 channels: []   # channel membership (its #pulpbot-bench and team channels) is on the relay
