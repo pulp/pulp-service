@@ -301,6 +301,12 @@ class GitHubLayer(unittest.TestCase):
 
 
 class RepoConfig(unittest.TestCase):
+    def test_the_real_roster_names_rh_staff_as_the_review_channel(self):
+        roster = m.yaml.safe_load(repo_file(".buzz/config/merge-bot/roster.yaml"))
+        self.assertTrue(roster.get("review_channels"))
+        self.assertIn(CH, roster["review_channels"])
+        self.assertEqual(roster["login_roles"], {"bmbouter": "brians-claude", "hosted-pulp-bot": "pulpbot"})
+
     def test_the_real_org_chart_loads(self):
         org = m.load_org(repo_file(".buzz/config/org-chart.yaml"))
         self.assertEqual(m.above(org, "cos-rh"), {"brians-claude", "brian", "dkliban", "ddebrito"})
