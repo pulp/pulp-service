@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""cos-tick: cos-rh's own heartbeat gate (agent.yaml heartbeat_gate), the RH copy of the stall escalation in
+Personal's CoS tick (RH parity phase C, 2026-12-01). agent-entrypoint runs promise-check after it, so the brief also
+carries promise-watcher-rh's wakes for cos-rh.
+
+Promises (.buzz/staff/promises.md on pulp/pulp-service main): an open line is worked until it is done or blocked. A
+line of cos-rh's or of an agent below it that is not blocked, has no `verified` from a role above its owner, and whose
+owner has not posted in its thread for STALL_H hours (counted from the newest of the thread's root, the owner's last
+post and promise-watcher-rh's last `unblocked:`) has stalled. This code, not the model, escalates it: it replies in
+the thread with a first line `stalled: <owner> <thread id8> ...`, one step up the org chart per day, and stops at Brian's
+Claude. It never mentions a person (Brian, Dennis, Decko). A step whose target is cos-rh itself is a brief line here
+(the reply then carries no mention); Brian's Claude is mentioned. Its own replies are the state: each step is posted
+once per stall, and a post from the owner ends the stall.
+
+Blocked: a `blocked: <ref>` from the owner or a role above it that promise-watcher-rh (PROMISE_WATCHER_KEY) has not
+answered with `unblocked: <ref>` or `ignored: <its id8>`, and that the owner or a role above has not withdrawn with
+`withdrawn: <ref>`. A time wait (`blocked: until <time> <reason>`) blocks until its time, and the watcher's unblock of
+it is not movement. Until PROMISE_WATCHER_KEY is set, no unblock counts, so a blocked line stays blocked.
+
+The routine in heartbeat.md still runs every ROUTINE_S (a `Routine:` line), so gating cos-rh changes nothing it did
+before; the stall lines and the wakes are added to it. Exits 0 always; a check that fails prints one line, at most
+once an hour for the same failure, and never stops the rest.
+
+  cos-tick            gather, post the due steps, print the brief (if any), save state
+  GATE_NOW=<unix>     tests only: the current time
+"""
+import calendar
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+import yaml
+
+REPO = os.environ.get("AGENTS_REPO", "pulp/pulp-service")
+GITHUB_API = "https://api.github.com"
+TOKEN_FILE = os.environ.get("GITHUB_TOKEN_FILE", "/run/secrets/github/token")
+STATE = os.environ.get("GATE_STATE", os.path.join(os.environ.get("AGENT_WORKDIR") or "/state/work", ".gate", "state.json"))
+WATCHER = os.environ.get("PROMISE_WATCHER_KEY", "").lower()
+STALL_H = int(os.environ.get("GATE_STALL_H", "4"))
+STEP_S = 24 * 3600
+ROUTINE_S = int(os.environ.get("GATE_ROUTINE_S", "3600"))
+FAILED_REWAKE_S = 3600
+COS = "cos-rh"
+PEOPLE = ("brian", "dkliban", "ddebrito")
+CHANNELS = {"ab32a1ee-7b21-4187-a556-de579d1c6a7a": "#staff", "b161c068-e2bb-4639-9b2b-e55f53cb8c81": "#pulpbot-bench"}
+NAMES = {"cos-rh": "cos-rh", "brians-claude": "Brian's Claude"}
+
+HEX64 = re.compile(r"\A[0-9a-f]{64}\Z")
+PROMISE = re.compile(r"^- owner: ([a-z0-9][a-z0-9-]{0,38}) \| done when: (.+?) \| "
+                     r"link: ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/([0-9a-f]{64})"
+                     r"(?: goal \S+)?(?: \| check: [^|]+)?$")
+VERIFIED = re.compile(r"\A\s*(?i:verified)(?::\s*([0-9a-f]{8}|[0-9a-f]{64}))?:?\.?\s*(?:\n|\Z)")
+BLOCK_REF = re.compile(r"\A(?:promise (?:[0-9a-f]{64}|[0-9a-f]{8})|(?:pr|github) [A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}"
+                       r"#[1-9][0-9]{0,8}|ask (?:[0-9a-f]{64}|[0-9a-f]{8}))\Z")
+UNTIL = re.compile(r"\A(until (\d{4}-\d\d-\d\dT\d\d:\d\dZ)) \S(?:.{0,298}\S)?\Z")
+UNBLOCKED = re.compile(r"\Aunblocked: ((?:promise|pr|github|until|ask) \S+)")
+IGNORED = re.compile(r"\Aignored: ([0-9a-f]{8})")
+WITHDRAWN = re.compile(r"\Awithdrawn: ((?:promise|pr|github|until|ask) \S+)(?: |\Z)")
+STALLED = re.compile(r"\Astalled: ([a-z0-9-]{1,39}) ([0-9a-f]{8}) ")
+
+
+def first_line(ev):
+    return str(ev.get("content") or "").split("\n", 1)[0].strip()
+
+
+def at(ev):
+    return int(ev.get("created_at") or 0)
+
+
+# ---------- what the tick reads ----------
+
+def gh_file(path):
+    req = urllib.request.Request(f"{GITHUB_API}/repos/{REPO}/contents/{path}?ref=main",
+                                 headers={"Accept": "application/vnd.github.raw", "User-Agent": "cos-tick"})
+    try:
+        with open(TOKEN_FILE) as f:
+            req.add_header("Authorization", "Bearer " + f.read().strip())
+    except OSError:
+        pass  # a public repo reads without it, at a lower rate limit
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.read().decode()
+
+
+def buzz(*args):
+    p = subprocess.run(["buzz", *args], capture_output=True, text=True, timeout=120)
+    if p.returncode != 0:
+        raise RuntimeError(f"buzz {args[0]} {args[1] if len(args) > 1 else ''}: exit {p.returncode}: {p.stderr.strip()[:200]}")
+    return json.loads(p.stdout) if p.stdout.strip() else None
+
+
+def load_org(text, agent_yaml):
+    """{role: (pubkey or None, [parent roles])}. A role with a github login takes the chart's key; an agent role takes
+    the pubkey its agent.yaml names (agent_yaml(role) -> text or None)."""
+    roles = (yaml.safe_load(text) or {}).get("roles") or {}
+    out = {}
+    for r, v in roles.items():
+        if not isinstance(v, dict):
+            continue
+        rep = v.get("reports_to") or []
+        rep = [rep] if isinstance(rep, str) else list(rep)
+        pk = v.get("pubkey")
+        if not v.get("github") and r not in PEOPLE and r != "brians-claude":
+            doc = yaml.safe_load(agent_yaml(r) or "") or {}
+            pk = doc.get("pubkey") if isinstance(doc, dict) else None
+        pk = pk.lower() if isinstance(pk, str) and HEX64.match(pk.lower()) else None
+        out[r] = (pk, rep)
+    return out
+
+
+def above(org, role):
+    """Every role above role, nearest first (breadth first over reports_to)."""
+    seen, queue, out = {role}, list(org.get(role, (None, []))[1]), []
+    while queue:
+        r = queue.pop(0)
+        if r in seen or r not in org:
+            continue
+        seen.add(r)
+        out.append(r)
+        queue += org[r][1]
+    return out
+
+
+def below_cos(org, role):
+    return role == COS or COS in above(org, role)
+
+
+# ---------- deciding ----------
+
+def blocked(thread, owner_keys, now):
+    """True while an unanswered `blocked:` from the owner or above holds; and the time of the watcher's last unblock
+    that counts as movement (not of an until)."""
+    open_refs, last_unblock = {}, 0
+    for ev in sorted(thread, key=at):
+        line, pk = first_line(ev), str(ev.get("pubkey") or "").lower()
+        if pk in owner_keys and line.startswith("blocked: "):
+            ref = line[len("blocked: "):].strip()
+            m = UNTIL.match(ref)
+            if m:
+                open_refs[m.group(1)] = (ev.get("id", "")[:8], m.group(2))
+            elif BLOCK_REF.match(ref):
+                open_refs[ref] = (ev.get("id", "")[:8], None)
+        elif pk in owner_keys and WITHDRAWN.match(line):
+            open_refs.pop(WITHDRAWN.match(line).group(1), None)
+        elif WATCHER and pk == WATCHER:
+            m = UNBLOCKED.match(line)
+            if m:
+                ref = m.group(1)
+                open_refs.pop(ref, None)
+                if not ref.startswith("until "):
+                    last_unblock = max(last_unblock, at(ev))
+            m = IGNORED.match(line)
+            if m:
+                for ref, (mid, _) in list(open_refs.items()):
+                    if mid == m.group(1):
+                        open_refs.pop(ref)
+    still = [r for r, (_, t) in open_refs.items() if t is None or _utc(t) > now]
+    return bool(still), last_unblock
+
+
+def _utc(t):
+    return calendar.timegm(time.strptime(t, "%Y-%m-%dT%H:%MZ"))
+
+
+def plan(org, lines, threads, me, now):
+    """[(line, step target role or None, stalled hours, the step's index)] for each stalled line whose next step is
+    due; target None means the chain is done (nothing to post, no brief)."""
+    out = []
+    for ln in lines:
+        owner, root = ln["owner"], ln["root"]
+        if owner not in org or not below_cos(org, owner):
+            continue
+        thread = threads.get(root)
+        if thread is None:
+            continue
+        okey = org[owner][0]
+        if not okey:
+            continue  # an agent with no pubkey in its agent.yaml: its posts cannot be told apart
+        ups = above(org, owner)
+        up_keys = {org[r][0] for r in ups if org[r][0]}
+        if any(str(e.get("pubkey") or "").lower() in up_keys and VERIFIED.match(str(e.get("content") or ""))
+               for e in thread):
+            continue  # verified: its removal is due, not a nudge
+        is_blocked, last_unblock = blocked(thread, {okey} | up_keys, now)
+        if is_blocked:
+            continue
+        root_ev = next((e for e in thread if e.get("id") == root), None)
+        moved = max([at(root_ev) if root_ev else 0, last_unblock] +
+                    [at(e) for e in thread if str(e.get("pubkey") or "").lower() == okey])
+        if not moved or now - moved < STALL_H * 3600:
+            continue
+        chain = [r for r in ups if r not in PEOPLE and r != owner]
+        chain = chain[:chain.index("brians-claude") + 1] if "brians-claude" in chain else chain
+        steps = sum(1 for e in thread if str(e.get("pubkey") or "").lower() == me and at(e) > moved
+                    and STALLED.match(first_line(e)) and STALLED.match(first_line(e)).group(1) == owner)
+        if steps >= len(chain):
+            continue
+        if now < moved + STALL_H * 3600 + steps * STEP_S:
+            continue
+        out.append((ln, chain[steps], int((now - moved) // 3600), steps))
+    return out
+
+
+def text_for(ln, target, hours):
+    who = NAMES.get(target, target)
+    return (f"stalled: {ln['owner']} {ln['root'][:8]} no post from {ln['owner']} in this promise's thread for {hours} h "
+            f"while it is not blocked. {who}: please get it moving (the next step, a `blocked: <ref>`, or the "
+            f"evidence it is done). Posted by code (cos-tick); a post from {ln['owner']} here ends the stall.")
+
+
+# ---------- the run ----------
+
+def load_state():
+    try:
+        with open(STATE) as f:
+            s = json.load(f)
+        return s if isinstance(s, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(s):
+    try:
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        with open(STATE + ".tmp", "w") as f:
+            json.dump(s, f)
+        os.replace(STATE + ".tmp", STATE)
+    except OSError as e:
+        print(f"cos-tick: cannot write {STATE}: {e}", file=sys.stderr)
+
+
+def failed(state, what, e, now, brief):
+    msg = f"cos-tick: {what} failed: {type(e).__name__}: {str(e)[:200]}"
+    print(msg, file=sys.stderr)
+    last = state.setdefault("failed", {}).get(what, 0)
+    if now - last >= FAILED_REWAKE_S:
+        state["failed"][what] = now
+        brief.append(f"Tick check failed ({what}): {type(e).__name__}. Look at why; the stall escalation is off until it reads.")
+
+
+def run(now=None, read_file=gh_file, call=buzz):
+    now = int(now if now is not None else os.environ.get("GATE_NOW") or time.time())
+    state, brief = load_state(), []
+    try:
+        def agent_yaml(role):
+            try:
+                return read_file(f".buzz/agents/{role}/agent.yaml")
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    return None
+                raise
+        org = load_org(read_file(".buzz/config/org-chart.yaml"), agent_yaml)
+        me = org.get(COS, (None, []))[0] or os.environ.get("AGENT_PUBKEY", "").lower()
+        lines = []
+        for l in read_file(".buzz/staff/promises.md").splitlines():
+            m = PROMISE.match(l.rstrip())
+            if m:
+                lines.append({"owner": m.group(1), "channel": m.group(3), "root": m.group(4)})
+        threads = {}
+        for ln in lines:
+            if ln["owner"] in org and below_cos(org, ln["owner"]):
+                try:
+                    evs = call("messages", "thread", "--channel", ln["channel"], "--event", ln["root"], "--limit", "1000")
+                    threads[ln["root"]] = evs if isinstance(evs, list) else []
+                except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
+                    print(f"cos-tick: thread {ln['root'][:8]}: {str(e)[:200]}", file=sys.stderr)
+        for ln, target, hours, step in plan(org, lines, threads, me, now):
+            args = ["messages", "send", "--channel", ln["channel"], "--reply-to", ln["root"],
+                    "--content", text_for(ln, target, hours)]
+            if target != COS and org.get(target, (None,))[0]:
+                args += ["--mention", org[target][0]]
+            try:
+                call(*args)
+            except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as e:
+                failed(state, f"post in {ln['root'][:8]}", e, now, brief)
+                continue
+            where = CHANNELS.get(ln["channel"], "channel")
+            if target == COS:
+                brief.append(f"Stalled promise: {ln['owner']}'s {ln['root'][:8]} has had no post from {ln['owner']} for "
+                             f"{hours} h ({where} thread {ln['root'][:8]}, channel {ln['channel']}, root {ln['root']}). "
+                             f"You are next up: read the thread and get it moving.")
+            elif ln["owner"] == COS:
+                brief.append(f"Stalled promise: your {ln['root'][:8]} ({where} thread {ln['root'][:8]}, channel "
+                             f"{ln['channel']}, root {ln['root']}) had no post from you for {hours} h, so it was "
+                             f"escalated to {NAMES.get(target, target)}. Post its next step there now.")
+    except Exception as e:  # never stops the routine line
+        failed(state, "promises", e, now, brief)
+    if now - int(state.get("routine", 0)) >= ROUTINE_S - 60:
+        state["routine"] = now
+        brief.append("Routine: run your heartbeat steps (heartbeat.md).")
+    save_state(state)
+    for b in brief:
+        print(b)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(run())
+    except Exception as e:  # never fail the gate this runs in: a failing gate wakes the model with its stderr
+        print(f"cos-tick: {type(e).__name__}: {e}", file=sys.stderr)
+        print("Routine: run your heartbeat steps (heartbeat.md).")
+        sys.exit(0)

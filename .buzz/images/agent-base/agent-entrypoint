@@ -12,6 +12,34 @@ export AGENT_WORKDIR=${AGENT_WORKDIR:-$STATE/work}
 export HOME=${HOME:-/home/agent}
 REPO_DIR=$STATE/definition
 DEF=$REPO_DIR/.buzz/agents/$AGENT_SLUG
+
+# The heartbeat gate (RH parity phase C). buzz-acp runs it before each beat; exit 0 with no output skips the model.
+# It is the agent's own gate (agent.yaml heartbeat_gate) in a subshell, then, only when that exited 0, promise-check,
+# which prints one line per new wake promise-watcher-rh serves for this agent (an agent with a heartbeat.md and no
+# gate of its own still wakes every beat). An agent with no heartbeat.md gets a
+# heartbeat at its heartbeat_interval that runs only the check, so a wake reaches it with no allowlist entry for the
+# watcher. Only a buzz-acp with --heartbeat-gate (the sprig-rh build) can run a gate; on any other the beats stay as
+# they were, since an ungated check heartbeat would start a turn every interval.
+PROMISE_CHECK='[ ! -x /usr/local/bin/promise-check ] || /usr/local/bin/promise-check'
+promise_gate() {
+  export PROMISE_WAKES_URL="${PROMISE_WAKES_BASE:-http://promise-watcher-rh:8080/wakes}/$AGENT_SLUG.json"
+  export PROMISE_WAKES_STAMP="$AGENT_WORKDIR/.promise-wakes"
+  buzz-acp --help 2>/dev/null | grep -q -- '--heartbeat-gate' || return 0
+  if [ -z "${BUZZ_ACP_HEARTBEAT_PROMPT_FILE:-}" ]; then
+    [ -n "${AGENT_HEARTBEAT_INTERVAL_DEF:-}" ] || return 0
+    export BUZZ_ACP_HEARTBEAT_INTERVAL="$AGENT_HEARTBEAT_INTERVAL_DEF" BUZZ_ACP_HEARTBEAT_PROMPT_FILE=/opt/agent/promise-heartbeat.md
+  fi
+  own=${AGENT_HEARTBEAT_GATE:-}
+  # An agent with its own heartbeat.md and no gate of its own keeps every beat: its gate always says the routine is due.
+  [ -n "$own" ] || [ "$BUZZ_ACP_HEARTBEAT_PROMPT_FILE" = /opt/agent/promise-heartbeat.md ] \
+    || own='echo "Routine: run your heartbeat steps (heartbeat.md)."'
+  if [ -n "$own" ]; then
+    BUZZ_ACP_HEARTBEAT_GATE="$(printf '(\n%s\n)\ns=$?\n[ "$s" != 0 ] || { %s; }\nexit $s' "$own" "$PROMISE_CHECK")"
+  else
+    BUZZ_ACP_HEARTBEAT_GATE="$PROMISE_CHECK"
+  fi
+  export BUZZ_ACP_HEARTBEAT_GATE
+}
 ACP=${BUZZ_ACP_BIN:-buzz-acp}
 WATCH_SECONDS=${AGENT_DEFINITION_WATCH_SECONDS:-300}
 mkdir -p "$CLAUDE_CONFIG_DIR" "$AGENT_WORKDIR" "$STATE"
@@ -57,14 +85,16 @@ install_definition() {
   # setting does not survive into the next buzz-acp.
   unset AGENT_DISPLAY_NAME AGENT_ABOUT BUZZ_ACP_AGENTS BUZZ_ACP_SESSION_POLICY BUZZ_ACP_EFFORT_LEVEL \
         BUZZ_ACP_RESPOND_TO BUZZ_ACP_RESPOND_TO_ALLOWLIST BUZZ_ACP_CHANNELS BUZZ_ACP_MODEL BUZZ_RELAY_URL BUZZ_ACP_AGENT_OWNER \
-        BUZZ_ACP_HEARTBEAT_INTERVAL BUZZ_ACP_HEARTBEAT_PROMPT_FILE
+        BUZZ_ACP_HEARTBEAT_INTERVAL BUZZ_ACP_HEARTBEAT_PROMPT_FILE BUZZ_ACP_HEARTBEAT_GATE AGENT_HEARTBEAT_GATE
   eval "$(definition-env "$DEF/agent.yaml")"
   # An agent with a heartbeat.md in its definition runs it on the interval from
   # agent.yaml (heartbeat_interval, emitted above). No heartbeat.md means no
   # heartbeat, so drop any interval the agent.yaml set. Agents without one (echo)
   # are unaffected.
+  AGENT_HEARTBEAT_INTERVAL_DEF="${BUZZ_ACP_HEARTBEAT_INTERVAL:-}"
   if [ -f "$DEF/heartbeat.md" ]; then export BUZZ_ACP_HEARTBEAT_PROMPT_FILE="$DEF/heartbeat.md"
   else unset BUZZ_ACP_HEARTBEAT_PROMPT_FILE BUZZ_ACP_HEARTBEAT_INTERVAL; fi
+  promise_gate
   if [ -s "$DEF/auth-tag" ]; then export BUZZ_AUTH_TAG="$(tr -d '\n' < "$DEF/auth-tag")"
   elif [ -n "$VAULT_AUTH_TAG" ]; then export BUZZ_AUTH_TAG="$VAULT_AUTH_TAG"
   else unset BUZZ_AUTH_TAG; fi

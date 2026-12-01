@@ -15,6 +15,10 @@ jobs:
       - name: Test boot-resume
         # A resumed turn must be visible to the stop hold; prove it before shipping.
         run: bash .buzz/images/buzz-agent-cos-rh/boot-resume_test.sh
+      - name: Test cos-tick
+        run: |
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+          python3 -m unittest discover -s .buzz/images/buzz-agent-cos-rh/tests
       - name: Log in to ghcr.io
         run: echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Build

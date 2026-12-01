@@ -1,0 +1,52 @@
+# sprig-rh: buzz-sprig (buzz-acp, buzz and friends in one musl binary) rebuilt
+# from upstream block/buzz 16eb0b66, the revision ghcr.io/block/buzz-sprig@sha256:40c2775f
+# (agent-base's current FROM) was built from, plus the carried patches. A copy of
+# Personal's sprig build (RH parity phase C): code is copied, nothing is shared.
+# Bump BUZZ_REV and the patches together, deliberately.
+# heartbeat-gate.patch: --heartbeat-gate and --metrics-addr, so agent-base's
+# promise-check can gate each heartbeat. Drop it once upstream carries the feature.
+FROM docker.io/library/rust:1.95-alpine3.22@sha256:064dfc925d68d1a63f4fd2871bd7dc6e6ea56692989a487185855d62885d90aa AS builder
+ARG BUZZ_REV=16eb0b6685a9ea5cd06275aed172903dac69f225
+RUN apk add --no-cache build-base cmake git musl-dev openssl-dev openssl-libs-static perl pkgconf protoc
+WORKDIR /build
+RUN git init -q . && git fetch -q --depth 1 https://github.com/block/buzz "$BUZZ_REV" \
+ && git checkout -q FETCH_HEAD && test "$(git rev-parse HEAD)" = "$BUZZ_REV"
+COPY patches/ /patches/
+RUN for p in /patches/*.patch; do git apply "$p"; done
+RUN cargo build --locked --profile sprig -p sprig && strip target/sprig/sprig
+# buzz-acp's own tests gate the image. Their fake agents are bash and python3
+# scripts, which the alpine builder lacks (run 183: 124 failures). Tests that
+# check a whole process group dies need orphans reaped, which a build container's
+# PID 1 does not do, so tini runs them as a subreaper. nextest runs each test in
+# its own process and kills one that runs past 2 minutes, so a hang fails the
+# build fast instead of holding the image queue (run 199 hung for hours).
+# nextest publishes no checksum; this sha256 is the one Personal's build fetched 2026-10-24.
+ARG NEXTEST_VERSION=0.9.149
+ARG NEXTEST_SHA256=d65c7f14bcb5c1566d1ecd534c5da8dedb81ba58586e478b0ab81c877d2bd8ad
+RUN apk add --no-cache bash python3 tini-static \
+ && wget -qO /tmp/nextest.tgz "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST_VERSION/cargo-nextest-$NEXTEST_VERSION-x86_64-unknown-linux-musl.tar.gz" \
+ && echo "$NEXTEST_SHA256  /tmp/nextest.tgz" | sha256sum -c - \
+ && tar xzf /tmp/nextest.tgz -C /usr/local/cargo/bin && rm /tmp/nextest.tgz \
+ && mkdir -p .config \
+ && printf '[profile.default]\nslow-timeout = { period = "60s", terminate-after = 2 }\nfail-fast = false\n' > .config/nextest.toml \
+ && cargo fetch --locked
+# The tests serve and connect on loopback. A RUN with no network gets its own
+# namespace with only its own loopback, so no runner firewall can get in the way.
+RUN --network=none tini-static -s -- cargo nextest run --offline --locked -p buzz-acp -j 1 \
+ && touch /build/tests-passed
+
+FROM docker.io/library/alpine:3.22@sha256:14358309a308569c32bdc37e2e0e9694be33a9d99e68afb0f5ff33cc1f695dce
+RUN apk add --no-cache bash ca-certificates curl git \
+ && adduser -D -h /home/agent agent \
+ && install -d -o agent -g agent /workspace /home/agent
+COPY --from=builder /build/tests-passed /usr/local/share/sprig-tests-passed
+COPY --from=builder --chmod=0755 /build/target/sprig/sprig /usr/local/bin/sprig
+COPY --from=builder --chmod=0755 /build/scripts/sprig-entrypoint.sh /usr/local/bin/sprig-entrypoint
+RUN for name in buzz-acp buzz-agent buzz-dev-mcp rg tree buzz git-credential-nostr git-sign-nostr; do \
+      ln -s sprig "/usr/local/bin/$name"; \
+    done
+ENV HOME=/home/agent \
+    PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+WORKDIR /home/agent
+USER agent
+ENTRYPOINT ["/usr/local/bin/sprig-entrypoint"]

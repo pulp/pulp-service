@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""ask: the one way a Pulp team Buzz agent asks anyone for a decision (RH parity phase E1, copied from Personal's
+base-image ask, 2026-12-01).
+
+    ask --to <brian|dkliban|ddebrito|brians-claude|cos-rh> --channel <uuid> --reply-to <thread root id> < ask
+    ask --to-key <64 hex> --to-name "<display name>" --channel <uuid> --reply-to <thread root id> < ask
+
+stdin is the ask: its first line is the decision in one sentence, any further lines the detail. In one step it posts,
+in that thread,
+
+    @<Name> Waiting on <Name>: [<project>[/<goal>]: ]<first line>
+
+    <detail>
+
+with the decider's pubkey as an explicit mention, then checks the relay accepted it and that the signed event's
+mention_pubkeys holds the decider. promise-watcher reads that post: it re-mentions the decider when the ask has
+waited 4 hours (Dennis and Decko: 24 hours; Brian: never) with no answer from them in the thread, escalates an ask
+to an agent or Brian's Claude one level up the org chart at 24 hours (never to a person), and wakes you (a `Wake:` line on your heartbeat) once the answer is there. To wait on the answer, block a
+promise with `blocked: ask <event id>` or register `wait-for --for "ask <event id>" --then "<next step>"`. `--to-key` with `--to-name` asks another agent, by the key and the display name its owner gave.
+It prints the event id and exits 0; on any failure it prints why and exits 1, and you must say so in your reply rather
+than treat the ask as made. Exit 2 is a usage error.
+"""
+import json
+import re
+import subprocess
+import sys
+
+DECIDERS = {  # role: (name in the post, pubkey)
+    "brian": ("Brian", "763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1"),
+    "dkliban": ("Dennis", "643fc9b6baf936feaa6b8dc3951948de4fb3bc16eef0ec08b5f00b11db84d710"),
+    "ddebrito": ("Decko", "84fc6f8fd8b69388481a16467564845ed2d9d8f351a33e444453c81c6afa06bd"),
+    "brians-claude": ("Brian's Claude", "b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db"),
+    "cos-rh": ("cos-rh", "6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d"),
+}
+MENTION = {"brian": "Brian Bouterse"}  # the display name a mention shows, where it differs from the post's name
+UUID = re.compile(r"\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+HEX64 = re.compile(r"\A[0-9a-f]{64}\Z")
+NAME = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9 '._-]{0,39}\Z")  # no ":" (it ends the name) and no "@"
+FIRST_MAX = 240
+
+
+def usage(msg):
+    print(f"ask: {msg}", file=sys.stderr)
+    print("usage: ask --to <brian|dkliban|ddebrito|brians-claude|cos-rh> --channel <uuid> --reply-to <thread root id> "
+          "< ask", file=sys.stderr)
+    print("       ask --to-key <64 hex> --to-name \"<display name>\" --channel <uuid> --reply-to <thread root id> < ask",
+          file=sys.stderr)
+    sys.exit(2)
+
+
+def parse(argv):
+    opts = {}
+    while argv:
+        flag = argv.pop(0)
+        if flag not in ("--to", "--to-key", "--to-name", "--channel", "--reply-to") or not argv or flag in opts:
+            usage(f"unknown, repeated or empty option: {flag}")
+        opts[flag] = argv.pop(0)
+    if "--to" in opts:
+        if "--to-key" in opts or "--to-name" in opts:
+            usage("--to, or --to-key with --to-name, not both")
+        if opts["--to"] not in DECIDERS:
+            usage(f"--to takes one of {', '.join(DECIDERS)}; for an agent use --to-key and --to-name")
+        name, key = DECIDERS[opts["--to"]]
+        shown = MENTION.get(opts["--to"], name)
+    else:
+        key, name = opts.get("--to-key", "").lower(), opts.get("--to-name", "")
+        if not HEX64.match(key):
+            usage("--to-key takes the decider's 64 hex pubkey")
+        if key in {k for _, k in DECIDERS.values()}:
+            usage("that key is a person or a chief: use --to")
+        if not NAME.match(name):
+            usage("--to-name takes the decider's display name (letters, digits, spaces, ' . _ -; at most 40)")
+        shown = name
+    if not UUID.match(opts.get("--channel", "")):
+        usage("--channel takes the channel uuid")
+    if not HEX64.match(opts.get("--reply-to", "")):
+        usage("--reply-to takes the thread root's 64 hex event id")
+    return opts, name, shown, key
+
+
+def compose(text, name, shown):
+    lines = text.strip("\n").split("\n")
+    first, rest = lines[0].strip(), "\n".join(lines[1:]).strip("\n")
+    if not first:
+        usage("the ask's first line is empty")
+    if first.lower().startswith("waiting on"):
+        usage("write the ask itself; ask adds the Waiting on prefix")
+    if len(first) > FIRST_MAX:
+        usage(f"the first line is {len(first)} characters; keep the decision to {FIRST_MAX} and put the rest below it")
+    head = f"@{shown} Waiting on {name}: " + first
+    return head + ("\n\n" + rest if rest else "") + "\n"
+
+
+def main():
+    opts, name, shown, key = parse(sys.argv[1:])
+    content = compose(sys.stdin.read(), name, shown)
+    cmd = ["buzz", "messages", "send", "--channel", opts["--channel"], "--reply-to", opts["--reply-to"],
+           "--mention", key, "--content", "-"]
+    try:
+        p = subprocess.run(cmd, input=content, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"ask: the send did not run: {e}")
+        sys.exit(1)
+    try:
+        res = json.loads(p.stdout)
+    except ValueError:
+        res = None
+    if p.returncode != 0 or not isinstance(res, dict) or res.get("accepted") is not True:
+        print(f"ask: the send failed (exit {p.returncode}): {(p.stdout + p.stderr).strip()[:500]}")
+        sys.exit(1)
+    if key not in (res.get("mention_pubkeys") or []):
+        print(f"ask: posted {res.get('event_id')} but it does not mention {name} (not a member of this channel?); "
+              f"delete it and tell the person")
+        sys.exit(1)
+    print(f"ask: asked {name} in {res.get('event_id')}; wait on it with `ask {res.get('event_id')}`")
+
+
+if __name__ == "__main__":
+    main()
