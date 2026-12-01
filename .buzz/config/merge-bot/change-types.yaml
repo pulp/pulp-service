@@ -12,7 +12,7 @@ types:
 # Brian's Claude (the bmbouter login) may author it, and only a person may approve it.
 - name: enforcement
   paths: [.buzz/config/**, .buzz/images/merge-bot-rh/**, deploy/buzz-agents/merge-bot-rh-*,
-          .github/workflows/build-buzz-merge-bot-rh.yml,
+          .github/workflows/build-buzz-merge-bot-rh.yml, .github/workflows/test-buzz-merge-bot-rh.yml,
           .buzz/agents/auditor-rh/**, .buzz/images/buzz-agent-auditor-rh/**, deploy/buzz-agents/auditor-rh-*,
           .github/workflows/build-buzz-agent-auditor-rh.yml]
   authors: [brians-claude]

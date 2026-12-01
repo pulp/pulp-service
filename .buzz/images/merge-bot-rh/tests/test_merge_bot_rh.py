@@ -153,6 +153,7 @@ class Decide(unittest.TestCase):
     def test_only_brians_claude_authors_enforcement_and_only_people_approve_it(self):
         for path in (".buzz/config/org-chart.yaml", ".buzz/config/merge-bot/change-types.yaml",
                      ".buzz/images/merge-bot-rh/merge_bot_rh.py", ".github/workflows/build-buzz-merge-bot-rh.yml",
+                     ".github/workflows/test-buzz-merge-bot-rh.yml",
                      "deploy/buzz-agents/merge-bot-rh-deployment.yaml", ".buzz/agents/auditor-rh/charter.md",
                      ".buzz/images/buzz-agent-auditor-rh/Containerfile", "deploy/buzz-agents/auditor-rh-deployment.yaml"):
             self.assertEqual(m.type_of(path, TYPES)["name"], "enforcement", path)
@@ -200,6 +201,7 @@ class Deployment(unittest.TestCase):
         image = doc["spec"]["template"]["spec"]["containers"][0]["image"]
         if doc["spec"]["replicas"]:
             self.assertRegex(image, r"@sha256:[0-9a-f]{64}\Z")
+        self.assertRegex(image, r"\Aghcr\.io/pulp/merge-bot-rh@sha256:[0-9a-f]{64}\Z")  # pinned from v0.1.0 on
 
 
 class RawDiff(unittest.TestCase):
