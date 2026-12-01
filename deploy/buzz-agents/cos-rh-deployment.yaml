@@ -1,5 +1,6 @@
-# Rendered from deploy/buzz-agents.yaml by gm-rh. Do not edit by hand;
-# change the template or the per-agent values and re-render.
+# Maintained by hand since gm-rh's retirement (2026-11-30): gm-rh rendered this from deploy/buzz-agents.yaml,
+# but cos-rh now runs on the EnMaaS gateway, which that template does not describe. Edit this file directly;
+# do not re-render it from the template.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -10,7 +11,7 @@ metadata:
   annotations:
     qontract.recycle: 'true'
 spec:
-  replicas: 0
+  replicas: 1
   strategy:
     type: Recreate
   selector:
@@ -32,7 +33,7 @@ spec:
       terminationGracePeriodSeconds: 300
       containers:
       - name: agent
-        image: ghcr.io/pulp/buzz-agent-cos-rh:v0.1.6
+        image: ghcr.io/pulp/buzz-agent-cos-rh:v0.1.7
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
@@ -43,7 +44,7 @@ spec:
         - name: AGENT_SLUG
           value: cos-rh
         - name: AGENT_REVISION
-          value: v0.1.6
+          value: v0.1.7
         - name: AGENT_DEFINITION_REPO
           value: https://github.com/pulp/pulp-service.git
         - name: AGENT_DEFINITION_REF
@@ -60,24 +61,25 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.name
-        - name: CLAUDE_CODE_USE_VERTEX
+        - name: ANTHROPIC_BASE_URL
+          value: https://api.enmaas.devshift.net
+        - name: CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY
           value: '1'
-        - name: CLOUD_ML_REGION
-          value: global
-        - name: ANTHROPIC_VERTEX_PROJECT_ID
-          value: lightwell-devel
-        - name: GOOGLE_CLOUD_QUOTA_PROJECT
-          value: lightwell-devel
-        - name: GOOGLE_APPLICATION_CREDENTIALS
-          value: /run/secrets/vertex/application_default_credentials.json
+        - name: ANTHROPIC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: maas
+              key: token
         - name: ANTHROPIC_MODEL
-          value: claude-opus-4-8
+          value: rits/zai-org/glm-5-3
         - name: ANTHROPIC_DEFAULT_OPUS_MODEL
-          value: claude-opus-4-8
+          value: rits/zai-org/glm-5-3
         - name: ANTHROPIC_DEFAULT_SONNET_MODEL
-          value: claude-opus-4-8
+          value: rits/zai-org/glm-5-3
         - name: ANTHROPIC_DEFAULT_HAIKU_MODEL
-          value: claude-opus-4-8
+          value: rits/zai-org/glm-5-3
+        - name: ANTHROPIC_SMALL_FAST_MODEL
+          value: rits/zai-org/glm-5-3
         - name: HTTP_PROXY
           value: ''
         - name: HTTPS_PROXY
@@ -92,8 +94,10 @@ spec:
           value: localhost,127.0.0.1,.svc,.cluster.local,10.128.0.0/14,172.30.0.0/16
         - name: DISABLE_TELEMETRY
           value: '1'
-        - name: GITEA_TOKEN_FILE
-          value: /run/secrets/gitea/token
+        - name: GITHUB_TOKEN_FILE
+          value: /run/secrets/github/token
+        - name: GITHUB_USERNAME_FILE
+          value: /run/secrets/github/username
         - name: AGENT_PUBKEY
           value: 6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d
         - name: STAFF_CHANNEL
@@ -124,11 +128,8 @@ spec:
         - name: agent-secret
           mountPath: /run/secrets/agent
           readOnly: true
-        - name: vertex
-          mountPath: /run/secrets/vertex
-          readOnly: true
-        - name: gitea-token
-          mountPath: /run/secrets/gitea
+        - name: github-token
+          mountPath: /run/secrets/github
           readOnly: true
       - name: transcripts
         image: ghcr.io/pulp/buzz-transcripts:v0.1.3
@@ -174,11 +175,11 @@ spec:
         - name: agent-secret
           mountPath: /run/secrets/agent
           readOnly: true
-        - name: vertex
-          mountPath: /run/secrets/vertex
+        - name: maas
+          mountPath: /run/secrets/maas
           readOnly: true
-        - name: gitea-token
-          mountPath: /run/secrets/gitea
+        - name: github-token
+          mountPath: /run/secrets/github
           readOnly: true
         - name: no-sa-token
           mountPath: /var/run/secrets/kubernetes.io/serviceaccount
@@ -199,15 +200,12 @@ spec:
         secret:
           secretName: agent-cos-rh
           defaultMode: 0440
-      - name: vertex
+      - name: maas
         secret:
-          secretName: vertex-ai
+          secretName: maas
           defaultMode: 0440
-      - name: gitea-token
+      - name: github-token
         secret:
-          secretName: gitea-cos-rh
+          secretName: github-cos-rh
           optional: true
           defaultMode: 0440
-          items:
-          - key: token
-            path: token
