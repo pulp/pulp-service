@@ -1,0 +1,15 @@
+# promise-watcher-rh's wakes, GET /wakes/<role>.json, for the agents' heartbeat gate (promise-check in agent-base).
+apiVersion: v1
+kind: Service
+metadata:
+  name: promise-watcher-rh
+  labels:
+    app: promise-watcher-rh
+spec:
+  selector:
+    app: promise-watcher-rh
+  ports:
+  - name: http
+    protocol: TCP
+    port: 8080
+    targetPort: 8080

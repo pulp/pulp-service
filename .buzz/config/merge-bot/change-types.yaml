@@ -8,13 +8,16 @@
 people: &people [brian, dkliban, ddebrito]
 approvers: &approvers [brians-claude, brian, dkliban, ddebrito]
 types:
-# Enforcement: the bot, its config, the org chart, its build and deploy, and the auditor that checks everyone. Only
+# Enforcement: the bot, its config, the org chart, its build and deploy, the auditor that checks everyone, and the
+# promise-watcher whose verified and unblocked posts the bot and the agents act on. Only
 # Brian's Claude (the bmbouter login) may author it, and only a person may approve it.
 - name: enforcement
   paths: [.buzz/config/**, .buzz/images/merge-bot-rh/**, deploy/buzz-agents/merge-bot-rh-*,
           .github/workflows/build-buzz-merge-bot-rh.yml, .github/workflows/test-buzz-merge-bot-rh.yml,
           .buzz/agents/auditor-rh/**, .buzz/images/buzz-agent-auditor-rh/**, deploy/buzz-agents/auditor-rh-*,
-          .github/workflows/build-buzz-agent-auditor-rh.yml]
+          .github/workflows/build-buzz-agent-auditor-rh.yml,
+          .buzz/images/promise-watcher-rh/**, deploy/buzz-agents/promise-watcher-rh-*,
+          .github/workflows/build-buzz-promise-watcher-rh.yml, .github/workflows/test-buzz-promise-watcher-rh.yml]
   authors: [brians-claude]
   review: {roles: *people}
 # Trust and credentials: who an agent answers to, its keys and owner tags.

@@ -1,0 +1,16 @@
+# promise-watcher-rh (.buzz/images/promise-watcher-rh/watcher.py): unblocks the RH org's promises by code, reminds
+# and escalates asks and waits, and serves each owner's wakes at GET /wakes/<role>.json. buzz-sprig gives the buzz
+# CLI; the same pinned digest as agent-base and merge-bot-rh.
+FROM ghcr.io/block/buzz-sprig@sha256:40c2775f21bcf299a70bfa65a2f8bc604209855ecea170b3fdd195c665791f8f
+USER root
+RUN apk add --no-cache python3 py3-yaml ca-certificates tzdata
+COPY watcher.py /usr/local/bin/promise-watcher-rh
+RUN chmod 755 /usr/local/bin/promise-watcher-rh
+USER 1000
+ENV BUZZ_BIN=/usr/local/bin/buzz \
+    BUZZ_NSEC_FILE=/run/secrets/agent/nsec \
+    BUZZ_TAG_FILE=/run/secrets/agent/auth-tag \
+    GITHUB_TOKEN_FILE=/run/secrets/github/token
+EXPOSE 8080
+ENTRYPOINT ["python3", "/usr/local/bin/promise-watcher-rh"]
+CMD ["run"]

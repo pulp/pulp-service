@@ -1,0 +1,91 @@
+# promise-watcher-rh: unblocks the Pulp team's promises by code, reminds and escalates asks and waits, posts stale and
+# fresh outputs, and serves each owner's wakes at GET /wakes/<role>.json (.buzz/images/promise-watcher-rh). Maintained
+# by hand. Replicas stay 0 until the vault-secret agent-promise-watcher-rh is in the namespace and the image below is
+# pinned by its registry digest (ghcr.io/pulp/promise-watcher-rh@sha256:...), never a tag. It reads GitHub with the
+# shared hosted-pulp-bot token (github-cos-rh, read only) and never writes to GitHub. It has no ServiceAccount token.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: promise-watcher-rh
+  labels:
+    app: promise-watcher-rh
+  annotations:
+    qontract.recycle: 'true'
+spec:
+  replicas: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: promise-watcher-rh
+  template:
+    metadata:
+      labels:
+        app: promise-watcher-rh
+    spec:
+      serviceAccountName: default
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: promise-watcher
+        image: ghcr.io/pulp/promise-watcher-rh:v0.1.0  # pin by registry digest after the tag build, before replicas 1
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        ports:
+        - name: http
+          containerPort: 8080
+        env:
+        - name: AGENTS_REPO
+          value: pulp/pulp-service
+        - name: BUZZ_RELAY
+          value: wss://buzz-rh.bouterse.casa
+        - name: STAFF_CHANNEL
+          value: ab32a1ee-7b21-4187-a556-de579d1c6a7a
+        - name: CHANNELS  # #staff and #pulpbot-bench
+          value: ab32a1ee-7b21-4187-a556-de579d1c6a7a,b161c068-e2bb-4639-9b2b-e55f53cb8c81
+        - name: GITHUB_TOKEN_FILE
+          value: /run/secrets/github/token
+        - name: RECONCILE_S  # no webhooks on RH: a full pass every 5 min
+          value: '300'
+        - name: HOME
+          value: /tmp
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 8080
+          periodSeconds: 30
+        resources:
+          requests:
+            cpu: 20m
+            memory: 96Mi
+          limits:
+            cpu: 300m
+            memory: 256Mi
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        - name: agent-secret
+          mountPath: /run/secrets/agent
+          readOnly: true
+        - name: github-token
+          mountPath: /run/secrets/github
+          readOnly: true
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      - name: agent-secret
+        secret:
+          secretName: agent-promise-watcher-rh
+          defaultMode: 0440
+      - name: github-token
+        secret:
+          secretName: github-cos-rh
+          defaultMode: 0440

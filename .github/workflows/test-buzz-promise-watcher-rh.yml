@@ -1,0 +1,24 @@
+name: Test promise-watcher-rh
+on:
+  pull_request:
+    paths:
+      - '.buzz/images/promise-watcher-rh/**'
+      - '.buzz/config/org-chart.yaml'
+      - '.buzz/config/freshness.yaml'
+      - '.buzz/staff/promises.md'
+      - '.buzz/agents/*/agent.yaml'
+      - 'deploy/buzz-agents/promise-watcher-rh-*'
+      - '.github/workflows/build-buzz-promise-watcher-rh.yml'
+      - '.github/workflows/test-buzz-promise-watcher-rh.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Test
+        run: |
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+          python3 -m unittest discover -s .buzz/images/promise-watcher-rh/tests
