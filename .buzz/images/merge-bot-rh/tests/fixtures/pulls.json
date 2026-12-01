@@ -1,8 +1,8 @@
 [
  {"number": 1749, "draft": false, "user": {"login": "hosted-pulp-bot"},
-  "head": {"sha": "cccccccccccccccccccccccccccccccccccccccc", "ref": "example"},
+  "head": {"sha": "cccccccccccccccccccccccccccccccccccccccc", "ref": "example", "repo": {"full_name": "pulp/pulp-service"}},
   "base": {"ref": "main"}},
  {"number": 1750, "draft": true, "user": {"login": "dkliban"},
-  "head": {"sha": "dddddddddddddddddddddddddddddddddddddddd", "ref": "example2"},
+  "head": {"sha": "dddddddddddddddddddddddddddddddddddddddd", "ref": "example2", "repo": {"full_name": "dkliban/pulp-service"}},
   "base": {"ref": "main"}}
 ]

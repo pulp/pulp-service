@@ -6,6 +6,11 @@ files to change types (.buzz/config/merge-bot/change-types.yaml on main), checks
 Buzz posts in RH #staff, verified here) and merges with the record in the commit message. A pull request that touches
 anything outside the Buzz paths is not its business and is left alone.
 
+It is automation plus an audit trail, not a hard fence: it merges with the hosted-pulp-bot token that cos-rh and
+PulpBot also hold (Brian's choice of one shared GitHub identity), so anything holding that token could merge without
+it. Every merge it makes carries a `Merged-by: merge-bot-rh` trailer with the review event ids, so the auditor can
+flag any merge on a Buzz path that lacks one.
+
 Copied from bmbouter/cluster images/merge-bot (the BIP340 check, the review line format, the forbidden file shapes),
 with a GitHub layer instead of Gitea, and without the inspector, rotations, pins or renders, which RH does not use.
 
@@ -167,6 +172,7 @@ def load_types(text):
         review = t.get("review")
         out.append({"name": str(t["name"]), "paths": [str(p) for p in t.get("paths") or []],
                     "roles": [str(r) for r in (review or {}).get("roles") or []],
+                    "authors": [str(r) for r in t.get("authors") or []],
                     "author_alone": [str(r) for r in t.get("author_alone") or []]})
     return out
 
@@ -294,6 +300,9 @@ def decide(pr, files, types, org, reviews):
     below_author = {r for r in org["up"] if author_role and author_role in above(org, r)}
     counted = []
     for name, t in sorted(used.items()):
+        if t["authors"] and author_role not in t["authors"]:
+            why.append(f"{name}: only {' or '.join(t['authors'])} may author this type (author: {author_role or pr.get('author')})")
+            continue
         if author_role and author_role in t["author_alone"]:
             continue
         ok = [r for r in reviews if r["role"] in t["roles"] and r["role"] != author_role and r["role"] not in below_author]
@@ -314,6 +323,9 @@ def merge_message(pr, d):
         lines.append("Reviews: " + "; ".join(f"{r['role']} {r['pubkey'][:8]} event {r['id']}" for r in d["reviews"]))
     else:
         lines.append("Reviews: none required")
+    # The trailer the auditor's landing check looks for on every Buzz path merge.
+    lines += ["", f"Merged-by: merge-bot-rh",
+              f"Review-events: {' '.join(r['id'] for r in d['reviews']) or 'none'}"]
     return "\n".join(lines)
 
 
@@ -324,38 +336,73 @@ def token():
         return f.read().strip()
 
 
+RETRIES = 3
+
+
+def _backoff(e, attempt):
+    """Seconds to wait before retrying a rate limited call (403 or 429), or None for an error not worth retrying."""
+    if e.code not in (403, 429) or attempt >= RETRIES:
+        return None
+    hdr = e.headers or {}
+    if hdr.get("Retry-After", "").isdigit():
+        return min(int(hdr["Retry-After"]), 120)
+    if e.code == 403 and hdr.get("X-RateLimit-Remaining") != "0":
+        return None  # a plain permission refusal, not a limit
+    reset = hdr.get("X-RateLimit-Reset", "")
+    return min(max(int(reset) - int(time.time()), 1), 120) if reset.isdigit() else 30
+
+
+def _call(req):
+    for attempt in range(RETRIES + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.read(), r.headers
+        except urllib.error.HTTPError as e:
+            wait = _backoff(e, attempt)
+            if wait is None:
+                raise
+            log(f"GitHub {e.code} on {req.full_url.split('?')[0]}; waiting {wait} s")
+            time.sleep(wait)
+
+
 def github(method, path, body=None):
     req = urllib.request.Request(API + path, method=method,
                                  data=json.dumps(body).encode() if body is not None else None,
                                  headers={"Authorization": f"Bearer {token()}", "Accept": "application/vnd.github+json",
                                           "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json",
                                           "User-Agent": "merge-bot-rh"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        data = r.read()
-        return json.loads(data) if data else None
+    data, _ = _call(req)
+    return json.loads(data) if data else None
 
 
-def open_prs():
-    out, page = [], 1
+def github_pages(path):
+    """Every item of a list endpoint, page by page."""
+    out, page, sep = [], 1, "&" if "?" in path else "?"
     while True:
-        batch = github("GET", f"/repos/{REPO}/pulls?state=open&base={BASE}&per_page=100&page={page}") or []
-        out.extend({"number": p["number"], "author": p["user"]["login"], "head": p["head"]["sha"],
-                    "draft": bool(p.get("draft")), "base": p["base"]["ref"]} for p in batch)
+        batch = github("GET", f"{path}{sep}per_page=100&page={page}") or []
+        out.extend(batch)
         if len(batch) < 100:
             return out
         page += 1
+
+
+def open_prs():
+    return [{"number": p["number"], "author": p["user"]["login"], "head": p["head"]["sha"],
+             "draft": bool(p.get("draft")), "base": p["base"]["ref"],
+             "head_repo": ((p["head"].get("repo") or {}).get("full_name") or "")}
+            for p in github_pages(f"/repos/{REPO}/pulls?state=open&base={BASE}")]
 
 
 def raw_file(path, ref=BASE):
     req = urllib.request.Request(f"{API}/repos/{REPO}/contents/{path}?ref={ref}",
                                  headers={"Authorization": f"Bearer {token()}", "Accept": "application/vnd.github.raw",
                                           "User-Agent": "merge-bot-rh"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return r.read().decode()
+    data, _ = _call(req)
+    return data.decode()
 
 
 def comments(number):
-    return github("GET", f"/repos/{REPO}/issues/{number}/comments?per_page=100") or []
+    return github_pages(f"/repos/{REPO}/issues/{number}/comments")
 
 
 def comment_once(number, head, text):
@@ -413,33 +460,57 @@ def one_pass(only=None, act=True):
     org = with_login_roles(load_org(raw_file(roster.get("org_chart", ".buzz/config/org-chart.yaml"))), roster.get("login_roles"))
     channels = [str(c) for c in roster.get("review_channels") or []]
     types = load_types(raw_file(TYPES_PATH))
-    prs = [p for p in open_prs() if only is None or p["number"] == only]
+    # Only branches in the repository itself (a fork's branch is not the bot's business), and drafts wait silently.
+    prs = [p for p in open_prs() if (only is None or p["number"] == only) and p["head_repo"] == REPO and not p["draft"]]
     events = None
     for pr in prs:
         try:
-            files = changed_files(pr)
-        except (subprocess.CalledProcessError, RuntimeError) as e:
-            log(f"#{pr['number']}: could not read its files ({e.__class__.__name__}); next pass")
-            continue
-        if not files or not all(on_buzz_path(p) for f in files for p in filter(None, (f["path"], f.get("old_path")))):
-            if only is not None:
-                print(json.dumps({"number": pr["number"], "mine": False}))
-            continue
-        if events is None:
-            events = review_events(channels)
-        reviews = counted_reviews(events, REPO, pr["number"], pr["head"], org, channels)
-        d = decide(pr, files, types, org, reviews)
-        if not act:
-            print(json.dumps({"number": pr["number"], **d}, indent=1))
-            continue
-        if not d["merge"]:
-            comment_once(pr["number"], pr["head"], "not merged: " + "; ".join(d["why"]))
-            continue
-        try:
-            merge(pr, d)
-            log(f"#{pr['number']}: merged at {pr['head']} ({', '.join(d['types'])})")
-        except urllib.error.HTTPError as e:
-            comment_once(pr["number"], pr["head"], f"merge refused by GitHub (HTTP {e.code})")
+            events = decide_one(pr, org, channels, types, events, act, only)
+        except (urllib.error.URLError, OSError, ValueError, RuntimeError) as e:
+            log(f"#{pr['number']}: {e.__class__.__name__}: {e}; next pass")
+
+
+def api_paths(pr):
+    """Every path the pull request touches, from the files API (old and new names); cheap, so a pull request that is
+    not the bot's business is skipped before any git fetch."""
+    out = []
+    for f in github_pages(f"/repos/{REPO}/pulls/{pr['number']}/files"):
+        out.append(f["filename"])
+        if f.get("previous_filename"):
+            out.append(f["previous_filename"])
+    return out
+
+
+def decide_one(pr, org, channels, types, events, act, only):
+    """Decide one pull request and act on it; returns the review events, read once per pass when first needed."""
+    paths = api_paths(pr)
+    if not paths or not all(on_buzz_path(p) for p in paths):
+        if only is not None:
+            print(json.dumps({"number": pr["number"], "mine": False}))
+        return events
+    try:
+        files = changed_files(pr)
+    except (subprocess.CalledProcessError, RuntimeError) as e:
+        log(f"#{pr['number']}: could not read its files ({e.__class__.__name__}); next pass")
+        return events
+    if not all(on_buzz_path(p) for f in files for p in filter(None, (f["path"], f.get("old_path")))):
+        return events
+    if events is None:
+        events = review_events(channels)
+    reviews = counted_reviews(events, REPO, pr["number"], pr["head"], org, channels)
+    d = decide(pr, files, types, org, reviews)
+    if not act:
+        print(json.dumps({"number": pr["number"], **d}, indent=1))
+        return events
+    if not d["merge"]:
+        comment_once(pr["number"], pr["head"], "not merged: " + "; ".join(d["why"]))
+        return events
+    try:
+        merge(pr, d)
+        log(f"#{pr['number']}: merged at {pr['head']} ({', '.join(d['types'])})")
+    except urllib.error.HTTPError as e:
+        comment_once(pr["number"], pr["head"], f"merge refused by GitHub (HTTP {e.code})")
+    return events
 
 
 def main(argv):

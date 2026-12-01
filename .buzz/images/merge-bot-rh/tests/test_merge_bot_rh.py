@@ -1,12 +1,16 @@
 """Tests for merge-bot-rh. Run: python3 -m unittest discover -s .buzz/images/merge-bot-rh/tests
 
-Signed test events are made here with throwaway keys (BIP340 signing below), never with a real key.
+Signed test events are made here with throwaway keys (BIP340 signing below), never with a real key; the verifier is
+also checked against the official BIP340 test vectors (fixtures/bip340-test-vectors.csv, from bitcoin/bips).
 The GitHub layer is tested against recorded response shapes in fixtures/, with urllib stubbed out."""
+import csv
 import hashlib
+import io
 import json
 import os
 import sys
 import unittest
+import urllib.error
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,6 +20,11 @@ import merge_bot_rh as m  # noqa: E402
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 CH = "ab32a1ee-7b21-4187-a556-de579d1c6a7a"
 SHA = "a" * 40
+
+
+def repo_file(path):
+    with open(os.path.join(REPO_ROOT, path)) as f:
+        return f.read()
 
 
 def pub(sk):
@@ -44,7 +53,8 @@ def sign(ev, sk):
 KEYS = {"brian": 11, "dkliban": 12, "ddebrito": 13, "brians-claude": 14, "cos-rh": 15, "stranger": 16}
 PK = {r: pub(k) for r, k in KEYS.items()}
 
-ORG = m.load_org(f"""
+# The real org chart's shape with throwaway keys, and the real roster's login roles.
+ORG = m.with_login_roles(m.load_org(f"""
 roles:
   brian: {{pubkey: {PK['brian']}, github: [bmbouter]}}
   dkliban: {{pubkey: {PK['dkliban']}, github: [dkliban]}}
@@ -52,9 +62,8 @@ roles:
   brians-claude: {{pubkey: {PK['brians-claude']}, reports_to: [brian, dkliban, ddebrito]}}
   cos-rh: {{pubkey: {PK['cos-rh']}, github: [hosted-pulp-bot], reports_to: brians-claude}}
   pulpbot: {{reports_to: cos-rh}}
-""")
-with open(os.path.join(REPO_ROOT, ".buzz/config/merge-bot/change-types.yaml")) as f:
-    TYPES = m.load_types(f.read())
+"""), m.yaml.safe_load(repo_file(".buzz/config/merge-bot/roster.yaml"))["login_roles"])
+TYPES = m.load_types(repo_file(".buzz/config/merge-bot/change-types.yaml"))
 
 
 def review(role, number=7, sha=SHA, channel=CH, at=1_700_000_000, kind=9):
@@ -75,12 +84,30 @@ def decide(p, fs, events, now=1_700_000_100):
     return m.decide(p, fs, TYPES, ORG, reviews)
 
 
+def merges(p, fs, *roles):
+    return decide(p, fs, [review(r) for r in roles])["merge"]
+
+
 class Signatures(unittest.TestCase):
+    def test_official_bip340_vectors(self):
+        rows = list(csv.DictReader(io.StringIO(repo_file(".buzz/images/merge-bot-rh/tests/fixtures/bip340-test-vectors.csv"))))
+        checked = 0
+        for r in rows:
+            msg = bytes.fromhex(r["message"])
+            if len(msg) != 32:
+                continue  # Nostr ids are always 32 bytes; the verifier refuses any other length
+            try:
+                pk, sig = bytes.fromhex(r["public key"]), bytes.fromhex(r["signature"])
+            except ValueError:
+                continue
+            self.assertEqual(m.schnorr_verify(msg, pk, sig), r["verification result"] == "TRUE", r["index"])
+            checked += 1
+        self.assertGreaterEqual(checked, 14)
+
     def test_a_signed_review_verifies_and_a_changed_one_does_not(self):
         ev = review("brian")
         self.assertTrue(m.verify_event(ev))
-        bad = dict(ev, content=ev["content"].replace("#7", "#8"))
-        self.assertFalse(m.verify_event(bad))
+        self.assertFalse(m.verify_event(dict(ev, content=ev["content"].replace("#7", "#8"))))
 
 
 class Reviews(unittest.TestCase):
@@ -96,64 +123,60 @@ class Reviews(unittest.TestCase):
         self.assertEqual(len(got), 1)
 
 
-class Decide(unittest.TestCase):
-    def test_cos_rh_charter_edit_merges_alone(self):
-        d = decide(pr(), files(".buzz/agents/pulpbot/charter.md", ".buzz/agents/cos-rh/skills/x/SKILL.md"), [])
-        self.assertTrue(d["merge"], d["why"])
-        self.assertEqual(m.merge_message(pr(), d).splitlines()[-1], "Reviews: none required")
+class LoginRoles(unittest.TestCase):
+    def test_the_shared_login_is_pulpbot_and_bmbouter_is_brians_claude(self):
+        self.assertEqual(ORG["logins"]["hosted-pulp-bot"], "pulpbot")
+        self.assertEqual(ORG["logins"]["bmbouter"], "brians-claude")
 
-    def test_a_stranger_charter_edit_needs_a_line(self):
+
+class Decide(unittest.TestCase):
+    def test_nothing_from_the_shared_login_merges_alone(self):
+        charter = files(".buzz/agents/pulpbot/charter.md")
+        self.assertFalse(merges(pr(), charter))
+        self.assertFalse(merges(pr(), charter, "cos-rh"))  # cos-rh's own line cannot approve its shared login
+        self.assertTrue(merges(pr(), charter, "brians-claude"))
+        self.assertTrue(merges(pr(), charter, "dkliban"))
+
+    def test_brians_claudes_definition_edits_merge_alone_but_never_on_its_own_line(self):
+        self.assertTrue(merges(pr(author="bmbouter"), files(".buzz/agents/pulpbot/charter.md")))
+        trust = files(".buzz/agents/pulpbot/agent.yaml")
+        self.assertFalse(merges(pr(author="bmbouter"), trust, "brians-claude"))
+        self.assertFalse(merges(pr(author="bmbouter"), trust, "cos-rh"))  # below the author
+        for person in ("brian", "dkliban", "ddebrito"):
+            self.assertTrue(merges(pr(author="bmbouter"), trust, person), person)
+
+    def test_a_stranger_needs_a_line(self):
         d = decide(pr(author="someone"), files(".buzz/agents/pulpbot/charter.md"), [])
         self.assertFalse(d["merge"])
         self.assertIn("needs a review line", d["why"][0])
 
-    def test_trust_needs_an_approver_line(self):
-        fs = files(".buzz/agents/pulpbot/agent.yaml")
-        self.assertFalse(decide(pr(), fs, [])["merge"])
-        self.assertFalse(decide(pr(), fs, [review("cos-rh")])["merge"])  # the author's own role never approves
-        d = decide(pr(), fs, [review("dkliban")])
-        self.assertTrue(d["merge"], d["why"])
-        self.assertIn("dkliban", m.merge_message(pr(), d))
-
-    def test_a_role_below_the_author_does_not_approve(self):
-        fs = files("deploy/buzz-agents/pulpbot-deployment.yaml")
-        self.assertFalse(decide(pr(author="decko"), fs, [review("brians-claude")])["merge"])
-        self.assertTrue(decide(pr(author="decko"), fs, [review("dkliban")])["merge"])
-
-    def test_bmbouter_pull_requests_are_brians_claudes(self):
-        global ORG
-        saved = ORG
-        with open(os.path.join(REPO_ROOT, ".buzz/config/merge-bot/roster.yaml")) as f:
-            ORG = m.with_login_roles(saved, m.yaml.safe_load(f.read()).get("login_roles"))
-        try:
-            fs = files(".buzz/agents/pulpbot/agent.yaml")
-            self.assertFalse(decide(pr(author="bmbouter"), fs, [review("brians-claude")])["merge"])  # never its own
-            for role in ("brian", "dkliban", "ddebrito"):
-                self.assertTrue(decide(pr(author="bmbouter"), fs, [review(role)])["merge"], role)
-            self.assertFalse(decide(pr(author="bmbouter"), fs, [review("cos-rh")])["merge"])  # below the author
-            self.assertTrue(decide(pr(author="bmbouter"), files(".buzz/agents/pulpbot/charter.md"), [])["merge"])
-            self.assertEqual(ORG["logins"]["hosted-pulp-bot"], "cos-rh")
-        finally:
-            ORG = saved
+    def test_only_brians_claude_authors_enforcement_and_only_people_approve_it(self):
+        for path in (".buzz/config/org-chart.yaml", ".buzz/config/merge-bot/change-types.yaml",
+                     ".buzz/images/merge-bot-rh/merge_bot_rh.py", ".github/workflows/build-buzz-merge-bot-rh.yml",
+                     "deploy/buzz-agents/merge-bot-rh-deployment.yaml", ".buzz/agents/auditor-rh/charter.md",
+                     ".buzz/images/buzz-agent-auditor-rh/Containerfile", "deploy/buzz-agents/auditor-rh-deployment.yaml"):
+            self.assertEqual(m.type_of(path, TYPES)["name"], "enforcement", path)
+        fs = files(".buzz/config/org-chart.yaml")
+        self.assertFalse(merges(pr(), fs, "brian", "dkliban"))  # shared login may not author it
+        self.assertFalse(merges(pr(author="decko"), fs, "brian"))  # nor a person's own login
+        self.assertFalse(merges(pr(author="someone"), fs, "brian"))
+        self.assertFalse(merges(pr(author="bmbouter"), fs, "brians-claude"))
+        self.assertTrue(merges(pr(author="bmbouter"), fs, "ddebrito"))
+        d = decide(pr(), fs, [review("brian")])
+        self.assertIn("only brians-claude may author", d["why"][0])
 
     def test_every_type_must_be_satisfied(self):
         fs = files(".buzz/agents/pulpbot/charter.md", ".buzz/images/buzz-agent-pulpbot/Containerfile")
-        self.assertFalse(decide(pr(), fs, [])["merge"])
-        self.assertTrue(decide(pr(), fs, [review("brian")])["merge"])
-
-    def test_the_bot_and_its_config_are_enforcement(self):
-        for path in (".buzz/config/org-chart.yaml", ".buzz/images/merge-bot-rh/merge_bot_rh.py",
-                     ".github/workflows/build-buzz-merge-bot-rh.yml"):
-            self.assertEqual(m.type_of(path, TYPES)["name"], "enforcement", path)
+        self.assertFalse(merges(pr(author="bmbouter"), fs))
+        self.assertTrue(merges(pr(author="bmbouter"), fs, "brian"))
 
     def test_forbidden_shapes(self):
         sym = [{"path": ".buzz/agents/x/charter.md", "mode": "120000", "old_mode": "100644", "status": "modified"}]
-        self.assertFalse(decide(pr(), sym, [review("brian")])["merge"])
+        self.assertFalse(decide(pr(author="bmbouter"), sym, [review("brian")])["merge"])
         gone = [{"path": ".buzz/config/merge-bot/roster.yaml", "mode": "000000", "old_mode": "100644", "status": "removed"}]
-        self.assertFalse(decide(pr(), gone, [review("brian")])["merge"])
+        self.assertFalse(decide(pr(author="bmbouter"), gone, [review("brian")])["merge"])
 
-    def test_drafts_and_other_bases_are_left(self):
-        self.assertFalse(decide(pr(draft=True), files(".buzz/agents/x/charter.md"), [])["merge"])
+    def test_other_bases_are_left(self):
         self.assertFalse(decide(pr(base="stable"), files(".buzz/agents/x/charter.md"), [])["merge"])
 
     def test_buzz_paths(self):
@@ -161,6 +184,22 @@ class Decide(unittest.TestCase):
             self.assertTrue(m.on_buzz_path(p), p)
         for p in ("pulp_service/app/models.py", ".github/workflows/ci.yml", "deploy/clowdapp.yaml"):
             self.assertFalse(m.on_buzz_path(p), p)
+
+    def test_every_merge_carries_the_trailer_and_its_review_ids(self):
+        d = decide(pr(author="bmbouter"), files(".buzz/agents/pulpbot/agent.yaml"), [review("dkliban")])
+        msg = m.merge_message(pr(author="bmbouter"), d)
+        self.assertIn("\nMerged-by: merge-bot-rh\n", msg)
+        self.assertIn(f"Review-events: {d['reviews'][0]['id']}", msg)
+        alone = m.merge_message(pr(), {"types": ["definition"], "reviews": []})
+        self.assertTrue(alone.endswith("Merged-by: merge-bot-rh\nReview-events: none"))
+
+
+class Deployment(unittest.TestCase):
+    def test_a_running_deployment_pins_the_image_by_digest(self):
+        doc = m.yaml.safe_load(repo_file("deploy/buzz-agents/merge-bot-rh-deployment.yaml"))
+        image = doc["spec"]["template"]["spec"]["containers"][0]["image"]
+        if doc["spec"]["replicas"]:
+            self.assertRegex(image, r"@sha256:[0-9a-f]{64}\Z")
 
 
 class RawDiff(unittest.TestCase):
@@ -175,8 +214,8 @@ class RawDiff(unittest.TestCase):
 
 
 class _Resp:
-    def __init__(self, data):
-        self.data = data
+    def __init__(self, data, headers=None):
+        self.data, self.headers = data, headers or {}
 
     def read(self):
         return self.data
@@ -191,54 +230,79 @@ class _Resp:
 class GitHubLayer(unittest.TestCase):
     def setUp(self):
         self.calls = []
-        with open(os.path.join(HERE, "fixtures", "pulls.json")) as f:
-            self.pulls = f.read().encode()
+        self.pulls = repo_file(".buzz/images/merge-bot-rh/tests/fixtures/pulls.json").encode()
+        p = [mock.patch.object(m, "token", return_value="t"), mock.patch.object(m.time, "sleep", lambda s: None)]
+        for x in p:
+            x.start()
+            self.addCleanup(x.stop)
 
     def fake(self, req, timeout=None):
         self.calls.append((req.get_method(), req.full_url, json.loads(req.data) if req.data else None))
         if "/pulls?" in req.full_url:
             return _Resp(self.pulls)
-        if req.full_url.endswith("/comments?per_page=100"):
+        if "/comments?" in req.full_url:
             return _Resp(b"[]")
         return _Resp(b'{"merged": true}')
 
     def test_open_prs_reads_the_fields_the_bot_uses(self):
-        with mock.patch.object(m, "token", return_value="t"), mock.patch("urllib.request.urlopen", self.fake):
+        with mock.patch("urllib.request.urlopen", self.fake):
             got = m.open_prs()
-        self.assertEqual(got, [{"number": 1749, "author": "hosted-pulp-bot", "head": "c" * 40, "draft": False, "base": "main"},
-                               {"number": 1750, "author": "dkliban", "head": "d" * 40, "draft": True, "base": "main"}])
+        self.assertEqual([(p["number"], p["author"], p["head_repo"], p["draft"]) for p in got],
+                         [(1749, "hosted-pulp-bot", "pulp/pulp-service", False), (1750, "dkliban", "dkliban/pulp-service", True)])
         self.assertIn("state=open&base=main", self.calls[0][1])
 
     def test_merge_pins_the_head_and_squashes(self):
-        p = pr()
-        d = {"types": ["definition"], "reviews": []}
-        with mock.patch.object(m, "token", return_value="t"), mock.patch("urllib.request.urlopen", self.fake):
-            m.merge(p, d)
+        with mock.patch("urllib.request.urlopen", self.fake):
+            m.merge(pr(), {"types": ["definition"], "reviews": []})
         method, url, body = self.calls[0]
         self.assertEqual((method, url.endswith("/repos/pulp/pulp-service/pulls/7/merge")), ("PUT", True))
         self.assertEqual((body["sha"], body["merge_method"]), (SHA, "squash"))
         self.assertTrue(body["commit_title"].startswith("merge-bot-rh merged #7"))
+        self.assertIn("Merged-by: merge-bot-rh", body["commit_message"])
 
-    def test_a_comment_is_posted_once_per_decision(self):
-        with mock.patch.object(m, "token", return_value="t"), mock.patch("urllib.request.urlopen", self.fake):
-            m.comment_once(7, SHA, "not merged: x")
-        self.assertEqual([c[0] for c in self.calls], ["GET", "POST"])
-        body = self.calls[1][2]["body"]
-        self.calls.clear()
+    def test_comments_are_paged_and_posted_once_per_decision(self):
+        body = f"{m.MARK}\nmerge-bot-rh, head {SHA[:12]}: not merged: x"
+        pages = {1: [{"body": "other"}] * 100, 2: [{"body": body}]}
 
-        def seen(req, timeout=None):
+        def paged(req, timeout=None):
             self.calls.append(req.get_method())
-            return _Resp(json.dumps([{"body": body}]).encode())
-        with mock.patch.object(m, "token", return_value="t"), mock.patch("urllib.request.urlopen", seen):
+            page = int(req.full_url.rsplit("page=", 1)[1])
+            return _Resp(json.dumps(pages.get(page, [])).encode())
+        with mock.patch("urllib.request.urlopen", paged):
             m.comment_once(7, SHA, "not merged: x")
-        self.assertEqual(self.calls, ["GET"])
+        self.assertEqual(self.calls, ["GET", "GET"])  # found on page 2, no new post
+
+    def test_a_rate_limit_is_waited_out_then_retried(self):
+        n = {"i": 0}
+
+        def limited(req, timeout=None):
+            n["i"] += 1
+            if n["i"] == 1:
+                raise urllib.error.HTTPError(req.full_url, 429, "slow down", {"Retry-After": "2"}, None)
+            return _Resp(b"[]")
+        with mock.patch("urllib.request.urlopen", limited):
+            self.assertEqual(m.github("GET", "/x"), [])
+        self.assertEqual(n["i"], 2)
+
+    def test_a_permission_refusal_is_not_retried(self):
+        def refused(req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, 403, "no", {"X-RateLimit-Remaining": "4000"}, None)
+        with mock.patch("urllib.request.urlopen", refused):
+            with self.assertRaises(urllib.error.HTTPError):
+                m.github("GET", "/x")
+
+    def test_forks_and_drafts_are_not_considered(self):
+        seen = []
+        with mock.patch("urllib.request.urlopen", self.fake), \
+             mock.patch.object(m, "raw_file", side_effect=lambda p: repo_file(p)), \
+             mock.patch.object(m, "decide_one", side_effect=lambda pr, *a: seen.append(pr["number"])):
+            m.one_pass()
+        self.assertEqual(seen, [1749])  # 1750 is a draft from a fork
 
 
 class RepoConfig(unittest.TestCase):
     def test_the_real_org_chart_loads(self):
-        with open(os.path.join(REPO_ROOT, ".buzz/config/org-chart.yaml")) as f:
-            org = m.load_org(f.read())
-        self.assertEqual(org["logins"]["hosted-pulp-bot"], "cos-rh")
+        org = m.load_org(repo_file(".buzz/config/org-chart.yaml"))
         self.assertEqual(m.above(org, "cos-rh"), {"brians-claude", "brian", "dkliban", "ddebrito"})
 
 
