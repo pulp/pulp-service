@@ -16,7 +16,13 @@ from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, NotFound, ValidationError
-from rest_framework.mixins import CreateModelMixin, DestroyModelMixin, ListModelMixin, RetrieveModelMixin
+from rest_framework.mixins import (
+    CreateModelMixin,
+    DestroyModelMixin,
+    ListModelMixin,
+    RetrieveModelMixin,
+    UpdateModelMixin,
+)
 from rest_framework.permissions import BasePermission, IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -45,6 +51,7 @@ from pulp_service.app.authentication import (
 )
 from pulp_service.app.authorization import (
     IsAdminOrAdminReadOnly,
+    IsSuperuser,
     group_var,
     org_id_var,
     set_domain_create_context,
@@ -73,6 +80,7 @@ from pulp_service.app.models import (
     FeatureContentGuard,
     KesselContentGuard,
     PyPIYankMonitor,
+    TaskProfilingConfig,
     YankedPackageReport,
 )
 from pulp_service.app.models import VulnerabilityReport as VulnReport
@@ -84,6 +92,7 @@ from pulp_service.app.serializers import (
     NpmManifestBackfillSerializer,
     PublicDebugAuthenticationHeadersSerializer,
     PyPIYankMonitorSerializer,
+    TaskProfilingConfigSerializer,
     VulnerabilityReportSerializer,
     YankedPackageReportSerializer,
 )
@@ -2590,3 +2599,30 @@ class NpmManifestBackfillView(APIView):
             },
         )
         return OperationPostponedResponse(task, request)
+
+
+class TaskProfilingConfigViewSet(
+    NamedModelViewSet,
+    CreateModelMixin,
+    RetrieveModelMixin,
+    ListModelMixin,
+    UpdateModelMixin,
+    DestroyModelMixin,
+):
+    """
+    ViewSet exposing full CRUD for task profiling configurations (PULP-2862).
+
+    Superuser-only for EVERY action, including safe reads. Enforced with an explicit
+    ``permission_classes = [IsSuperuser]`` rather than an access-policy ``admin`` principal:
+    PulpServiceAccessPolicy.has_permission grants cross-cutting SAFE-method reads (public-*
+    domains, the admin-readonly group, DOMAIN_ACCESS_POLICIES) BEFORE a viewset's statements are
+    evaluated, which would otherwise let a non-superuser list or retrieve these configurations.
+    A direct DRF permission is not subject to those grants. Configurations are global (no
+    pulp_domain); since only superusers — who legitimately see every domain — may access them,
+    the global queryset is not a cross-domain leak.
+    """
+
+    endpoint_name = "task_profiling_config"
+    queryset = TaskProfilingConfig.objects.all()
+    serializer_class = TaskProfilingConfigSerializer
+    permission_classes = [IsSuperuser]
