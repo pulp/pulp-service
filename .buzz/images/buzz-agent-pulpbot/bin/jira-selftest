@@ -20,7 +20,10 @@ import subprocess
 import sys
 
 TIMEOUT = 60  # whole exchange budget, seconds; a hung server must not wedge boot
-JQL = "ORDER BY created DESC"  # cheapest valid query: no project assumed, newest first
+# Bounded on purpose: Jira Cloud now rejects an unrestricted query ("Unbounded JQL
+# queries are not allowed here"). A 30 day created window assumes no project and
+# still always matches something on this instance; limit 1 keeps it cheap.
+JQL = "created >= -30d ORDER BY created DESC"
 
 
 def log(msg):
