@@ -33,7 +33,7 @@ spec:
       terminationGracePeriodSeconds: 300
       containers:
       - name: agent
-        image: ghcr.io/pulp/buzz-agent-pulpbot:v0.1.12
+        image: ghcr.io/pulp/buzz-agent-pulpbot:v0.1.13
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
