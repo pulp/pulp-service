@@ -18,25 +18,20 @@ export AUDIT_CHANNEL=${AUDIT_CHANNEL:-c26fd298-ead9-4a38-bb41-b135c812fdef}
 # one is logged and that step skipped, not fatal.
 AGENT_PUBKEY=${AGENT_PUBKEY:-}
 rm -rf "$CLAUDE_CONFIG_DIR/settings.json" "$CLAUDE_CONFIG_DIR/settings.local.json" "$CLAUDE_CONFIG_DIR/memory" "$CLAUDE_CONFIG_DIR/projects"/*/memory 2>/dev/null || true
-# Gitea HTTPS auth for the two read-only clones, written once here from the mounted
-# token into HOME so the auditor's git pulls just work. The session never reads the
-# token itself: secret-guard blocks the secret path and the credentials file, and git
-# reads it from HOME internally. Rewritten every boot, so it needs no persistence.
-if [ -n "${GITEA_TOKEN_FILE:-}" ] && [ -s "${GITEA_TOKEN_FILE:-}" ]; then
+# GitHub HTTPS auth for the read-only pulp-service clone, written once here from the
+# mounted token into HOME so the auditor's git pulls just work. The repo is public, so
+# this is optional: with no token mounted the clone is anonymous. The session never
+# reads the token itself: secret-guard blocks the secret path and the credentials
+# file, and git reads it from HOME internally. Rewritten every boot, so it needs no
+# persistence.
+if [ -n "${GITHUB_TOKEN_FILE:-}" ] && [ -s "${GITHUB_TOKEN_FILE:-}" ]; then
+  user=$(cat "${GITHUB_USERNAME_FILE:-/run/secrets/github/username}" 2>/dev/null || echo auditor-rh)
   git config --global credential.helper store
-  ( umask 077; printf 'https://auditor-rh:%s@gitea.bouterse.casa\n' "$(cat "$GITEA_TOKEN_FILE")" > "$HOME/.git-credentials" )
+  ( umask 077; printf 'https://%s:%s@github.com\n' "$user" "$(cat "$GITHUB_TOKEN_FILE")" > "$HOME/.git-credentials" )
 fi
-# Clone the two read only repos the daily checks read (reach-check and skip-level-check),
-# if they are not already present, so the first heartbeat after a fresh pod has them.
-# Non-fatal and time limited: a failed clone just means the first check reports it could
-# not run, not a crashed pod. The checks pull on their own on later runs.
-mkdir -p /state/repos
-for r in cluster agents; do
-  if [ ! -d "/state/repos/$r/.git" ]; then
-    timeout 120 git clone --quiet "https://gitea.bouterse.casa/rh/$r.git" "/state/repos/$r" \
-      || echo "staff-entrypoint: could not clone rh/$r; the daily checks will report it" >&2
-  fi
-done
+# audit-approvals clones pulp/pulp-service fresh on its own each run, so nothing is
+# cloned here; a local clone would only risk the daily check reading a stale or
+# session-tainted copy.
 # Graceful restart (items 13/14): replay mentions missed since the pod stopped,
 # keep a liveness floor so a crash is covered too, and answer the threads the
 # preStop hook announced the restart in. The floor must be read before the touch

@@ -1,24 +1,33 @@
-# auditor-rh, the Red Hat auditor, as an always on Buzz agent on OpenShift.
-# Staged in rh/cluster for Brian's Claude to copy into pulp/pulp-service at
-# .buzz/agents/auditor-rh/. Keys never live here: nsec and auth-tag come from
-# Vault as the Secret agent-auditor-rh. owner is gm-rh, the key that signed the
-# auth tag and owns the identity; the auditor still answers only to the two
-# approvers below and takes instructions from no one else (not gm-rh, not
-# cos-rh, the two it audits).
+# auditor-rh, the Red Hat auditor, as an always on Buzz agent on OpenShift
+# (pulp-agents-stage, EnMaaS gateway). Keys never live here: nsec and auth-tag
+# come from Vault as the Secret agent-auditor-rh. owner is brians-claude, the
+# RH key (b2c27984) that signed the auth tag and owns the identity on the relay
+# since the gm-rh retirement (flip as cos-rh's was, pulp-service#1752); the
+# auditor still answers only to the approvers below and takes instructions from
+# no one else (not cos-rh, not PulpBot, the two it audits).
 display_name: Auditor
-description: Auditor of the Red Hat agents platform; reads gm-rh and cos-rh and reports to Brian
-owner: gm-rh
-owner_pubkey: 6c6d64a0b90c4f1dbce52c14cf05f26cc4f2ab6233576c6a23cac7e157dbde93   # the key that signed its auth tag
+description: Auditor of the Red Hat agents platform; reads cos-rh and PulpBot and reports to the Pulp team
+owner: brians-claude
+owner_pubkey: b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db   # Brian's Claude (RH key), the signer of its auth tag
 parallelism: 1
 session_policy: thread
 effort: medium
 relay: wss://buzz-rh.bouterse.casa
 # The daily audit arms off the hourly heartbeat (heartbeat.md decides once per day
 # whether to run). Without an interval the heartbeat never fires and the audit never
-# runs; gm-rh and cos-rh use the same 3600.
+# runs; cos-rh uses the same 3600.
 heartbeat_interval: 3600
 respond_to: allowlist
+# The auditor's public key and home channel (RH #audit), read by promise-watcher-rh:
+# its promise lines and asks are checked against this key, and its liveness output
+# is generated for this role.
+pubkey: e6ad8099f7affaa771f33257067baf8a354706519f166947547f782ae290e74b
+home_channel: c26fd298-ead9-4a38-bb41-b135c812fdef   # RH #audit
+# The four approvers: the Pulp team (equals) and Brian's Claude's RH key. Only they
+# may ask the auditor for anything.
 allowlist:
-  - 763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1   # Brian
-  - e5abab3a573180128c205fd9b7764511c81ee641b8594e6c7acbb2f90631a0a4   # Brian's Claude
+  - 763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1   # Brian Bouterse (bmbouter)
+  - 643fc9b6baf936feaa6b8dc3951948de4fb3bc16eef0ec08b5f00b11db84d710   # Dennis Kliban (dkliban)
+  - 84fc6f8fd8b69388481a16467564845ed2d9d8f351a33e444453c81c6afa06bd   # Decko de Brito (decko)
+  - b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db   # Brian's Claude (RH key)
 channels: []   # #audit membership is managed on the relay, not joined from here
