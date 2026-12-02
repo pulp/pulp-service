@@ -74,7 +74,8 @@ jira_cred="no"
 jira_proof=""
 if [ "$jira_cred" = yes ]; then
   # jira-selftest holds the credential itself and runs exactly one JQL search.
-  if out="$(jira-selftest 2>&1)"; then
+  # Bounded like every other probe, so a stalled server cannot wedge the run.
+  if out="$(timeout 30 jira-selftest 2>&1)"; then
     jira_proof="$(printf '%s' "$out" | grep -o 'PASS: .*' | tail -1)"
     [ -n "$jira_proof" ] || jira_proof="jira-selftest PASS"
   else
@@ -90,7 +91,7 @@ gh_cred=no; [ -n "${GH_TOKEN:-}" ] && gh_cred=yes
 gh_code="$(http_code https://api.github.com/)"
 gh_proof=""
 if [ "$gh_cred" = yes ] && command -v gh >/dev/null; then
-  if out="$(gh api repos/pulp/pulp-service --jq .full_name 2>&1)"; then
+  if out="$(timeout 30 gh api repos/pulp/pulp-service --jq .full_name 2>&1)"; then
     gh_proof="gh api repos/pulp/pulp-service: $out"
   else
     gh_proof="$(printf '%s' "$out" | tail -1)"
@@ -105,10 +106,10 @@ gl_cred=no; [ -n "${GITLAB_TOKEN:-}" ] && gl_cred=yes
 gl_code="$(http_code https://gitlab.cee.redhat.com/users/sign_in)"
 gl_proof=""
 if [ "$gl_cred" = yes ] && command -v glab >/dev/null; then
-  if out="$(GITLAB_HOST=gitlab.cee.redhat.com glab api user 2>&1 | jq -r .username 2>/dev/null)"; then
+  if out="$(timeout 30 env GITLAB_HOST=gitlab.cee.redhat.com glab api user 2>&1 | jq -r .username 2>/dev/null)"; then
     [ -n "$out" ] && gl_proof="glab api user: $out" || gl_proof="glab api user returned no username"
   else
-    gl_proof="$(GITLAB_HOST=gitlab.cee.redhat.com glab api user 2>&1 | tail -1)"
+    gl_proof="$(timeout 30 env GITLAB_HOST=gitlab.cee.redhat.com glab api user 2>&1 | tail -1)"
   fi
 else
   gl_proof="skipped: no credential"
@@ -120,7 +121,7 @@ pulp_cred="$(sec_present pulp-netrc)"
 pulp_proof=""
 if [ "$pulp_cred" = yes ]; then
   # pulp-api holds the netrc itself and refuses every write verb.
-  out="$(pulp-api GET /api/pulp/default/api/v3/status/ 2>&1 >/dev/null)"
+  out="$(timeout 30 pulp-api GET /api/pulp/default/api/v3/status/ 2>&1 >/dev/null)"
   rc=$?
   code="$(printf '%s' "$out" | grep -o 'HTTP [0-9]*' | tail -1)"
   if [ $rc -eq 0 ] && [ -n "$code" ]; then
@@ -140,13 +141,16 @@ gt_proof=""
 if [ "$gt_cred" = yes ]; then
   # The token goes to curl through its config on stdin, never argv, the same
   # pattern as sumo-search. The read lists organizations: a count, not data.
+  # -f plus the jq array check, so an error body (401 detail, HTML) cannot pass:
+  # jq 'length' on a non list object would print a number and fake a success.
   if out="$(printf 'header = "Authorization: Bearer %s"\n' "$GLITCHTIP_TOKEN" \
-      | curl -q -sS --max-time 20 --cacert "$cafile" -K - \
+      | curl -q -fsS --max-time 20 --cacert "$cafile" -K - \
           -H 'Accept: application/json' https://glitchtip.devshift.net/api/0/organizations/ 2>&1 \
-      | jq -r 'length' 2>/dev/null)"; then
+      | jq -r 'if type=="array" then length else error("not a list") end' 2>/dev/null)"; then
     [ -n "$out" ] && gt_proof="GET /api/0/organizations/: $out organizations" || gt_proof="GET /api/0/organizations/ returned no list"
   else
-    gt_proof="GET /api/0/organizations/ failed"
+    gt_code="$(http_code https://glitchtip.devshift.net/api/0/organizations/)"
+    gt_proof="GET /api/0/organizations/ failed (HTTP $gt_code)"
   fi
 else
   gt_proof="skipped: no credential"
@@ -219,10 +223,14 @@ Local binaries with no host of their own (kubectl shares the OpenShift rows, uv 
 printf '%s\n' "$msg"
 
 if [ "$post" -eq 1 ]; then
-  # Read the nsec straight into the environment of the buzz call only, the same
-  # handoff the base entrypoint does. Never echoed, never on argv.
+  # Read the nsec and the owner tag straight into the environment of the buzz
+  # call only, the same handoff the base entrypoint does (the tag from the
+  # Secret, which is its fallback when the definition carries no auth-tag
+  # file). Never echoed, never on argv.
   [ -s "$SEC/nsec" ] || { echo "reach-selftest: nsec not mounted; cannot post" >&2; exit 3; }
+  [ -s "$SEC/auth-tag" ] || { echo "reach-selftest: auth-tag not mounted; cannot post" >&2; exit 3; }
   printf '%s' "$msg" | BUZZ_RELAY_URL="$RELAY" BUZZ_PRIVATE_KEY="$(cat "$SEC/nsec")" \
+    BUZZ_AUTH_TAG="$(tr -d '\n' < "$SEC/auth-tag")" \
     buzz messages send --channel "$BENCH_CHANNEL" --content - >/dev/null \
     || { echo "reach-selftest: buzz send failed" >&2; exit 3; }
   echo "reach-selftest: table posted to #pulpbot-bench" >&2
