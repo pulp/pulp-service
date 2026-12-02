@@ -14,7 +14,7 @@ after `sudo -u pulp`; sudo can remove it even with `-E`.
 
 | Patch prefix     | GitHub repository                                          | PyPI package     | Current version tag |
 | ---------------- | ---------------------------------------------------------- | ---------------- | ------------------- |
-| `pulpcore/`      | [pulp/pulpcore](https://github.com/pulp/pulpcore)          | pulpcore         | 3.123.1             |
+| `pulpcore/`      | [pulp/pulpcore](https://github.com/pulp/pulpcore)          | pulpcore         | 3.124.0             |
 | `pulp_file/`     | [pulp/pulpcore](https://github.com/pulp/pulpcore)          | (bundled)        | 3.112.0             |
 | `pulp_container/`| [pulp/pulp_container](https://github.com/pulp/pulp_container) | pulp-container | 2.28.0              |
 | `pulp_python/`   | [pulp/pulp_python](https://github.com/pulp/pulp_python)    | pulp-python      | 3.38.0              |
@@ -38,6 +38,13 @@ The custom OCI storage backend (`OCIStorage`, ORAS client, Quay.io blob storage)
 The separate `oci-storage-backup-setup` repository is unaffected.
 
 ## Patches
+
+### 0086 - Allow the presence-only `""` jq filter in HeaderContentGuard
+
+- **Package:** pulpcore
+- **Files:** `pulpcore/app/models/publication.py`, `pulpcore/app/serializers/publication.py`
+- **Description:** pulpcore 3.124.0 (CVE-2026-123084) stopped running arbitrary jq in `HeaderContentGuard.permit()`. Unless `ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT` is enabled, a `jq_filter` must be a simple dotted path (`.a.b.c`), and anything else raises `PermissionError`. The per-domain identity guard that `signals._provision_domain_content_guards()` creates uses `jq_filter='""'`: a constant that ignores the header content, so the guard only asserts a valid `x-rh-identity` header is present. `""` is not a dotted path, so without this patch every domain's identity guard fails closed, both in the content app and in `PulpServiceAccessPolicy` content-guard checks. Fix: treat the exact literal `""` as a presence-only filter (`header_value = ""`) without invoking jq. The header must still be present, Base64 encoded and valid JSON, which matches the 3.123.x jq behavior. `HeaderContentGuardSerializer.validate_jq_filter()` accepts the same literal, so a full API update of a default identity guard doesn't fail with 400. Any other non-dotted filter is still rejected by both, so the CVE mitigation is preserved and the insecure flag stays disabled. Applies after 0078, which touches the same method.
+- **Upstream:** Candidate for a pulpcore change: treat a constant/empty filter as a built-in presence-only mode. Drop this patch once a pulpcore release supports that (or once the service guards stop using `""`).
 
 ### 0085 - Batch RepositoryContent inserts in add_content
 
@@ -196,11 +203,4 @@ The separate `oci-storage-backup-setup` repository is unaffected.
 
 - **Package:** pulpcore
 - **Files:** `pulpcore/content/handler.py`
-- **Description:** `_match_and_stream()` runs three more unguarded `ContentArtifact` queries that patches 0069-0071 didn't cover: the pass-through publication lookup, and (for repository versions served without a publication) the `index.html` existence check and the final content-artifact lookup. Seen in production as `OperationalError: canceling statement due to conflict with recovery` from the content app (a `core_contentartifact` lookup by `relative_path` scoped to a repository version's content, e.g. for a Maven repo) when the read replica killed the query mid-flight during hot-standby recovery. Adds `Handler._retry_content_artifact_query()`, a reusable async wrapper around the same catch-reset-retry pattern as patches 0069/0070, and applies it at all three call sites.
-
-### 0076 — Fix false-positive artifact-storage prefix check
-
-- **Package:** pulpcore
-- **Files:** `pulpcore/app/models/fields.py`
-- **Description:** `ArtifactFileField.pre_save()` used a raw string prefix check to detect whether an incoming file was already stored in Artifact storage. When `MEDIA_ROOT` is empty (e.g. S3-backed deployments), the prefix collapses to the bare string `"artifact"`, so any freshly uploaded file whose name happens to start with that substring (e.g. a Maven checksum sidecar like `artifact-2.42.13.pom.sha512`) was wrongly flagged as already being in storage, raising an unhandled `ValueError` and a 500. Fix: anchor the check on a real path boundary instead of a raw substring.
-- **Upstream:** Candidate for a pulpcore fix (pulpcore #8041).
+- **Description:** `_match_and_stream()` runs three more unguarded `ContentArtifact` queries that patches 0069-0071 didn't cover: the pass-through publication lookup, and (for repository versions served without a publication) the `index.html` existence check and the final content-artifact lookup. Seen in production as `OperationalError: canceling statement due to conflict with recovery` from the content app (a `core_contentartifact` lookup by `relative_path` scoped to a repository version's content, e.g. for a Maven repo) when the read replica killed the query mid-flight during hot-standby recovery. Adds `Handler._retry_content_artifact_query()`, a reusable async wrapper around the same catch-reset-retry pattern as patches 0069/0070, and applies it at all three call sites. Rebased onto pulpcore 3.124.0, where the queries filter repository membership with `Exists(...)` and the `index.html` probe iterates a one-row `values_list`. The probe is wrapped in a local coroutine so each retry rebuilds the queryset.
