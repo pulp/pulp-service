@@ -162,10 +162,6 @@ class Plan(unittest.TestCase):
         self.assertTrue(all(p[3].startswith("stale: liveness-") for p in posts))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CosHome(unittest.TestCase):
     """RH parity phase E: the CoS is a github role on the RH chart, so load_homes leaves it
     out; with_cos_home adds it back from its agent.yaml so liveness-cos-rh exists and its
@@ -184,3 +180,7 @@ class CosHome(unittest.TestCase):
         self.assertEqual([o["source"] for o in cos], [("liveness", "cos-rh")])
         self.assertEqual(sorted(o["id"] for o in out), ["liveness-cos-rh", "liveness-grocery", "liveness-todo"])
         self.assertEqual(problems, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

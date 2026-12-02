@@ -6,7 +6,7 @@
 # /run/secrets and are never printed.
 set -uo pipefail
 : "${AGENT_SLUG:?}" "${AGENT_DEFINITION_REPO:?}" "${AGENT_DEFINITION_REF:=main}" "${AGENT_REVISION:?}"
-STATE=${AGENT_STATE_DIR:-/state}
+export STATE=${AGENT_STATE_DIR:-/state}
 export CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$STATE/claude}
 export AGENT_WORKDIR=${AGENT_WORKDIR:-$STATE/work}
 export HOME=${HOME:-/home/agent}
@@ -25,7 +25,7 @@ PROMISE_CHECK='[ ! -x /usr/local/bin/promise-check ] || /usr/local/bin/promise-c
 # and the transcripts sidecar serves its mtime at GET /tick for promise-watcher-rh's
 # freshness pass, so a silently stopped agent (a dead heartbeat loop) is flagged by
 # code. It runs before the gate itself, so a gate that skips the model still ticks.
-TICK_STAMP='mkdir -p "${AGENT_RESTART_DIR:-/state/restart}" 2>/dev/null; date +%s > "${AGENT_RESTART_DIR:-/state/restart}/tick-at" 2>/dev/null || true'
+TICK_STAMP='mkdir -p "${AGENT_RESTART_DIR:-$STATE/restart}" 2>/dev/null; date +%s > "${AGENT_RESTART_DIR:-$STATE/restart}/tick-at" 2>/dev/null || true'
 promise_gate() {
   export PROMISE_WAKES_URL="${PROMISE_WAKES_BASE:-http://promise-watcher-rh:8080/wakes}/$AGENT_SLUG.json"
   export PROMISE_WAKES_STAMP="$AGENT_WORKDIR/.promise-wakes"

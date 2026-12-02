@@ -444,3 +444,14 @@ objects:
       ports:
       - protocol: TCP
         port: 8091
+    # parity phase E: promise-watcher-rh's freshness pass reads GET /tick
+    # (timestamps only) on the usage listener. promise-watcher-rh is not a
+    # buzz-agent template instance, so its pod label is app: promise-watcher-rh.
+    # Additive like the rules above; the usage token on 8091 is the gate.
+    - from:
+      - podSelector:
+          matchLabels:
+            app: promise-watcher-rh
+      ports:
+      - protocol: TCP
+        port: 8091
