@@ -30,6 +30,9 @@ Configuration, all from the environment:
   EXEMPT_PATHS       comma separated globs that never need a yes (default:
                      docs/*,README.md,*/README.md,RESTORE.md,VERSIONS.md).
                      Charters and skills are .md too and do need a yes.
+  SCOPE_PATHS        comma separated pathspecs; when set, only commits that
+                     touch one of these paths are checked (the Auditor scopes
+                     a busy product repo down to the agent definitions).
   CLOCK_SLACK        seconds a yes may postdate its commit (default 300)
   BUZZ               path to the buzz CLI (default: buzz); it needs
                      BUZZ_RELAY_URL and BUZZ_PRIVATE_KEY for an identity that
@@ -128,6 +131,7 @@ MODE = os.environ.get("MODE", "warn")
 EXEMPT = [g.strip() for g in os.environ.get("EXEMPT_PATHS", DEFAULT_EXEMPT).split(",") if g.strip()]
 SLACK = int(os.environ.get("CLOCK_SLACK", "300"))
 BUZZ = os.environ.get("BUZZ", "buzz")
+SCOPE_PATHS = [p.strip() for p in os.environ.get("SCOPE_PATHS", "").split(",") if p.strip()]
 
 HEX64 = re.compile(r"\b[0-9a-f]{64}\b")
 SHORT = re.compile(r"\b[0-9a-f]{8,63}\b")
@@ -229,19 +233,26 @@ def check_commit(sha):
     return "BAD", "; ".join(reasons), subject
 
 
+def rev_list(*args):
+    cmd = ["rev-list", "--no-merges", "--reverse", *args]
+    if SCOPE_PATHS:
+        cmd += ["--", *SCOPE_PATHS]
+    return git(*cmd).split()
+
+
 def main(argv):
     if not APPROVERS or not GM_KEYS or not CHANNELS:
         die("APPROVER_KEYS, GM_KEY and APPROVAL_CHANNELS must all be set")
     if MODE not in ("warn", "block"):
         die("MODE must be warn or block")
     if len(argv) == 3 and argv[1] == "--since":
-        shas = git("rev-list", "--no-merges", "--reverse", f"--since={argv[2]}", "HEAD").split()
+        shas = rev_list(f"--since={argv[2]}", "HEAD")
     elif len(argv) == 3:
         base, head = argv[1], argv[2]
         if not base.strip("0"):  # new branch: Gitea sends an all zero base
             shas = [head]
         else:
-            shas = git("rev-list", "--no-merges", "--reverse", f"{base}..{head}").split()
+            shas = rev_list(f"{base}..{head}")
     else:
         print(__doc__)
         sys.exit(2)

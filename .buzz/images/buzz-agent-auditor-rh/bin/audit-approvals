@@ -20,13 +20,16 @@ tmp=$(mktemp -d) || { echo "pulp-service: no tmp dir"; exit 1; }
 if ! timeout 120 git clone --quiet https://github.com/pulp/pulp-service.git "$tmp/pulp-service" 2>/dev/null; then
   rm -rf "$tmp"; echo "CHECK FAILED (pulp-service): clone failed or timed out"; exit 1
 fi
-# Approver list, GM key and channels come from this image's config file; MODE=warn is
+# Approver list, GM key, channels and the SCOPE_PATHS that keep the check on the
+# agent definitions (.buzz and deploy/buzz-agents, a busy product repo otherwise
+# drowns the real findings) come from this image's config file; MODE=warn is
 # this check's behaviour, not a principal. The pinned check runs with the clone as its
 # working directory so git log reads the clone, but the file itself is the image's.
 # EXEMPT_PATHS, CLOCK_SLACK and BUZZ are approval-check knobs that otherwise read from
 # the ambient environment, so a compromised session could set EXEMPT_PATHS='*' and
 # exempt every commit. Unset them here so approval-check uses its own baked defaults;
-# the env file only sets the approver list, GM key and channels.
+# the env file sets the approver list, GM key, channels and scope (sourcing it
+# overwrites any ambient SCOPE_PATHS, so a session cannot narrow the scope either).
 out=$( set -a; . /opt/agent/approval-check-pulpservice.env; set +a; export MODE=warn
   unset EXEMPT_PATHS CLOCK_SLACK BUZZ
   cd "$tmp/pulp-service" && /usr/local/bin/approval-check --since yesterday 2>&1 )

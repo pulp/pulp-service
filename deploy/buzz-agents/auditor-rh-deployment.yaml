@@ -11,7 +11,9 @@ metadata:
   annotations:
     qontract.recycle: 'true'
 spec:
-  replicas: 1
+  # 0 until the image tag buzz-agent-auditor-rh-v0.2.0 exists: the digest pin PR that
+  # follows the image build flips this to 1 (review, bd0e5be1).
+  replicas: 0
   strategy:
     type: Recreate
   selector:
