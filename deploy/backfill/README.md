@@ -79,6 +79,8 @@ less), so 3 workers need roughly 4 GB; the jobs ask for 6Gi. Lower `BACKFILL_WOR
 if a job reports OOM-killed windows.
 
 
-Each window takes ~40s (12 five-minute CloudWatch queries). Four Jobs x 3 workers keeps
-the account well under the 30 concurrent Logs Insights queries limit shared with the
-hourly CronJobs. Expect roughly 8-12 hours for the full range.
+Measured per busy hour from a laptop: maven ~40s, python ~70s, rpm ~90s, access ~105s
+(12+ five-minute CloudWatch queries each). With 3 workers that is roughly 13-18 hours per
+type for 2,160 hours; in-cluster should be faster. Four Jobs x 3 workers stays under the
+30 concurrent Logs Insights queries limit shared with the hourly CronJobs, so raise
+`BACKFILL_WORKERS` only with the memory limit.
