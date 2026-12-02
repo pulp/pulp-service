@@ -6,7 +6,7 @@
 # /run/secrets and are never printed.
 set -uo pipefail
 : "${AGENT_SLUG:?}" "${AGENT_DEFINITION_REPO:?}" "${AGENT_DEFINITION_REF:=main}" "${AGENT_REVISION:?}"
-STATE=${AGENT_STATE_DIR:-/state}
+export STATE=${AGENT_STATE_DIR:-/state}
 export CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-$STATE/claude}
 export AGENT_WORKDIR=${AGENT_WORKDIR:-$STATE/work}
 export HOME=${HOME:-/home/agent}
@@ -21,6 +21,11 @@ DEF=$REPO_DIR/.buzz/agents/$AGENT_SLUG
 # watcher. Only a buzz-acp with --heartbeat-gate (the sprig-rh build) can run a gate; on any other the beats stay as
 # they were, since an ungated check heartbeat would start a turn every interval.
 PROMISE_CHECK='[ ! -x /usr/local/bin/promise-check ] || /usr/local/bin/promise-check'
+# Liveness tick (parity phase E): every beat stamps tick-at beside the restart markers,
+# and the transcripts sidecar serves its mtime at GET /tick for promise-watcher-rh's
+# freshness pass, so a silently stopped agent (a dead heartbeat loop) is flagged by
+# code. It runs before the gate itself, so a gate that skips the model still ticks.
+TICK_STAMP='mkdir -p "${AGENT_RESTART_DIR:-$STATE/restart}" 2>/dev/null; date +%s > "${AGENT_RESTART_DIR:-$STATE/restart}/tick-at" 2>/dev/null || true'
 promise_gate() {
   export PROMISE_WAKES_URL="${PROMISE_WAKES_BASE:-http://promise-watcher-rh:8080/wakes}/$AGENT_SLUG.json"
   export PROMISE_WAKES_STAMP="$AGENT_WORKDIR/.promise-wakes"
@@ -34,9 +39,10 @@ promise_gate() {
   [ -n "$own" ] || [ "$BUZZ_ACP_HEARTBEAT_PROMPT_FILE" = /opt/agent/promise-heartbeat.md ] \
     || own='echo "Routine: run your heartbeat steps (heartbeat.md)."'
   if [ -n "$own" ]; then
-    BUZZ_ACP_HEARTBEAT_GATE="$(printf '(\n%s\n)\ns=$?\n[ "$s" != 0 ] || { %s; }\nexit $s' "$own" "$PROMISE_CHECK")"
+    BUZZ_ACP_HEARTBEAT_GATE="$(printf '%s\n(\n%s\n)\ns=$?\n[ "$s" != 0 ] || { %s; }\nexit $s' "$TICK_STAMP" "$own" "$PROMISE_CHECK")"
   else
-    BUZZ_ACP_HEARTBEAT_GATE="$PROMISE_CHECK"
+    BUZZ_ACP_HEARTBEAT_GATE="$TICK_STAMP
+$PROMISE_CHECK"
   fi
   export BUZZ_ACP_HEARTBEAT_GATE
 }

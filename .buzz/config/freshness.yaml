@@ -1,4 +1,14 @@
 # Outputs promise-watcher-rh keeps fresh (.buzz/images/promise-watcher-rh/watcher.py, "Freshness"). Each names its
-# owner role, a max age and one source; a stale one gets a `stale:` post in the owner's home channel. Agents declare
-# their own outputs in their agent.yaml `outputs:`. No liveness block yet: RH transcripts sidecars have no tick port.
+# owner role, a max age and one source; a stale one gets a `stale:` post in the owner's home channel (the CoS's:
+# #staff) and, after STALE_ESCALATE_S of owner silence, an `escalated: stale` one step up the org chart. Agents declare
+# their own outputs in their agent.yaml `outputs:` (none yet: RH agents' work lands as Buzz posts and pull requests,
+# which the promise, wait and ask machinery already watches; a content output with a GitHub source is declared the day
+# one exists).
 outputs: []
+# Liveness (parity phase E): one output per agent role with a home channel, liveness-<role>, its heartbeat gate's
+# tick as served by its transcripts sidecar (GET /tick, buzz-transcripts v0.1.4). Owned by cos-rh, so a stale one is
+# flagged in #staff and escalated to Brian's Claude by code. max_age 3h covers an hourly heartbeat with room for a
+# busy turn and one missed beat.
+liveness:
+  owner: cos-rh
+  max_age: 3h

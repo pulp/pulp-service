@@ -189,6 +189,17 @@ check "usage coerces a non-string model to a string key without crashing" '[ "$(
 check "usage rejects a zero hours window" '[ "$(code -H "$AUTH: Bearer $UTOKV" "localhost:18097/usage?hours=0")" = 400 ]'
 check "usage healthz needs no token" '[ "$(code localhost:18097/healthz)" = 200 ]'
 check "usage without a token is 401" '[ "$(code "localhost:18097/usage?hours=1")" = 401 ]'
+# /tick (parity phase E): liveness timestamps only, no token, for promise-watcher-rh's
+# freshness pass. last_tick is the heartbeat gate's stamp, last_heartbeat the newest
+# transcript file's mtime.
+mkdir -p "$DU/rh/restart"; date +%s > "$DU/rh/restart/tick-at"
+TK=$(curl -s localhost:18097/tick)
+RT=$(printf '%s' "$TK" | python3 -c 'import sys,json
+d=json.load(sys.stdin)
+ok = set(d)=={"last_tick","last_heartbeat"} and d["last_tick"] and d["last_heartbeat"] and d["last_heartbeat"][:2]=="20"
+print("OK" if ok else "BAD "+repr(d))')
+check "tick serves last_tick and last_heartbeat timestamps without a token" '[ "$RT" = OK ]'
+check "tick carries no counts and no text" '[[ "$TK" != *days* && "$TK" != *input_tokens* ]]'
 # Cross rejection: each listener accepts only its own token, so a leak stays bounded.
 check "usage listener refuses the transcript token" '[ "$(code -H "$AUTH: Bearer $TTOKV" "localhost:18097/usage?hours=1")" = 401 ]'
 check "usage listener serves no transcript route even with its own token" '[ "$(code -H "$AUTH: Bearer $UTOKV" "localhost:18097/sessions?hours=1")" = 404 ] && [ "$(code -H "$AUTH: Bearer $UTOKV" "localhost:18097/show?hours=1")" = 404 ] && [ "$(code -H "$AUTH: Bearer $UTOKV" "localhost:18097/session?id=$S")" = 404 ]'

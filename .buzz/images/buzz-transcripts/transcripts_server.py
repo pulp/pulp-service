@@ -17,7 +17,15 @@ The usage listener (USAGE_PORT, default 8091) serves the chief of staff's meteri
 and serves counts only, never transcript text:
 
     GET /usage?hours=N             per day, per model, this pod's summed token counts
+    GET /tick                      liveness timestamps for promise-watcher-rh (see below)
     GET /healthz
+
+GET /tick is unauthenticated (like /healthz) and answers timestamps only, never
+counts or text: last_tick, the mtime of the agent's heartbeat gate stamp
+(<community>/restart/tick-at, written each beat by the base image's agent-entrypoint),
+and last_heartbeat, the mtime of the newest transcript file (when the agent last
+worked). promise-watcher-rh's freshness pass reads it to flag a silently stopped
+agent; either field is null when nothing has been recorded yet.
 
 Each listener accepts only its own token: the transcript listener the content of
 TRANSCRIPTS_TOKEN_FILE, the usage listener the content of USAGE_TOKEN_FILE. The two
@@ -246,6 +254,33 @@ def stamp(t):
     return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(t))
 
 
+def tick_times():
+    """(last_tick, last_heartbeat), each a unix time or None: the heartbeat gate's
+    tick-at stamp and the newest transcript file's mtime, the newest across every
+    community mounted under ROOT. Timestamps only, so /tick may serve them without
+    a token."""
+    tick = beat = None
+    for p in glob.glob(f"{ROOT}/*/restart/tick-at"):
+        if not inside_root(p):
+            continue
+        try:
+            mt = os.path.getmtime(p)
+        except OSError:
+            continue
+        tick = mt if tick is None else max(tick, mt)
+    for mt, _, _, _ in sessions(time.time() - MAX_HOURS * 3600):
+        beat = mt if beat is None else max(beat, mt)
+    return tick, beat
+
+
+def tick_body():
+    """The /tick response: ISO times promise-watcher-rh's freshness pass reads."""
+    tick, beat = tick_times()
+    iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)) if t else None
+    return json.dumps({"last_tick": iso(tick), "last_heartbeat": iso(beat)},
+                      separators=(",", ":"), sort_keys=True)
+
+
 USAGE_FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 
 
@@ -426,6 +461,10 @@ class UsageHandler(BaseHandler):
         q = parse_qs(u.query)
         if u.path == "/healthz":
             return self.reply(200, "ok\n")
+        # Timestamps only, never counts or text, so no token is needed (the watcher
+        # holds no per-agent usage tokens).
+        if u.path == "/tick":
+            return self.reply(200, tick_body() + "\n", "application/json; charset=utf-8")
         err = self.auth_error()
         if err:
             return self.reply(*err)
@@ -442,7 +481,7 @@ class UsageHandler(BaseHandler):
             if len(body.encode()) > MAX_RESPONSE_BYTES:
                 return self.reply(400, "usage response too large; narrow the hours window\n")
             return self.reply(200, body + "\n", "application/json; charset=utf-8")
-        return self.reply(404, "only /usage and /healthz are served here\n")
+        return self.reply(404, "only /usage, /tick and /healthz are served here\n")
 
 
 if __name__ == "__main__":

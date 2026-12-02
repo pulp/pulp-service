@@ -74,7 +74,7 @@ answered. The owners' wakes files carry wait, asked and answered wakes beside th
 
 Sixth job (Brian, 2026-12-01, #staff 8c76ebc5, goal upkeep/no-silent-stops, pieces B1 to B3): freshness. Every
 FRESHNESS_S it reads each declared output's age (.buzz/config/freshness.yaml on pulp/pulp-service, agents'
-agent.yaml `outputs:`, and each agent's liveness once RH transcripts sidecars have a tick port); a stale one gets a top level `stale: <id> ...`
+agent.yaml `outputs:`, and each agent's liveness from its transcripts sidecar's tick port, buzz-transcripts v0.1.4 up); a stale one gets a top level `stale: <id> ...`
 post in its owner's home channel and a stale wake, `fresh: <id>` in that thread once it moves, and one `escalated:
 stale <id>` up the org chart after STALE_ESCALATE_S of owner silence ("Freshness" below).
 
@@ -1343,7 +1343,7 @@ FRESHNESS_PATH = ".buzz/config/freshness.yaml"
 FRESHNESS_S = int(os.environ.get("FRESHNESS_S", "1800"))
 STALE_ESCALATE_S = int(os.environ.get("STALE_ESCALATE_S", str(4 * 3600)))
 STALE_WINDOW_S = int(os.environ.get("STALE_WINDOW_S", str(3 * 86400)))  # a stale thread older is posted afresh
-TICK_URL = os.environ.get("TICK_URL", "http://buzz-agent-{agent}-transcripts:8091/tick")  # RH sidecars have no tick port yet
+TICK_URL = os.environ.get("TICK_URL", "http://buzz-agent-{agent}-transcripts:8091/tick")  # buzz-transcripts v0.1.4 up (parity phase E)
 STAFF_CHANNEL = os.environ.get("STAFF_CHANNEL", "ab32a1ee-7b21-4187-a556-de579d1c6a7a")  # RH #staff
 OUTPUT_ID = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,63}\Z")
 AGE = re.compile(r"\A([1-9][0-9]{0,4})([mh])\Z")
@@ -1578,6 +1578,17 @@ def freshness_plan(world, outputs, states, threads, watcher_pk, valid=verify_eve
     return posts, wakes
 
 
+def with_cos_home(homes, text):
+    """homes plus the CoS's own home channel when its agent.yaml names one. On the RH chart the CoS is a github
+    role (it pushes the team's pull requests), so load_homes leaves it out; its liveness output and its own declared
+    outputs are wanted all the same (RH parity phase E, 2026-12-02)."""
+    home = agent_home(text or "")
+    if home and COS_ROLE not in homes:
+        homes = dict(homes)
+        homes[COS_ROLE] = home
+    return homes
+
+
 def freshness_read():
     """(world, outputs, problems): the org, homes, agent.yaml docs and config/freshness.yaml from main."""
     homes, texts = {}, {}
@@ -1588,6 +1599,14 @@ def freshness_read():
         if e.code != 404:
             raise
         doc = {}
+    if COS_ROLE not in texts:
+        try:
+            texts[COS_ROLE] = gh_file(AGENTS_REPO, f"{AGENT_DIR}/{COS_ROLE}/agent.yaml")
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            texts[COS_ROLE] = None
+    homes = with_cos_home(homes, texts.get(COS_ROLE))
     agent_docs = {}
     for role, t in texts.items():
         try:
