@@ -1,14 +1,46 @@
-# Snowpipe backfill Job (PULP-2835)
+# Snowpipe backfill Jobs (PULP-2835)
 
 One-shot replay of the hourly access/content log exports into the Snowpipe bucket.
 Each Job runs the stock `export-*` CLI for every hour in `[START, END)`, uploads the
 Parquet file to `s3://<dataverse bucket>/data/` (maven: `data/maven/`) as
 `..._<HOUR>_<SUFFIX>.parquet`, copies it to the backup bucket and writes a
 `backfill/<type>/<suffix>/<HOUR>.done` marker there. Reruns skip finished hours, so
-a failed or killed Job is safe to rerun with the same parameters.
+a failed or killed Job is safe to rerun.
 
-It is deliberately **not** in `clowdapp.yaml`: a `ClowdJobInvocation` cannot take
-per-run parameters and would run on every deploy in every environment.
+## How it is deployed
+
+Nothing here is run by hand on the cluster. `deploy/clowdapp.yaml` carries:
+
+* a ConfigMap `pulp-backfill-exports` holding `backfill_exports.py` (a unit test keeps
+  it identical to the file in this directory - edit the file, then copy it into the
+  ConfigMap),
+* four Clowder jobs `backfill-snowpipe-{access,python,rpm,maven}-v1`, and
+* four `ClowdJobInvocation`s with the same names, so each Job starts when the
+  template is applied.
+
+The Jobs are driven by template parameters that **default to empty**. With
+`BACKFILL_LOG_GROUP` empty every Job logs "Skipping" and exits 0 before installing
+anything, so stage and the old CRC namespaces only run a no-op. Only the
+`pulp-prod.pulpp01ue1` section of `app-interface/data/services/pulp/deploy.yml` sets
+the parameters:
+
+```yaml
+BACKFILL_LOG_GROUP: "pulpp01ue1.pulp-prod"
+BACKFILL_START: "2026-09-03T00:00:00Z"
+BACKFILL_END: "2026-12-02T02:00:00Z"          # python, rpm, maven
+BACKFILL_END_ACCESS: "2026-12-02T03:00:00Z"   # access: its 02:00 hour crashed
+# optional: BACKFILL_SUFFIX, BACKFILL_WORKERS (3), BACKFILL_DRY_RUN ("true")
+```
+
+**Sequencing matters.** A completed `ClowdJobInvocation` is never rerun, so set the
+parameters in the *same* app-interface MR that promotes the pulp-service ref that
+introduces these Jobs. If the ref lands first, the `-v1` invocations complete as
+no-ops and the next run needs `-v2` names in `clowdapp.yaml`. The same rule applies to
+every later run (different range or log group): bump the names to `-v2`.
+
+Read-only progress checks (from the cluster or CloudWatch): the Jobs' pod logs print
+`OK <type> <hour> rows=N` per window and a final `Done: ok=... failed=...` line; the
+backup bucket holds `backfill/<type>/<suffix>/<HOUR>.done` markers.
 
 ## Rules that keep the data correct
 
@@ -21,46 +53,10 @@ per-run parameters and would run on every deploy in every environment.
   would be loaded twice. The dedicated-cluster group (`pulpp01ue1.pulp-prod`) was never
   exported before 2026-12-02T02:00Z, so it is safe for the whole range. For the old
   group only replay hours with zero rows in Snowflake.
-* Stop `END` at the first hour the CronJobs already covered: `2026-12-02T02:00:00Z`,
-  except `access`, whose 02:00 hour crashed 7 times (OOM at 1Gi) - use
-  `2026-12-02T03:00:00Z` for it.
+* Stop the range at the first hour the CronJobs already covered (`2026-12-02T02:00:00Z`),
+  except `access`, whose 02:00 hour crashed 7 times (OOM at 1Gi) - end it at
+  `2026-12-02T03:00:00Z`.
 * CloudWatch retention is 90 days, so the oldest hours disappear daily.
-
-## Run (pulp-prod on pulpp01ue1)
-
-```bash
-oc login --token=... --server=https://api.pulpp01ue1.ugjo.p3.openshiftapps.com:443   # token login
-oc project pulp-prod
-
-# once (and again after editing the script)
-oc create configmap pulp-backfill-exports \
-  --from-file=deploy/backfill/backfill_exports.py --dry-run=client -o yaml | oc apply -f -
-
-# dry run: lists windows and checks markers, exports nothing
-oc process -f deploy/backfill/job-template.yaml \
-  -p CONTENT_TYPE=rpm -p LOG_GROUP=pulpp01ue1.pulp-prod \
-  -p START=2026-12-01T00:00:00Z -p END=2026-12-01T06:00:00Z -p DRY_RUN=true -p RUN=dry | oc apply -f -
-
-# smoke test one day, then check the objects in the Snowpipe bucket
-oc process -f deploy/backfill/job-template.yaml \
-  -p CONTENT_TYPE=rpm -p LOG_GROUP=pulpp01ue1.pulp-prod \
-  -p START=2026-12-01T00:00:00Z -p END=2026-12-02T00:00:00Z -p RUN=smoke | oc apply -f -
-oc logs -f job/backfill-rpm-smoke
-
-# full range, dedicated-cluster group (one Job per type)
-for t in python rpm maven; do
-  oc process -f deploy/backfill/job-template.yaml \
-    -p CONTENT_TYPE=$t -p LOG_GROUP=pulpp01ue1.pulp-prod \
-    -p START=2026-09-03T00:00:00Z -p END=2026-12-02T02:00:00Z | oc apply -f -
-done
-oc process -f deploy/backfill/job-template.yaml \
-  -p CONTENT_TYPE=access -p LOG_GROUP=pulpp01ue1.pulp-prod \
-  -p START=2026-09-03T00:00:00Z -p END=2026-12-02T03:00:00Z | oc apply -f -
-```
-
-Jobs are named `<suffix>-<type>-<run>`. Delete one with `oc delete job <name>`; its markers
-stay, so recreating it (same or new `-p RUN=`) resumes. Delete markers under `backfill/<type>/<suffix>/` in the backup bucket to force
-a redo.
 
 ## After the files land
 

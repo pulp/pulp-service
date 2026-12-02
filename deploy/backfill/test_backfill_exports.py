@@ -147,3 +147,57 @@ def test_process_window_failure_leaves_no_marker(monkeypatch):
     with pytest.raises(RuntimeError):
         bf.process_window(cfg, cfg.start)
     assert store == {}
+
+
+def _clowdapp():
+    import pathlib
+
+    import yaml
+
+    path = pathlib.Path(__file__).resolve().parent.parent / "clowdapp.yaml"
+    return yaml.safe_load(path.read_text())
+
+
+def test_clowdapp_configmap_matches_script():
+    import pathlib
+
+    template = _clowdapp()
+    configmap = next(
+        o
+        for o in template["objects"]
+        if o["kind"] == "ConfigMap" and o["metadata"]["name"] == "pulp-backfill-exports"
+    )
+    script = (
+        pathlib.Path(__file__).resolve().parent / "backfill_exports.py"
+    ).read_text()
+    assert configmap["data"]["backfill_exports.py"] == script, (
+        "ConfigMap in clowdapp.yaml is out of sync with deploy/backfill/backfill_exports.py"
+    )
+
+
+def test_clowdapp_backfill_jobs_are_wired_and_prod_gated():
+    template = _clowdapp()
+    app = next(o for o in template["objects"] if o["kind"] == "ClowdApp")
+    jobs = {
+        j["name"]: j
+        for j in app["spec"]["jobs"]
+        if j["name"].startswith("backfill-snowpipe-")
+    }
+    assert sorted(jobs) == [
+        f"backfill-snowpipe-{t}-v1" for t in sorted(bf.CONTENT_TYPES)
+    ]
+
+    invocations = {
+        o["metadata"]["name"]: o["spec"]["jobs"]
+        for o in template["objects"]
+        if o["kind"] == "ClowdJobInvocation"
+        and o["metadata"]["name"].startswith("backfill-")
+    }
+    assert invocations == {name: [name] for name in jobs}
+
+    params = {p["name"]: p for p in template["parameters"]}
+    # empty log group => the jobs exit 0 before installing anything (non-prod environments)
+    assert params["BACKFILL_LOG_GROUP"]["value"] == ""
+    for job in jobs.values():
+        assert 'if [ -z "$BACKFILL_LOG_GROUP" ]' in job["podSpec"]["args"][0]
+        assert job["restartPolicy"] == "Never"
