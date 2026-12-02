@@ -1,7 +1,7 @@
 """Tests for CloudWatch query truncation handling and automatic subdivision."""
 
 import random
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -24,7 +24,12 @@ def _make_cloudwatch_record(index):
 
 
 def _make_query_result(count, records_matched=None):
-    """Build a get_query_results response with `count` records."""
+    """Build a get_query_results response with `count` records.
+
+    A full page with no explicit `records_matched` implies there were more matches.
+    """
+    if records_matched is None and count >= CLOUDWATCH_RESULT_LIMIT:
+        records_matched = count + 1
     return {
         "status": "Complete",
         "results": [_make_cloudwatch_record(idx % 60) for idx in range(count)],
@@ -121,6 +126,23 @@ class TestFetchChunkSubdivision:
             _fetch_chunk(
                 mock_logs_client, "/log-group", "query", start, datetime(2026, 6, 1, 0, 0, 1)
             )
+
+    def test_exactly_limit_matches_is_complete_not_truncated(self, mock_logs_client):
+        exact = _make_query_result(
+            CLOUDWATCH_RESULT_LIMIT, records_matched=CLOUDWATCH_RESULT_LIMIT
+        )
+        mock_logs_client.get_query_results.return_value = exact
+
+        results = _fetch_chunk(
+            mock_logs_client,
+            "/log-group",
+            "query",
+            datetime(2026, 6, 1, 0, 0, 0),
+            datetime(2026, 6, 1, 0, 0, 1),
+        )
+
+        assert len(results) == CLOUDWATCH_RESULT_LIMIT
+        assert mock_logs_client.start_query.call_count == 1
 
     def test_detects_truncation_from_records_matched(self, mock_logs_client):
         """Fewer rows than the limit but more matched than returned is still truncated."""
@@ -283,6 +305,30 @@ class TestEveryEventReturnedExactlyOnce:
         assert starts_ends[-1][1] == self.BASE + 3599
         for (_, end), (next_start, _) in zip(starts_ends, starts_ends[1:]):
             assert next_start == end + 1
+
+    @pytest.mark.parametrize("tz", ["America/New_York", "Europe/London"])
+    def test_independent_of_container_timezone_across_dst(self, monkeypatch, tz):
+        import time
+
+        monkeypatch.setenv("TZ", tz)
+        time.tzset()
+        try:
+            # 2026-03-08 06:30Z..07:30Z spans the US spring-forward instant
+            base = int(datetime(2026, 3, 8, 6, 30, tzinfo=timezone.utc).timestamp())
+            events = [base + sec for sec in range(3600) for _ in range(2)]
+            fake = FakeInsights(events)
+
+            results = self._export(fake, base, base + 3599)
+
+            assert len(results) == len(events)
+            starts_ends = sorted(fake.queries)
+            assert starts_ends[0][0] == base
+            assert starts_ends[-1][1] == base + 3599
+            for (_, end), (next_start, _) in zip(starts_ends, starts_ends[1:]):
+                assert next_start == end + 1
+        finally:
+            monkeypatch.undo()
+            time.tzset()
 
     def test_burst_beyond_resolution_fails_loudly(self):
         # 20K events inside a single second cannot be split any further

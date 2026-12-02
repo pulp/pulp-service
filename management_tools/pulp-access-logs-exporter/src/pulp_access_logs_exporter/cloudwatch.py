@@ -1,7 +1,7 @@
 """CloudWatch Logs Insights query execution."""
 
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any
 import boto3
 import pyarrow as pa
@@ -119,12 +119,20 @@ def _execute_query(
 
 
 def _is_truncated(result: dict) -> bool:
-    """True when the query matched more events than it returned."""
+    """True when the query matched more events than it returned.
+
+    ``statistics.recordsMatched`` is the true number of matching events, so it
+    tells a window that happens to hold exactly CLOUDWATCH_RESULT_LIMIT events
+    (complete) from one that held more (truncated). It equals ``len(results)`` for
+    every non-truncated window of our queries (plain ``filter``/``parse``/``fields``
+    pipelines); a query that adds a ``stats`` stage would break that assumption.
+    A full page without ``recordsMatched`` is treated as truncated.
+    """
     returned = len(result["results"])
-    if returned >= CLOUDWATCH_RESULT_LIMIT:
-        return True
     matched = result.get("statistics", {}).get("recordsMatched")
-    return matched is not None and int(matched) > returned
+    if matched is None:
+        return returned >= CLOUDWATCH_RESULT_LIMIT
+    return int(matched) > returned
 
 
 def _fetch_chunk(
@@ -174,7 +182,7 @@ def _fetch_chunk(
                 f"matched {records_matched}); refusing to export incomplete data."
             )
         midpoint_epoch = start_epoch + (end_epoch - start_epoch) // 2
-        midpoint = datetime.fromtimestamp(midpoint_epoch)
+        midpoint = datetime.fromtimestamp(midpoint_epoch, tz=timezone.utc)
         print(
             f"{'  ' * depth}  Truncated at {len(chunk_results)} records "
             f"(matched {records_matched}), subdividing at {midpoint.isoformat()}..."
@@ -227,9 +235,10 @@ def fetch_cloudwatch_logs(
     logs_client = boto3.client("logs", region_name=region)
 
     chunk_duration = timedelta(minutes=5)
-    start_dt = datetime.fromtimestamp(start_time)
+    # UTC keeps the 5-minute stepping independent of the container's timezone/DST.
+    start_dt = datetime.fromtimestamp(start_time, tz=timezone.utc)
     # Internally windows are half-open, so move the inclusive end up one second.
-    end_dt = datetime.fromtimestamp(end_time + 1)
+    end_dt = datetime.fromtimestamp(end_time + 1, tz=timezone.utc)
 
     all_results = []
     current = start_dt
