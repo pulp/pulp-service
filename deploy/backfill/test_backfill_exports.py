@@ -247,3 +247,59 @@ def test_dedupe_parquet_leaves_clean_files_untouched(tmp_path):
 
     assert bf.dedupe_parquet(str(path)) == 2
     assert path.read_bytes() == before
+
+
+def test_dedupe_parquet_with_production_column_types(tmp_path):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    from datetime import datetime
+
+    schema = pa.schema(
+        [
+            ("timestamp", pa.timestamp("ns")),
+            ("domain", pa.string()),
+            ("artifact_size", pa.int64()),
+            ("status_code", pa.int16()),
+            ("cache_hit", pa.bool_()),
+            ("org_id", pa.string()),
+            ("epoch", pa.int32()),
+        ]
+    )
+    boundary = datetime(2026, 11, 20, 14, 2, 30, 924000)
+    rows = [
+        {
+            "timestamp": boundary,
+            "domain": "d",
+            "artifact_size": 5,
+            "status_code": 302,
+            "cache_hit": None,
+            "org_id": None,
+            "epoch": 0,
+        },
+        {
+            "timestamp": boundary,
+            "domain": "d",
+            "artifact_size": 5,
+            "status_code": 302,
+            "cache_hit": None,
+            "org_id": None,
+            "epoch": 0,
+        },  # boundary duplicate (nulls)
+        {
+            "timestamp": datetime(2026, 11, 20, 14, 0, 0),
+            "domain": "d",
+            "artifact_size": None,
+            "status_code": 304,
+            "cache_hit": True,
+            "org_id": "1",
+            "epoch": 1,
+        },
+    ]
+    path = tmp_path / "x.parquet"
+    pq.write_table(pa.Table.from_pylist(rows, schema=schema), path)
+
+    assert bf.dedupe_parquet(str(path)) == 2
+
+    out = pq.read_table(path)
+    assert out.schema.equals(schema)
+    assert out["timestamp"].to_pylist() == sorted(out["timestamp"].to_pylist())

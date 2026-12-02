@@ -32,6 +32,10 @@ BACKFILL_END_ACCESS: "2026-12-02T03:00:00Z"   # access: its 02:00 hour crashed
 # optional: BACKFILL_SUFFIX, BACKFILL_WORKERS (3), BACKFILL_DRY_RUN ("true")
 ```
 
+**Keep `BACKFILL_SUFFIX` constant across the smoke and full runs; only change
+`BACKFILL_RUN`.** Markers are keyed by type/suffix/hour, so a different suffix would
+load the smoke hours a second time.
+
 **Sequencing matters.** A completed `ClowdJobInvocation` is never rerun, so set the
 parameters in the *same* app-interface MR that promotes the pulp-service ref that
 introduces these Jobs (otherwise the default-labelled `-v1` invocations complete as
@@ -50,7 +54,8 @@ backup bucket holds `backfill/<type>/<suffix>/<HOUR>.done` markers.
   `pulp_content_rpm_<HOUR>.parquet`. Use `backfill` for `pulpp01ue1.pulp-prod` and
   `backfillcrc` for the old `crcp01ue1.pulp-prod` group. Both still match the pipe
   patterns (`pulp_content_rpm_.*.parquet`, ...).
-* **Never replay hours Snowflake already holds from the same log group** - the rows
+* **Never replay hours Snowflake already holds from the same log group (this is the
+  one guard the code cannot enforce; it only dedupes within a file)** - the rows
   would be loaded twice. The dedicated-cluster group (`pulpp01ue1.pulp-prod`) was never
   exported before 2026-12-02T02:00Z, so it is safe for the whole range. For the old
   group only replay hours with zero rows in Snowflake.
@@ -68,6 +73,11 @@ backup bucket holds `backfill/<type>/<suffix>/<HOUR>.done` markers.
 3. Compare daily Snowflake counts against CloudWatch for a few sample days.
 
 ## Capacity
+
+Each worker holds one hour in memory (access logs peak around 0.9-1.3 GB, the rest
+less), so 3 workers need roughly 4 GB; the jobs ask for 6Gi. Lower `BACKFILL_WORKERS`
+if a job reports OOM-killed windows.
+
 
 Each window takes ~40s (12 five-minute CloudWatch queries). Four Jobs x 3 workers keeps
 the account well under the 30 concurrent Logs Insights queries limit shared with the
