@@ -22,3 +22,22 @@ diff --git a/pulpcore/app/models/publication.py b/pulpcore/app/models/publicatio
                  else:
                      _logger.warning(
                          "Using 'jq_filter' is only allowed with simple paths on this installation."
+diff --git a/pulpcore/app/serializers/publication.py b/pulpcore/app/serializers/publication.py
+--- a/pulpcore/app/serializers/publication.py
++++ b/pulpcore/app/serializers/publication.py
+@@ -7,6 +7,7 @@
+ from rest_framework import serializers
+ 
+ from pulpcore.app import models
++from pulpcore.app.models.publication import PRESENCE_ONLY_JQ_FILTER
+ from pulpcore.app.role_util import get_groups_with_perms, get_users_with_perms
+ from pulpcore.app.serializers import (
+     BaseURLField,
+@@ -175,6 +176,7 @@
+     def validate_jq_filter(self, value):
+         if (
+             value is not None
++            and value != PRESENCE_ONLY_JQ_FILTER
+             and not settings.ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT
+         ):  # noqa
+             RegexValidator(r"(?:\.\w+)+", re.ASCII)(value)

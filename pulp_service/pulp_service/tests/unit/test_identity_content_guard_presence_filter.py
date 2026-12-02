@@ -3,7 +3,8 @@ Unit tests for the presence-only ``jq_filter='""'`` HeaderContentGuard (patch 00
 
 pulpcore 3.124.0 (CVE-2026-123084) only evaluates dotted-path jq filters unless the insecure
 setting is enabled. The per-domain identity guard created by ``_provision_domain_content_guards``
-uses the constant ``""`` filter, which patch 0086 keeps working without enabling that setting.
+uses the constant ``""`` filter, which patch 0086 keeps working (in ``permit()`` and in API validation)
+without enabling that setting.
 """
 
 import json
@@ -13,8 +14,10 @@ from uuid import uuid4
 
 import pytest
 from django.conf import settings
+from rest_framework.serializers import ValidationError
 
 from pulpcore.app.models import HeaderContentGuard
+from pulpcore.app.serializers import HeaderContentGuardSerializer
 
 from pulp_service.app.constants import DEFAULT_IDENTITY_CONTENT_GUARD_NAME
 from pulp_service.exceptions import AuthenticationError
@@ -76,7 +79,7 @@ class TestPresenceOnlyFilter:
         ],
     )
     def test_malformed_header_is_denied(self, header):
-        with pytest.raises(PermissionError) as exc_info:
+        with pytest.raises(PermissionError, match="Access denied") as exc_info:
             _identity_guard().permit(_request({"x-rh-identity": header}))
 
         assert not isinstance(exc_info.value, AuthenticationError)
@@ -89,22 +92,27 @@ class TestPresenceOnlyFilter:
 
 
 class TestCveMitigationPreserved:
+    # Where possible, header_value is what the filter would produce if jq ran it, so evaluating
+    # the filter would permit the request. Matching the message tells a rejection apart from an
+    # evaluated filter whose result merely mismatched ("Access denied.").
     @pytest.mark.parametrize(
-        "jq_filter",
+        ("jq_filter", "header_value"),
         [
-            '"x"',
-            '"" ',
-            "''",
-            ".identity | .org_id",
-            "$ENV",
-            'env | ""',
-            '"" | env',
+            ('"x"', "x"),
+            ('"" ', ""),
+            ('""|""', ""),
+            (".identity | .org_id", "12345"),
+            (".identity.org_id | tostring", "12345"),
+            ('if true then "" else "" end', ""),
+            ("$ENV", ""),
+            ('env | ""', ""),
+            ('"" | env', ""),
         ],
     )
-    def test_other_non_dotted_filters_are_rejected(self, jq_filter):
-        guard = _identity_guard(jq_filter=jq_filter, header_value="12345")
+    def test_other_non_dotted_filters_are_rejected(self, jq_filter, header_value):
+        guard = _identity_guard(jq_filter=jq_filter, header_value=header_value)
 
-        with pytest.raises(PermissionError):
+        with pytest.raises(PermissionError, match="ContentGuard misconfigured"):
             guard.permit(_request({"x-rh-identity": _identity_header()}))
 
     def test_dotted_path_filter_still_works(self):
@@ -117,3 +125,16 @@ class TestCveMitigationPreserved:
 
         with pytest.raises(PermissionError):
             guard.permit(_request({"x-rh-identity": _identity_header()}))
+
+
+class TestSerializerValidation:
+    """The API accepts the same filters as permit(), so a full update of a default guard works."""
+
+    @pytest.mark.parametrize("jq_filter", ['""', ".identity.org_id", None])
+    def test_accepted_filters(self, jq_filter):
+        assert HeaderContentGuardSerializer().validate_jq_filter(jq_filter) == jq_filter
+
+    @pytest.mark.parametrize("jq_filter", ['"x"', '"" ', ".identity | .org_id", "$ENV", '"" | env'])
+    def test_rejected_filters(self, jq_filter):
+        with pytest.raises(ValidationError):
+            HeaderContentGuardSerializer().validate_jq_filter(jq_filter)
