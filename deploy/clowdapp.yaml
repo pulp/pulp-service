@@ -1044,6 +1044,9 @@ objects:
           command: ['/bin/bash', '-c']
           args:
             - |
+              # Fail the Job (instead of exiting 0 with nothing exported) if any step fails,
+              # e.g. the exporter cannot be installed or a CloudWatch window cannot be resolved.
+              set -eo pipefail
               # Only run on pulp* worker clusters (stage + prod)
               if [[ "${CLUSTER_NAME}" != pulp* ]]; then
                 echo "Skipping: CLUSTER_NAME='${CLUSTER_NAME}' is not a pulp* cluster"
@@ -1201,6 +1204,7 @@ objects:
           command: ['/bin/bash', '-c']
           args:
             - |
+              set -eo pipefail
               if [[ "${CLUSTER_NAME}" != pulp* ]]; then
                 echo "Skipping: CLUSTER_NAME='${CLUSTER_NAME}' is not a pulp* cluster"
                 exit 0
@@ -1348,6 +1352,7 @@ objects:
           command: ['/bin/bash', '-c']
           args:
             - |
+              set -eo pipefail
               if [[ "${CLUSTER_NAME}" != pulp* ]]; then
                 echo "Skipping: CLUSTER_NAME='${CLUSTER_NAME}' is not a pulp* cluster"
                 exit 0
@@ -1495,6 +1500,7 @@ objects:
           command: ['/bin/bash', '-c']
           args:
             - |
+              set -eo pipefail
               if [[ "${CLUSTER_NAME}" != pulp* ]]; then
                 echo "Skipping: CLUSTER_NAME='${CLUSTER_NAME}' is not a pulp* cluster"
                 exit 0

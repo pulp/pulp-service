@@ -1,5 +1,6 @@
 """CloudWatch Logs Insights query execution."""
 
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any
@@ -66,9 +67,10 @@ def build_query(
 
 
 CLOUDWATCH_RESULT_LIMIT = 10000
-# 300s / 2**8 ~ 1s: a window is only split further when it is truncated, and an
-# unresolvable window is now fatal, so allow enough depth to reach one-second windows.
-MAX_SUBDIVISION_DEPTH = 8
+# A 300s chunk reaches one-second windows at depth 9 (300 -> 150 -> 75 -> 38 -> 19 -> 10 -> 5
+# -> 3 -> 2 -> 1). A window is only split when it is truncated and wider than one second, so
+# this is a safety bound that is not reached in practice; the one-second limit comes first.
+MAX_SUBDIVISION_DEPTH = 10
 
 
 class CloudWatchTruncationError(RuntimeError):
@@ -118,19 +120,23 @@ def _execute_query(
         poll_interval = min(poll_interval * 2, max_poll_interval)
 
 
-def _is_truncated(result: dict) -> bool:
+_AGGREGATING_QUERY_RE = re.compile(r"(?:^|\|)\s*stats\b", re.IGNORECASE | re.MULTILINE)
+
+
+def _is_truncated(result: dict, query: str = "") -> bool:
     """True when the query matched more events than it returned.
 
     ``statistics.recordsMatched`` is the true number of matching events, so it
     tells a window that happens to hold exactly CLOUDWATCH_RESULT_LIMIT events
     (complete) from one that held more (truncated). It equals ``len(results)`` for
-    every non-truncated window of our queries (plain ``filter``/``parse``/``fields``
-    pipelines); a query that adds a ``stats`` stage would break that assumption.
-    A full page without ``recordsMatched`` is treated as truncated.
+    every non-truncated window of a query that returns one row per event (plain
+    ``filter``/``parse``/``fields`` pipelines). A ``stats`` stage aggregates many
+    events into fewer rows, so for those queries, and when ``recordsMatched`` is
+    missing, only a full page counts as truncation.
     """
     returned = len(result["results"])
     matched = result.get("statistics", {}).get("recordsMatched")
-    if matched is None:
+    if matched is None or _AGGREGATING_QUERY_RE.search(query):
         return returned >= CLOUDWATCH_RESULT_LIMIT
     return int(matched) > returned
 
@@ -173,7 +179,7 @@ def _fetch_chunk(
     chunk_results = result["results"]
     print(f"{'  ' * depth}  Retrieved {len(chunk_results)} records")
 
-    if _is_truncated(result):
+    if _is_truncated(result, query):
         records_matched = result.get("statistics", {}).get("recordsMatched", 0)
         if depth >= MAX_SUBDIVISION_DEPTH or end_epoch - start_epoch < 2:
             raise CloudWatchTruncationError(

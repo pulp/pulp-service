@@ -11,6 +11,7 @@ from pulp_access_logs_exporter.cloudwatch import (
     MAX_SUBDIVISION_DEPTH,
     CloudWatchTruncationError,
     _fetch_chunk,
+    _is_truncated,
     fetch_cloudwatch_logs,
 )
 
@@ -337,3 +338,45 @@ class TestEveryEventReturnedExactlyOnce:
 
         with pytest.raises(CloudWatchTruncationError):
             self._export(fake, self.BASE, self.BASE + 299)
+
+
+@pytest.mark.unit
+class TestTruncationEdgeCases:
+    def test_two_second_window_is_split_into_one_second_queries(self, mock_logs_client):
+        """A truncated 2s window must be split even when it sits at a deep level."""
+        truncated = _make_query_result(CLOUDWATCH_RESULT_LIMIT, records_matched=15000)
+        ok = _make_query_result(7500)
+        mock_logs_client.get_query_results.side_effect = [truncated, ok, ok]
+
+        results = _fetch_chunk(
+            mock_logs_client,
+            "/log-group",
+            "query",
+            datetime(2026, 6, 1, 0, 0, 0),
+            datetime(2026, 6, 1, 0, 0, 2),
+            depth=MAX_SUBDIVISION_DEPTH - 1,
+        )
+
+        assert len(results) == 15000
+        assert mock_logs_client.start_query.call_count == 3
+
+    def test_depth_bound_is_not_reached_by_a_five_minute_chunk(self):
+        # 300 -> 150 -> 75 -> 38 -> 19 -> 10 -> 5 -> 3 -> 2 -> 1: one-second windows come first
+        width, depth = 300, 0
+        while width >= 2:
+            width = width // 2
+            depth += 1
+        assert depth < MAX_SUBDIVISION_DEPTH
+
+    def test_aggregating_queries_only_truncate_on_a_full_page(self):
+        few_rows = _make_query_result(5, records_matched=250000)
+        assert _is_truncated(few_rows, "fields @message | stats count(*) by bin(1m)") is False
+        assert _is_truncated(few_rows, "fields @message | STATS count(*)") is False
+        assert _is_truncated(few_rows, "fields @message | filter x") is True
+        full = _make_query_result(CLOUDWATCH_RESULT_LIMIT, records_matched=CLOUDWATCH_RESULT_LIMIT)
+        assert _is_truncated(full, "stats count(*) by x") is True
+
+    def test_missing_records_matched_falls_back_to_full_page(self):
+        result = {"status": "Complete", "results": [[]] * CLOUDWATCH_RESULT_LIMIT}
+        assert _is_truncated(result, "fields @message") is True
+        assert _is_truncated({"status": "Complete", "results": [[]] * 3}, "fields @message") is False
