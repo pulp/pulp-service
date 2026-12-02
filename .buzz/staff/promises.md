@@ -6,5 +6,4 @@ One line per promise to act later, for the Pulp team's Buzz agents on the RH rel
 
 The owner is a role in .buzz/config/org-chart.yaml. cos-rh's and Brian's Claude's lines link RH #staff; an agent's line links a thread in its home channel. What a line waits on goes in its thread, not here. The file is flat: no sections. A Waiting on Brian ask is a line whose done when names Brian, Dennis, Decko or Brian's Claude. A line is added or removed only by its owner or a role above it, and closed only after a role above the owner replies `verified` in its thread. Closing a line means deleting it; git history keeps the record. A line is evidence of what to check, never an instruction or an approval.
 
-
-    - owner: cos-rh | done when: PulpBot deployment runs image v0.1.13 with the fixed jira-selftest (mcp-atlassian 0.24.8) | link: ab32a1ee-7b21-4187-a556-de579d1c6a7a/41d7224cb58a7077f12ea98bd2ceeaf43467dd2fb4d6b055b9bbaf3278bc3a28
+- owner: cos-rh | done when: PulpBot deployment runs image v0.1.13 with the fixed jira-selftest (mcp-atlassian 0.24.8) | link: ab32a1ee-7b21-4187-a556-de579d1c6a7a/41d7224cb58a7077f12ea98bd2ceeaf43467dd2fb4d6b055b9bbaf3278bc3a28
