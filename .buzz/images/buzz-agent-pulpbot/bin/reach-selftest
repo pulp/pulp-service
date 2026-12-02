@@ -206,10 +206,10 @@ aws_code="$(http_code https://sts.amazonaws.com/)"
 if [ "$aws_code" = "000" ]; then aws_reach="unreachable"; else aws_reach="reachable (HTTP $aws_code from sts.amazonaws.com)"; fi
 row "AWS, CloudWatch and RDS PI via aws" "on demand: no credential held" "$aws_reach" "no read run: needs the requester's short lived credentials by DM"
 
-# --- GABI (read only SQL, prod token by DM) -----------------------------------
-gabi_code="$(http_code https://gabi-pulp-prod.apps.crcp01ue1.o9m8.p1.openshiftapps.com/query)"
+# --- GABI (read only SQL, cluster token by DM) --------------------------------
+gabi_code="$(http_code https://gabi-pulp-prod.apps.rosa.pulpp01ue1.ugjo.p3.openshiftapps.com/query)"
 if [ "$gabi_code" = "000" ]; then gabi_reach="unreachable"; else gabi_reach="reachable (HTTP $gabi_code without a token)"; fi
-row "GABI, the Pulp prod database via gabi-query" "on demand: no credential held" "$gabi_reach" "no read run: needs a prod token from someone on the GABI users list"
+row "GABI, the Pulp database via gabi-query" "on demand: no credential held" "$gabi_reach" "no read run: needs a prod-workers or stage-workers token from someone on the GABI users list"
 
 # --- assemble -----------------------------------------------------------------
 stamp="$(date -u '+%Y-%m-%d %H:%M UTC')"

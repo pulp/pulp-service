@@ -1,33 +1,43 @@
 #!/bin/bash
-# gabi-query: run one read-only SQL query against the Pulp production database through
-# GABI, authorized by a prod OpenShift token the requester already logged in with
-# (oc-login into kube-prod). The token never reaches argv or the screen: it is read
-# from the kubeconfig with `oc whoami -t` (captured, not printed) and fed to curl's
-# config on stdin, the same way transcripts-get handles its bearer.
+# gabi-query: run one read-only SQL query against the Pulp database through GABI,
+# authorized by an OpenShift token the requester already logged in with. GABI moved
+# to the dedicated clusters (app-interface !216816, PULP-2615): the prod instance
+# runs on pulpp01ue1 (prod-workers) and stage on pulps01ue1 (stage-workers), so the
+# matching cluster login is used, not the CRC one. The token never reaches argv or
+# the screen: it is read from the kubeconfig with `oc whoami -t` (captured, not
+# printed) and fed to curl's config on stdin, the same way transcripts-get handles
+# its bearer.
 #
-# Only someone on the GABI users list can query (today only Brian), so pass that
-# person's --requester and their prod kubeconfig is used. SELECT (or WITH) only; any
-# write verb is refused. The 30s route timeout means slow queries return HTTP 503, so
-# keep queries small (see the charter).
+# Only someone on the GABI users list can query (bmbouter, dkliban, ddebrito,
+# hyagi), so pass that person's --requester and their cluster kubeconfig is used.
+# SELECT (or WITH) only; any write verb is refused. The 30s route timeout means slow
+# queries return HTTP 503, so keep queries small (see the charter).
 #
-# Usage: gabi-query --requester <hex>        with the SQL on stdin
+# Usage: gabi-query --requester <hex> [--cluster prod|stage]   with the SQL on stdin
+#   prod (default) uses the requester's prod-workers login, stage their stage-workers login
 set -uo pipefail
 
-GABI_URL="https://gabi-pulp-prod.apps.crcp01ue1.o9m8.p1.openshiftapps.com/query"
-
-requester=""
+requester=""; cluster="prod"
 while [ $# -gt 0 ]; do
   case "$1" in
     --requester) requester="$2"; shift 2 ;;
+    --cluster)   cluster="$2";   shift 2 ;;
     *) echo "gabi-query: unknown argument '$1'" >&2; exit 2 ;;
   esac
 done
-[ -n "$requester" ] || { echo "usage: gabi-query --requester <hex>   (SQL on stdin)" >&2; exit 2; }
+[ -n "$requester" ] || { echo "usage: gabi-query --requester <hex> [--cluster prod|stage]   (SQL on stdin)" >&2; exit 2; }
+case "$cluster" in
+  prod)  GABI_URL="https://gabi-pulp-prod.apps.rosa.pulpp01ue1.ugjo.p3.openshiftapps.com/query"
+         kube="kube-prod-workers" ;;
+  stage) GABI_URL="https://gabi-pulp-stage.apps.rosa.pulps01ue1.59uj.p3.openshiftapps.com/query"
+         kube="kube-stage-workers" ;;
+  *) echo "gabi-query: unknown cluster '$cluster' (prod|stage)" >&2; exit 2 ;;
+esac
 case "$requester" in *[!0-9a-f]*|"") echo "gabi-query: --requester must be 64 hex" >&2; exit 2 ;; esac
 [ ${#requester} -eq 64 ] || { echo "gabi-query: --requester must be 64 hex" >&2; exit 2; }
 
-kc="/run/agent-session/$requester/kube-prod"
-[ -s "$kc" ] || { echo "gabi-query: no prod login for this requester; run oc-login --cluster prod first" >&2; exit 3; }
+kc="/run/agent-session/$requester/$kube"
+[ -s "$kc" ] || { echo "gabi-query: no $cluster GABI login for this requester; run oc-login --cluster $cluster-workers first" >&2; exit 3; }
 
 sql="$(cat)"
 [ -n "${sql//[[:space:]]/}" ] || { echo "gabi-query: no SQL on stdin" >&2; exit 2; }
@@ -40,8 +50,8 @@ fi
 
 # Token from the kubeconfig, captured not printed.
 tok="$(oc whoami -t --kubeconfig "$kc" --request-timeout=10s 2>/dev/null)" || {
-  echo "gabi-query: could not read the prod token (login may have expired); run oc-login --cluster prod again" >&2; exit 4; }
-[ -n "$tok" ] || { echo "gabi-query: the prod login has no token; run oc-login --cluster prod again" >&2; exit 4; }
+  echo "gabi-query: could not read the $cluster token (login may have expired); run oc-login --cluster $cluster-workers again" >&2; exit 4; }
+[ -n "$tok" ] || { echo "gabi-query: the $cluster login has no token; run oc-login --cluster $cluster-workers again" >&2; exit 4; }
 
 # Build the JSON body with jq (safe quoting) into a mode 600 file in the memory dir,
 # so the SQL never has to be quoted onto a command line. The bearer goes through curl's
