@@ -109,6 +109,7 @@ The separate `oci-storage-backup-setup` repository is unaffected.
 - **Package:** pulpcore
 - **Files:** `pulpcore/tasking/_util.py`
 - **Description:** Wraps diagnostic profile artifact creation in `with_domain(task.pulp_domain)` so the artifact is stored in the task's domain instead of the default domain.
+- **Upstream:** [pulp/pulpcore#8401](https://github.com/pulp/pulpcore/issues/8401) — profile/diagnostic artifacts are stored in the default domain instead of the task's domain. This carry fixes `pyinstrument` and `memray`; the upstream issue also covers the `memory` and `task_logs` artifacts, which this patch does not. Drop this patch once a pulpcore release with the fix is pinned.
 
 ### 0044 — Move content app heartbeat to a thread
 
