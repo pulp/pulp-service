@@ -164,3 +164,23 @@ class Plan(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CosHome(unittest.TestCase):
+    """RH parity phase E: the CoS is a github role on the RH chart, so load_homes leaves it
+    out; with_cos_home adds it back from its agent.yaml so liveness-cos-rh exists and its
+    own outputs are read."""
+
+    def test_adds_the_cos_home_from_its_agent_yaml(self):
+        text = "display_name: cos-rh\nhome_channel: " + w.STAFF_CHANNEL + "\n"
+        self.assertEqual(w.with_cos_home({}, text), {"cos-rh": w.STAFF_CHANNEL})
+        self.assertEqual(w.with_cos_home({"cos-rh": "other"}, text), {"cos-rh": "other"})  # never overrides
+        self.assertEqual(w.with_cos_home({}, "display_name: cos-rh\n"), {})  # no home_channel named
+
+    def test_liveness_output_for_the_cos(self):
+        out, problems = w.load_outputs({"liveness": {"owner": "cos-rh", "max_age": "20m"}},
+                                        {}, ORG, {**HOMES, "cos-rh": w.STAFF_CHANNEL})
+        cos = [o for o in out if o["id"] == "liveness-cos-rh"]
+        self.assertEqual([o["source"] for o in cos], [("liveness", "cos-rh")])
+        self.assertEqual(sorted(o["id"] for o in out), ["liveness-cos-rh", "liveness-grocery", "liveness-todo"])
+        self.assertEqual(problems, [])

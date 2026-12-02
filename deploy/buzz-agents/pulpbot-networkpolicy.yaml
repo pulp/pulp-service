@@ -31,3 +31,12 @@ spec:
     ports:
     - protocol: TCP
       port: 8091
+  # promise-watcher-rh's freshness pass reads GET /tick (timestamps only) on the usage
+  # listener (parity phase E).
+  - from:
+    - podSelector:
+        matchLabels:
+          app: promise-watcher-rh
+    ports:
+    - protocol: TCP
+      port: 8091
