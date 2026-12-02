@@ -13,7 +13,7 @@ metadata:
 spec:
   # 0 until the image tag buzz-agent-auditor-rh-v0.2.0 exists: the digest pin PR that
   # follows the image build flips this to 1 (review, bd0e5be1).
-  replicas: 0
+  replicas: 1
   strategy:
     type: Recreate
   selector:
@@ -36,9 +36,8 @@ spec:
       containers:
       - name: agent
         # v0.2.0 is the GitHub move (approval-check over pulp/pulp-service); built from
-        # tag buzz-agent-auditor-rh-v0.2.0. Pin the registry digest once the build is
-        # green, as cos-rh's deployment does.
-        image: ghcr.io/pulp/buzz-agent-auditor-rh:v0.2.0
+        # tag buzz-agent-auditor-rh-v0.2.0, pinned by registry digest.
+        image: ghcr.io/pulp/buzz-agent-auditor-rh@sha256:3a8b736c6a963b542d905630c65e6f79dba5c4a56629cfb6c134b35f281a0749  # v0.2.0 (55d8b48d), registry digest
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
