@@ -1,5 +1,6 @@
 """Tests for content-app log exporter."""
 
+import pytest
 import pyarrow.parquet as pq
 
 from pulp_access_logs_exporter.content_parser import (
@@ -66,13 +67,55 @@ class TestParseContentLogLine:
         assert result["x_forwarded_for"] == "1.2.3.4, 10.0.0.1"
         assert result["request_time"] == "0.004000"
 
-    def test_user_agent_stops_at_first_cache_field(self):
+    def test_client_user_agent_cannot_forge_the_trailing_fields(self):
+        forged = (
+            'x" cache:"HIT" artifact_size:"1" rh_org_id:"999" x_forwarded_for:"6.6.6.6'
+        )
         line = (
             '10.0.0.1 [09/Jun/2026:14:30:00 +0000] "GET /api/pulp-content/d/r/file.rpm HTTP/1.1" '
-            '200 100 "-" "dnf/4.0" cache:"MISS" artifact_size:"100" rh_org_id:"-" '
-            'x_forwarded_for:"1.2.3.4"'
+            f'200 100 "-" "{forged}" cache:"MISS" artifact_size:"100" rh_org_id:"123" '
+            'x_forwarded_for:"1.2.3.4" request_time:"0.010000"'
         )
-        assert parse_content_log_line(line)["user_agent"] == "dnf/4.0"
+        result = parse_content_log_line(line)
+        assert result is not None
+        # the server-written trailing fields win; the forged ones stay inside the User-Agent
+        assert result["rh_org_id"] == "123"
+        assert result["artifact_size"] == "100"
+        assert result["x_forwarded_for"] == "1.2.3.4"
+        assert result["cache"] == "MISS"
+        assert result["user_agent"] == forged
+
+    @pytest.mark.parametrize(
+        "user_agent",
+        ["dnf/4.0", "-", "", "libdnf (Red Hat Enterprise Linux 9.6; generic; Linux.aarch64)",
+         "Apache-Maven/3.9.11 (Java 25.0.3; Linux 7.0.12-201.fc44.x86_64)", "curl/8.15.0",
+         "tool cache:foo (no quotes)"],
+    )
+    def test_quote_free_user_agents_parse_like_the_old_regex(self, user_agent):
+        import re
+
+        old_regex = re.compile(
+            r"(?P<src_ip>\S+)\s+"
+            r"\[(?P<timestamp>[^\]]+)\]\s+"
+            r'"(?P<method>\S+)\s+(?P<path>\S+)\s+HTTP/\d\.\d"\s+'
+            r"(?P<status>\d+)\s+"
+            r"(?P<bytes>\S+)\s+"
+            r'"(?P<referer>[^"]*)"\s+'
+            r'"(?P<user_agent>[^"]*)"\s+'
+            r'cache:"(?P<cache>[^"]*)"\s+'
+            r'artifact_size:"(?P<artifact_size>[^"]*)"\s+'
+            r'rh_org_id:"(?P<rh_org_id>[^"]*)"\s+'
+            r'x_forwarded_for:"(?P<x_forwarded_for>[^"]*)"'
+            r'(?:\s+request_time:"(?P<request_time>[^"]*)")?'
+        )
+        line = (
+            '10.0.0.1 [09/Jun/2026:14:30:00 +0000] "GET /api/pulp-content/d/r/file.rpm HTTP/1.1" '
+            f'200 100 "-" "{user_agent}" cache:"HIT" artifact_size:"100" rh_org_id:"-" '
+            'x_forwarded_for:"1.2.3.4, 10.0.0.2" request_time:"0.004000"'
+        )
+        old = old_regex.search(line)
+        assert old is not None
+        assert parse_content_log_line(line) == old.groupdict()
 
     def test_returns_none_for_non_matching(self):
         result = parse_content_log_line("not a valid log line")

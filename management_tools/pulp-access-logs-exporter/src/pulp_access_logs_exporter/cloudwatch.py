@@ -165,7 +165,7 @@ def _fetch_chunk(
     start_epoch = int(chunk_start.timestamp())
     end_epoch = int(chunk_end.timestamp())
     print(
-        f"{'  ' * depth}Querying logs from {chunk_start.isoformat()} to {chunk_end.isoformat()}..."
+        f"{'  ' * depth}Querying logs from {chunk_start.isoformat()} to {chunk_end.isoformat()} (end exclusive)..."
     )
 
     result = _execute_query(

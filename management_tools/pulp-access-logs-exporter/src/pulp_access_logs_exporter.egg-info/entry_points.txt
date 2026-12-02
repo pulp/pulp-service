@@ -1,0 +1,4 @@
+[console_scripts]
+export-access-logs = pulp_access_logs_exporter.cli:main
+export-content-logs = pulp_access_logs_exporter.cli:content_main
+upload-parquet = pulp_access_logs_exporter.cli:upload_main

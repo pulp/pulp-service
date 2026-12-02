@@ -1066,11 +1066,6 @@ objects:
               export UV_INDEX="${PULP_PYPI_HOST/https:\/\//https://${PYPI_USERNAME}:${PYPI_PASSWORD}@}"
               uv pip install pulp-access-logs-exporter
 
-              export PATH=${PATH}:/tmp/bin
-              mkdir -p /tmp/bin
-              curl -L https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-linux-amd64 -o /tmp/bin/jq
-              chmod +x /tmp/bin/jq
-
               # 1. Query CloudWatch and write to local file
               START_TIME=$(date -u -d '1 hour ago' '+%Y-%m-%dT%H:00:00Z')
               END_TIME=$(date -u -d '1 hour ago' '+%Y-%m-%dT%H:59:59Z')

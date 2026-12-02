@@ -362,9 +362,10 @@ class TestTruncationEdgeCases:
 
     def test_depth_bound_is_not_reached_by_a_five_minute_chunk(self):
         # 300 -> 150 -> 75 -> 38 -> 19 -> 10 -> 5 -> 3 -> 2 -> 1: one-second windows come first
+        # the larger half is the worst path: _fetch_chunk bisects at start + width // 2
         width, depth = 300, 0
         while width >= 2:
-            width = width // 2
+            width -= width // 2
             depth += 1
         assert depth < MAX_SUBDIVISION_DEPTH
 
@@ -380,3 +381,48 @@ class TestTruncationEdgeCases:
         result = {"status": "Complete", "results": [[]] * CLOUDWATCH_RESULT_LIMIT}
         assert _is_truncated(result, "fields @message") is True
         assert _is_truncated({"status": "Complete", "results": [[]] * 3}, "fields @message") is False
+
+
+@pytest.mark.unit
+class TestProductionQueriesAreEventLevel:
+    """recordsMatched is only trusted for queries that return one row per event."""
+
+    def test_real_queries_are_not_treated_as_aggregating(self):
+        from pulp_access_logs_exporter.cloudwatch import _AGGREGATING_QUERY_RE, build_query
+        from pulp_access_logs_exporter.content_cloudwatch import build_content_query
+
+        queries = [build_query("/api/pypi/", "/livez,/status")]
+        queries += [build_content_query(t) for t in ("rpm", "python", "maven")]
+        for query in queries:
+            assert _AGGREGATING_QUERY_RE.search(query) is None, query
+
+
+@pytest.mark.unit
+class TestCliPropagatesTruncationErrors:
+    @pytest.mark.parametrize(
+        "entrypoint, extra",
+        [("main", []), ("content_main", ["--content-type", "rpm"])],
+    )
+    def test_unresolvable_window_fails_without_writing_output(
+        self, tmp_path, monkeypatch, entrypoint, extra
+    ):
+        from pulp_access_logs_exporter import cli
+
+        output = tmp_path / "out.parquet"
+        argv = [
+            "prog",
+            "--cloudwatch-group", "/log-group",
+            "--start-time", "2026-06-01T00:00:00Z",
+            "--end-time", "2026-06-01T00:59:59Z",
+            "--output-path", str(output),
+            *extra,
+        ]
+        monkeypatch.setattr("sys.argv", argv)
+        with patch(
+            "pulp_access_logs_exporter.cloudwatch.fetch_cloudwatch_logs",
+            side_effect=CloudWatchTruncationError("window too dense"),
+        ):
+            with pytest.raises(CloudWatchTruncationError):
+                getattr(cli, entrypoint)()
+
+        assert not output.exists()

@@ -1,0 +1,7 @@
+boto3>=1.26.0
+pyarrow>=14.0.0
+
+[test]
+pytest>=7.0.0
+pytest-mock>=3.10.0
+pandas>=2.0.0
