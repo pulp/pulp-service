@@ -343,12 +343,9 @@ def test_role_change_page_renders_for_view_only_user():
     assert ur_page.status_code == 200, "view-only user must be able to open a UserRole change page"
 
 
-def test_group_member_sees_role_inline_rows():
-    """A non-superuser group member must see their group's role assignments on the
-    Group Change page, not an empty inline. Django's InlineModelAdmin.get_queryset
-    calls has_view_or_change_permission with obj=None to populate the inline's rows;
-    the GroupRoleInline override must allow that case or members see an empty inline
-    (superusers bypass it, so the superuser render test cannot catch this)."""
+def test_group_member_sees_role_assignments_summary():
+    """A non-superuser group member sees their group's role assignment count and a
+    link to the GroupRole changelist filtered to the group on the Group Change page."""
     suffix = uuid4().hex[:10]
     domain = _domain(f"memberinline-{suffix}")
     member = User.objects.create(username=f"memberinline-{suffix}")
@@ -362,9 +359,10 @@ def test_group_member_sees_role_inline_rows():
     group_page = client.get(reverse("myadmin:core_group_change", args=[group.pk]))
 
     assert group_page.status_code == 200, "a member must be able to open their group's change page"
-    assert "core.domain_owner" in group_page.content.decode(), (
-        "a member must see their group's role assignment rows, not an empty inline"
-    )
+    html = group_page.content.decode()
+    changelist = reverse("myadmin:core_grouprole_changelist")
+    assert "1 role assignment - " in html, "a member must see their group's role assignment count"
+    assert f"{changelist}?group__id__exact={group.pk}" in html, "the link targets this group's GroupRole changelist"
 
 
 def test_nonmember_cannot_open_other_groups_change_page():
@@ -382,9 +380,9 @@ def test_nonmember_cannot_open_other_groups_change_page():
     assert page.status_code != 200, "a non-member must not open another group's change page"
 
 
-def test_group_member_empty_role_inline_renders():
+def test_group_member_empty_role_assignments_renders():
     """A member's group with no role assignments renders the Change page and the
-    inline section without error (empty formset), not a 500."""
+    role assignments section without error, not a 500."""
     suffix = uuid4().hex[:10]
     member = User.objects.create(username=f"emptyinline-{suffix}")
     group = Group.objects.create(name=f"emptyinline-grp-{suffix}")
@@ -395,7 +393,7 @@ def test_group_member_empty_role_inline_renders():
     page = client.get(reverse("myadmin:core_group_change", args=[group.pk]))
 
     assert page.status_code == 200, "a member must open their group's page even with no roles"
-    assert "Role assignments" in page.content.decode(), "the empty inline section still renders"
+    assert "Role assignments" in page.content.decode(), "the empty role assignments section still renders"
 
 
 def test_userrole_admin_form_scope_validation():
@@ -423,9 +421,43 @@ def test_userrole_admin_form_scope_validation():
     assert not both.is_valid(), "domain and object-level scope are mutually exclusive"
 
 
+def test_group_save_with_many_role_assignments():
+    """Saving the Group page must not fail with "Please submit at most 0 forms" when
+    the group holds more than 1000 role assignments. Django caps a read-only
+    inline's formset at max_num (0, no add permission) + 1000 rows, so rendering
+    every GroupRole as an inline row broke the save for large groups."""
+    suffix = uuid4().hex[:10]
+    group = Group.objects.create(name=f"bigroles-grp-{suffix}")
+    newcomer = User.objects.create(username=f"bigroles-new-{suffix}")
+    su = User.objects.create(username=f"bigroles-su-{suffix}", is_superuser=True, is_staff=True)
+    role = Role.objects.get(name="core.domain_owner")
+    domains = Domain.objects.bulk_create(
+        Domain(
+            name=f"bigroles-{suffix}-{i}",
+            storage_class="pulpcore.app.models.storage.FileSystem",
+            storage_settings={"MEDIA_ROOT": "/var/lib/pulp/media/", "location": "/var/lib/pulp/media/"},
+        )
+        for i in range(1001)
+    )
+    GroupRole.objects.bulk_create(GroupRole(group=group, role=role, domain=d) for d in domains)
+
+    client = Client()
+    client.force_login(su)
+    url = reverse("myadmin:core_group_change", args=[group.pk])
+    data = {"name": group.name, "users": [newcomer.pk]}
+    # Submit whatever management forms the page renders, as the browser would.
+    for inline in client.get(url).context["inline_admin_formsets"]:
+        mgmt = inline.formset.management_form
+        data.update({mgmt.add_prefix(k): v for k, v in mgmt.initial.items()})
+    response = client.post(url, data)
+
+    assert response.status_code == 302, "group save must succeed, not fail with 'Please submit at most 0 forms'"
+    assert group.user_set.filter(pk=newcomer.pk).exists(), "the added user must be saved to the group"
+
+
 def test_user_group_domain_pages_render_role_sections():
     """The User change page shows a direct-roles summary link plus the 'Roles via
-    groups' section; the Group page shows its role inline; the Domain page lists the
+    groups' section; the Group page shows a role summary link; the Domain page lists the
     UserRole/GroupRole assignments targeting it. Rendered via the admin Client.
     """
     suffix = uuid4().hex[:10]
@@ -441,7 +473,8 @@ def test_user_group_domain_pages_render_role_sections():
     client = Client()
     client.force_login(su)
     user_page = client.get(reverse("myadmin:auth_user_change", args=[user.pk])).content.decode()
-    group_page = client.get(reverse("myadmin:core_group_change", args=[group.pk])).content.decode()
+    group_resp = client.get(reverse("myadmin:core_group_change", args=[group.pk]))
+    group_page = group_resp.content.decode()
     domain_page = client.get(reverse("myadmin:core_domain_change", args=[domain.pk])).content.decode()
 
     assert "view in UserRole admin" in user_page, "User page must link to the user's direct roles"
@@ -452,7 +485,11 @@ def test_user_group_domain_pages_render_role_sections():
     assert "Roles via groups" in user_page and "view in GroupRole admin" in user_page, (
         "User page must show the inherited-roles section and link to it"
     )
-    assert "Role assignments" in group_page and "core.domain_owner" in group_page, "Group page must show a role inline"
+    assert "view in GroupRole admin" in group_page, "Group page must link to the group's role assignments"
+    assert not any(f.formset.model is GroupRole for f in group_resp.context["inline_admin_formsets"]), (
+        "the Group page must summarize role assignments, not render each as an inline row "
+        "(a re-added GroupRoleInline caps the save at 1000 rows: 'Please submit at most 0 forms')"
+    )
     assert "core.domain_owner" in domain_page and user.username in domain_page and group.name in domain_page, (
         "Domain page must list the user and group role assignments targeting it"
     )

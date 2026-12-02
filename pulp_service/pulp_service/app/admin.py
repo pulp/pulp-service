@@ -114,63 +114,6 @@ def _grouprole_links(group_roles, show_scope=False):
     return links
 
 
-class ReadOnlyRoleInline(admin.TabularInline):
-    """Display-only inline of role assignments. Management happens on the
-    dedicated UserRole/GroupRole admin pages, so every row is read-only."""
-
-    extra = 0
-    can_delete = False
-    fields = ["role", "domain", "role_target", "change_link"]
-    readonly_fields = ["role", "domain", "role_target", "change_link"]
-    verbose_name_plural = "Role assignments"
-
-    @admin.display(description="Target object")
-    def role_target(self, obj):
-        return obj.content_object or "-"
-
-    @admin.display(description="Edit")
-    def change_link(self, obj):
-        """Link each row to its own UserRole/GroupRole change page so an admin can
-        jump straight from the user/group to manage the assignment."""
-        if obj.pk is None:
-            return "-"
-        url = reverse(f"myadmin:{obj._meta.app_label}_{obj._meta.model_name}_change", args=[obj.pk])
-        return format_html('<a href="{}">Edit</a>', url)
-
-    def has_add_permission(self, request, obj=None):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
-
-    def has_view_permission(self, request, obj=None):
-        # Safe default; subclasses widen this to let a non-superuser see the
-        # roles on their own User/Group page.
-        return request.user.is_superuser
-
-
-class GroupRoleInline(ReadOnlyRoleInline):
-    model = GroupRole
-    fk_name = "group"
-
-    def has_view_permission(self, request, obj=None):
-        # obj is the parent Group. Non-superusers see only roles for groups
-        # they belong to, matching GroupRoleAdmin's queryset scoping.
-        if request.user.is_superuser:
-            return True
-        # Django's InlineModelAdmin.get_queryset calls this with obj=None to
-        # decide whether to populate rows; denying it there empties the inline
-        # even for members. Row display is still gated by get_inline_instances
-        # (which passes the real obj) and PulpGroupAdmin's member-only page
-        # access, so allow the obj=None case.
-        if obj is None:
-            return True
-        return request.user.groups.filter(pk=obj.pk).exists()
-
-
 class PulpUserAdmin(HijackUserAdminMixin, UserAdmin):
     form = PulpUserChangeForm
     add_form = PulpUserCreationForm
@@ -301,8 +244,28 @@ class PulpGroupForm(forms.ModelForm):
 
 class PulpGroupAdmin(GroupAdmin):
     form = PulpGroupForm
-    fields = ("name", "users")  # Show name and users fields
-    inlines = [GroupRoleInline]
+    fields = ("name", "users", "role_assignments")
+    readonly_fields = ("role_assignments",)
+
+    @admin.display(description="Role assignments")
+    def role_assignments(self, obj):
+        """Summarize this group's role assignments and link to the GroupRole changelist
+        filtered to it, rather than rendering every assignment as an inline row. A
+        read-only inline is still submitted as a formset that Django caps at 1000
+        rows, so saving a group with more assignments failed ("Please submit at most
+        0 forms"). Page access is already limited to members and superusers."""
+        if not obj or not obj.pk:
+            return "-"
+        count = GroupRole.objects.filter(group_id=obj.pk).count()
+        if not count:
+            return "-"
+        return format_html(
+            '{} role assignment{} - <a href="{}?{}">view in GroupRole admin</a>',
+            count,
+            "" if count == 1 else "s",
+            reverse("myadmin:core_grouprole_changelist"),
+            urlencode({"group__id__exact": obj.pk}),
+        )
 
     def get_queryset(self, request):
         """
