@@ -2308,10 +2308,23 @@ objects:
               raise
 
 
-      def parquet_rows(path):
+      def dedupe_parquet(path):
+          """Drop exact duplicate rows in place and return the remaining row count.
+
+          Exporter releases up to 20260703.0 query adjacent CloudWatch windows with an
+          inclusive end, so the boundary second is exported twice (~0.5% of rows). The
+          copies are byte-identical, so removing them is lossless. A fixed exporter makes
+          this a no-op.
+          """
+          import pyarrow.compute as pc
           import pyarrow.parquet as pq
 
-          return pq.ParquetFile(path).metadata.num_rows
+          table = pq.read_table(path)
+          unique = table.group_by(table.column_names, use_threads=False).aggregate([])
+          if unique.num_rows != table.num_rows:
+              unique = unique.take(pc.sort_indices(unique["timestamp"]))
+              pq.write_table(unique.select(table.column_names), path, compression="snappy")
+          return unique.num_rows
 
 
       class Config:
@@ -2383,7 +2396,7 @@ objects:
 
               rows = 0
               if os.path.exists(local_file):
-                  rows = parquet_rows(local_file)
+                  rows = dedupe_parquet(local_file)
                   snowpipe.upload_file(
                       local_file,
                       cfg.bucket,
@@ -2441,6 +2454,7 @@ objects:
 
       if __name__ == "__main__":
           sys.exit(main())
+
 - apiVersion: cloud.redhat.com/v1alpha1
   kind: ClowdJobInvocation
   metadata:

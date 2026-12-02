@@ -108,7 +108,7 @@ def test_process_window_uploads_marks_and_resumes(monkeypatch):
     pytest.importorskip("botocore")
     store = {}
     monkeypatch.setattr(bf, "s3_client", lambda *_: FakeS3(store))
-    monkeypatch.setattr(bf, "parquet_rows", lambda _path: 42)
+    monkeypatch.setattr(bf, "dedupe_parquet", lambda _path: 42)
     calls = []
 
     def fake_export(cfg, hour, local_file):
@@ -202,3 +202,48 @@ def test_clowdapp_backfill_jobs_are_wired_and_prod_gated():
     for job in jobs.values():
         assert 'if [ -z "$BACKFILL_LOG_GROUP" ]' in job["podSpec"]["args"][0]
         assert job["restartPolicy"] == "Never"
+
+
+def test_dedupe_parquet_drops_exact_duplicates_only(tmp_path):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    rows = [
+        {"timestamp": 3, "artifact_path": "/a", "status_code": 302},
+        {"timestamp": 1, "artifact_path": "/a", "status_code": 302},
+        {
+            "timestamp": 1,
+            "artifact_path": "/a",
+            "status_code": 302,
+        },  # boundary duplicate
+        {
+            "timestamp": 1,
+            "artifact_path": "/a",
+            "status_code": 304,
+        },  # same event, different row
+        {"timestamp": 2, "artifact_path": None, "status_code": 200},
+        {
+            "timestamp": 2,
+            "artifact_path": None,
+            "status_code": 200,
+        },  # duplicate with nulls
+    ]
+    path = tmp_path / "x.parquet"
+    pq.write_table(pa.Table.from_pylist(rows), path)
+
+    assert bf.dedupe_parquet(str(path)) == 4
+
+    out = pq.read_table(path)
+    assert out.num_rows == 4
+    assert out.column_names == ["timestamp", "artifact_path", "status_code"]
+    assert out["timestamp"].to_pylist() == sorted(out["timestamp"].to_pylist())
+
+
+def test_dedupe_parquet_leaves_clean_files_untouched(tmp_path):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    path = tmp_path / "x.parquet"
+    pq.write_table(pa.Table.from_pylist([{"timestamp": 2}, {"timestamp": 1}]), path)
+    before = path.read_bytes()
+
+    assert bf.dedupe_parquet(str(path)) == 2
+    assert path.read_bytes() == before
