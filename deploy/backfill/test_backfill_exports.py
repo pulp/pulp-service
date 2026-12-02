@@ -184,7 +184,7 @@ def test_clowdapp_backfill_jobs_are_wired_and_prod_gated():
         if j["name"].startswith("backfill-snowpipe-")
     }
     assert sorted(jobs) == [
-        f"backfill-snowpipe-{t}-v1" for t in sorted(bf.CONTENT_TYPES)
+        f"backfill-snowpipe-{t}-${{BACKFILL_RUN}}" for t in sorted(bf.CONTENT_TYPES)
     ]
 
     invocations = {
@@ -198,6 +198,7 @@ def test_clowdapp_backfill_jobs_are_wired_and_prod_gated():
     params = {p["name"]: p for p in template["parameters"]}
     # empty log group => the jobs exit 0 before installing anything (non-prod environments)
     assert params["BACKFILL_LOG_GROUP"]["value"] == ""
+    assert params["BACKFILL_RUN"]["value"] == "v1"
     for job in jobs.values():
         assert 'if [ -z "$BACKFILL_LOG_GROUP" ]' in job["podSpec"]["args"][0]
         assert job["restartPolicy"] == "Never"

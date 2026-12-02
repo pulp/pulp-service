@@ -14,7 +14,7 @@ Nothing here is run by hand on the cluster. `deploy/clowdapp.yaml` carries:
 * a ConfigMap `pulp-backfill-exports` holding `backfill_exports.py` (a unit test keeps
   it identical to the file in this directory - edit the file, then copy it into the
   ConfigMap),
-* four Clowder jobs `backfill-snowpipe-{access,python,rpm,maven}-v1`, and
+* four Clowder jobs `backfill-snowpipe-{access,python,rpm,maven}-<BACKFILL_RUN>`, and
 * four `ClowdJobInvocation`s with the same names, so each Job starts when the
   template is applied.
 
@@ -34,9 +34,10 @@ BACKFILL_END_ACCESS: "2026-12-02T03:00:00Z"   # access: its 02:00 hour crashed
 
 **Sequencing matters.** A completed `ClowdJobInvocation` is never rerun, so set the
 parameters in the *same* app-interface MR that promotes the pulp-service ref that
-introduces these Jobs. If the ref lands first, the `-v1` invocations complete as
-no-ops and the next run needs `-v2` names in `clowdapp.yaml`. The same rule applies to
-every later run (different range or log group): bump the names to `-v2`.
+introduces these Jobs (otherwise the default-labelled `-v1` invocations complete as
+no-ops). Every run needs a new `BACKFILL_RUN` label: do a one-day `smoke` run first,
+then a `full` run - no pulp-service change in between. Markers are keyed by
+type/suffix/hour, so the full run skips the hours the smoke run already did.
 
 Read-only progress checks (from the cluster or CloudWatch): the Jobs' pod logs print
 `OK <type> <hour> rows=N` per window and a final `Done: ok=... failed=...` line; the

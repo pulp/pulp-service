@@ -1633,7 +1633,7 @@ objects:
             limits:
               cpu: "1"
               memory: 2Gi
-      - name: backfill-snowpipe-access-v1
+      - name: backfill-snowpipe-access-${BACKFILL_RUN}
         restartPolicy: Never
         podSpec:
           image: registry.access.redhat.com/ubi9/python-312:latest
@@ -1761,7 +1761,7 @@ objects:
             limits:
               cpu: "2"
               memory: 6Gi
-      - name: backfill-snowpipe-python-v1
+      - name: backfill-snowpipe-python-${BACKFILL_RUN}
         restartPolicy: Never
         podSpec:
           image: registry.access.redhat.com/ubi9/python-312:latest
@@ -1889,7 +1889,7 @@ objects:
             limits:
               cpu: "2"
               memory: 6Gi
-      - name: backfill-snowpipe-rpm-v1
+      - name: backfill-snowpipe-rpm-${BACKFILL_RUN}
         restartPolicy: Never
         podSpec:
           image: registry.access.redhat.com/ubi9/python-312:latest
@@ -2017,7 +2017,7 @@ objects:
             limits:
               cpu: "2"
               memory: 6Gi
-      - name: backfill-snowpipe-maven-v1
+      - name: backfill-snowpipe-maven-${BACKFILL_RUN}
         restartPolicy: Never
         podSpec:
           image: registry.access.redhat.com/ubi9/python-312:latest
@@ -2444,39 +2444,39 @@ objects:
 - apiVersion: cloud.redhat.com/v1alpha1
   kind: ClowdJobInvocation
   metadata:
-    name: backfill-snowpipe-access-v1
+    name: backfill-snowpipe-access-${BACKFILL_RUN}
   spec:
     appName: pulp
     runOnNotReady: True
     jobs:
-      - backfill-snowpipe-access-v1
+      - backfill-snowpipe-access-${BACKFILL_RUN}
 - apiVersion: cloud.redhat.com/v1alpha1
   kind: ClowdJobInvocation
   metadata:
-    name: backfill-snowpipe-python-v1
+    name: backfill-snowpipe-python-${BACKFILL_RUN}
   spec:
     appName: pulp
     runOnNotReady: True
     jobs:
-      - backfill-snowpipe-python-v1
+      - backfill-snowpipe-python-${BACKFILL_RUN}
 - apiVersion: cloud.redhat.com/v1alpha1
   kind: ClowdJobInvocation
   metadata:
-    name: backfill-snowpipe-rpm-v1
+    name: backfill-snowpipe-rpm-${BACKFILL_RUN}
   spec:
     appName: pulp
     runOnNotReady: True
     jobs:
-      - backfill-snowpipe-rpm-v1
+      - backfill-snowpipe-rpm-${BACKFILL_RUN}
 - apiVersion: cloud.redhat.com/v1alpha1
   kind: ClowdJobInvocation
   metadata:
-    name: backfill-snowpipe-maven-v1
+    name: backfill-snowpipe-maven-${BACKFILL_RUN}
   spec:
     appName: pulp
     runOnNotReady: True
     jobs:
-      - backfill-snowpipe-maven-v1
+      - backfill-snowpipe-maven-${BACKFILL_RUN}
 
 parameters:
   - name: ENV_NAME
@@ -2804,6 +2804,9 @@ parameters:
   - name: PULP_DATA_UPLOAD_MAX_NUMBER_FIELDS
     description: Maximum number of fields allowed in a multipart form data upload.
     value: "10000"
+  - name: BACKFILL_RUN
+    description: Run label in the backfill job/invocation names. A completed ClowdJobInvocation never reruns, so use a new label per run (e.g. smoke, then full).
+    value: "v1"
   - name: BACKFILL_LOG_GROUP
     description: CloudWatch log group the one-shot Snowpipe backfill reads. Empty disables the backfill jobs (no-op).
     value: ""
