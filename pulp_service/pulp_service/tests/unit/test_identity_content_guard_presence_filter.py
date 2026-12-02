@@ -88,7 +88,7 @@ class TestPresenceOnlyFilter:
     def test_header_value_is_still_compared(self):
         guard = _identity_guard(header_value="something-else")
 
-        with pytest.raises(PermissionError):
+        with pytest.raises(PermissionError, match="Access denied"):
             guard.permit(_request({"x-rh-identity": _identity_header()}))
 
 
@@ -103,7 +103,11 @@ class TestCveMitigationPreserved:
             ('"\\u0041"', "A"),
             ('"a\\"b"', 'a"b'),
             ('"a\\\\b"', "a\\b"),
+            ('"a\tb"', "a\tb"),
+            ('"a\x00b"', "a\x00b"),
             ('"" ', ""),
+            ('""\n', ""),
+            (' ""', ""),
             ('""|""', ""),
             (".identity | .org_id", "12345"),
             (".identity.org_id | tostring", "12345"),
@@ -127,14 +131,20 @@ class TestCveMitigationPreserved:
     def test_dotted_path_filter_mismatch_is_denied(self):
         guard = _identity_guard(jq_filter=".identity.org_id", header_value="99999")
 
-        with pytest.raises(PermissionError):
+        with pytest.raises(PermissionError, match="Access denied"):
             guard.permit(_request({"x-rh-identity": _identity_header()}))
 
 
 class TestConstantStringLiteralFilter:
     @pytest.mark.parametrize(
         "jq_filter,header_value",
-        [('""', ""), ('"identity-present"', "identity-present"), ('"x"', "x"), ('"a b"', "a b")],
+        [
+            ('""', ""),
+            ('"identity-present"', "identity-present"),
+            ('"x"', "x"),
+            ('"a b"', "a b"),
+            ('"\u2028"', "\u2028"),
+        ],
     )
     def test_constant_string_filter_is_permitted(self, jq_filter, header_value):
         guard = _identity_guard(jq_filter=jq_filter, header_value=header_value)
@@ -167,7 +177,20 @@ class TestSerializerValidation:
 
     @pytest.mark.parametrize(
         "jq_filter",
-        ['"" ', '"\\(.identity.org_id)"', '"\\u0041"', '"a\\"b"', ".identity | .org_id", "$ENV", '"" | env'],
+        [
+            '"" ',
+            '""\n',
+            ' ""',
+            '"',
+            '"a',
+            '"\\(.identity.org_id)"',
+            '"\\u0041"',
+            '"a\\"b"',
+            '"a\tb"',
+            ".identity | .org_id",
+            "$ENV",
+            '"" | env',
+        ],
     )
     def test_rejected_filters(self, jq_filter):
         with pytest.raises(ValidationError):
