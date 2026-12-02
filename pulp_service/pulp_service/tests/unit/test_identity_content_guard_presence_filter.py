@@ -1,10 +1,11 @@
 """
-Unit tests for the presence-only ``jq_filter='""'`` HeaderContentGuard (patch 0086).
+Unit tests for constant string-literal ``jq_filter`` HeaderContentGuards (patch 0086).
 
 pulpcore 3.124.0 (CVE-2026-123084) only evaluates dotted-path jq filters unless the insecure
-setting is enabled. The per-domain identity guard created by ``_provision_domain_content_guards``
-uses the constant ``""`` filter, which patch 0086 keeps working (in ``permit()`` and in API validation)
-without enabling that setting.
+setting is enabled. Patch 0086 keeps constant string-literal filters working (in ``permit()`` and
+in API validation) without enabling that setting. This covers both the per-domain identity guard
+created by ``_provision_domain_content_guards`` (``jq_filter='""'``) and the canonical
+``hosted-pulp-default-identity-check`` migration guard (``jq_filter='"identity-present"'``).
 """
 
 import json
@@ -98,7 +99,10 @@ class TestCveMitigationPreserved:
     @pytest.mark.parametrize(
         ("jq_filter", "header_value"),
         [
-            ('"x"', "x"),
+            ('"\\(.identity.org_id)"', "12345"),
+            ('"\\u0041"', "A"),
+            ('"a\\"b"', 'a"b'),
+            ('"a\\\\b"', "a\\b"),
             ('"" ', ""),
             ('""|""', ""),
             (".identity | .org_id", "12345"),
@@ -127,14 +131,44 @@ class TestCveMitigationPreserved:
             guard.permit(_request({"x-rh-identity": _identity_header()}))
 
 
+class TestConstantStringLiteralFilter:
+    @pytest.mark.parametrize(
+        "jq_filter,header_value",
+        [('""', ""), ('"identity-present"', "identity-present"), ('"x"', "x"), ('"a b"', "a b")],
+    )
+    def test_constant_string_filter_is_permitted(self, jq_filter, header_value):
+        guard = _identity_guard(jq_filter=jq_filter, header_value=header_value)
+
+        guard.permit(_request({"x-rh-identity": _identity_header()}))
+
+    def test_migration_identity_guard_is_permitted(self):
+        guard = _identity_guard(header_value="identity-present", jq_filter='"identity-present"')
+
+        guard.permit(_request({"x-rh-identity": _identity_header()}))
+
+    def test_constant_string_filter_ignores_header_content(self):
+        guard = _identity_guard(header_value="identity-present", jq_filter='"identity-present"')
+
+        guard.permit(_request({"x-rh-identity": _identity_header({"unrelated": True})}))
+
+    def test_constant_string_filter_mismatch_is_denied(self):
+        guard = _identity_guard(header_value="not-identity-present", jq_filter='"identity-present"')
+
+        with pytest.raises(PermissionError, match="Access denied"):
+            guard.permit(_request({"x-rh-identity": _identity_header()}))
+
+
 class TestSerializerValidation:
     """The API accepts the same filters as permit(), so a full update of a default guard works."""
 
-    @pytest.mark.parametrize("jq_filter", ['""', ".identity.org_id", None])
+    @pytest.mark.parametrize("jq_filter", ['""', '"identity-present"', '"x"', ".identity.org_id", None])
     def test_accepted_filters(self, jq_filter):
         assert HeaderContentGuardSerializer().validate_jq_filter(jq_filter) == jq_filter
 
-    @pytest.mark.parametrize("jq_filter", ['"x"', '"" ', ".identity | .org_id", "$ENV", '"" | env'])
+    @pytest.mark.parametrize(
+        "jq_filter",
+        ['"" ', '"\\(.identity.org_id)"', '"\\u0041"', '"a\\"b"', ".identity | .org_id", "$ENV", '"" | env'],
+    )
     def test_rejected_filters(self, jq_filter):
         with pytest.raises(ValidationError):
             HeaderContentGuardSerializer().validate_jq_filter(jq_filter)
