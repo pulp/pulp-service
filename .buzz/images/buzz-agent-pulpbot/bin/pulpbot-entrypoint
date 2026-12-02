@@ -79,6 +79,15 @@ export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 # reads as SKIP, so a pod without Jira creds starts clean.
 ( jira-selftest || true ) &
 
+# Capabilities self test: run reach-selftest at start and post its table to
+# #pulpbot-bench, so every boot proves what this pod can actually reach (one live,
+# read only call per system; credential presence is reported, never a value). The
+# session can also run `reach-selftest` on demand when someone asks what it can do.
+# Non-fatal and backgrounded like the Jira self-test, so it never delays boot.
+# reach-selftest reads the mounted nsec itself for the buzz send, the same handoff
+# the base entrypoint performs, and never prints it.
+( reach-selftest --post || true ) &
+
 # The base entrypoint reads nsec, installs the git definition and starts buzz-acp.
 # The base v0.2.5 entrypoint also empties /run/agent-session (memory, 16Mi) at
 # start, where dm-watch keeps per requester session tokens.

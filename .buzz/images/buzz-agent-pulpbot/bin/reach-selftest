@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+# reach-selftest: prove, one table at a time, what PulpBot can and cannot reach.
+# For every system in its image (Jira, GitHub, GitLab, the Pulp API, GlitchTip,
+# Sumo Logic, and the on demand ones: OpenShift, AWS, GABI) it reports three
+# facts, never a secret value: is the credential mounted, is the host reachable
+# through the pod's egress, and does one harmless read succeed (or the exact
+# error). Read only: every call here is a GET or a read wrapper, so the self test
+# can never change anything. No customer data is printed: the proof column names
+# the call and a count or a username, never message bodies.
+#
+#   reach-selftest            print the table to stdout (the session runs this
+#                             on demand when asked what it can do)
+#   reach-selftest --post     also post the table to #pulpbot-bench with the
+#                             buzz CLI (pulpbot-entrypoint uses this at boot)
+#
+# Credential handling: presence is checked with [ -s file ] or [ -n "${VAR:-}" ],
+# so a value is never read into this script. The calls that need a credential go
+# through the tools that already hold it (jira-selftest, pulp-api, sumo-search,
+# gh, glab), or through curl's config on stdin for GlitchTip, the same pattern
+# as sumo-search. Posting reads $SEC/nsec straight into the buzz environment;
+# it is never echoed.
+#
+# Exit codes: 0 the table was produced (even if some rows failed: a failed row
+# is a result, not a broken self test), 2 the table could not be produced,
+# 3 --post was asked but the message did not send. Each row's own outcome is in
+# the table.
+set -uo pipefail
+
+SEC="${AGENT_SECRET_DIR:-/run/secrets/agent}"
+BENCH_CHANNEL="b161c068-e2bb-4639-9b2b-e55f53cb8c81"
+RELAY="wss://buzz-rh.bouterse.casa"
+cafile="/etc/ssl/certs/ca-certificates.crt"
+
+post=0
+[ "${1:-}" = "--post" ] && post=1
+
+# One line, truncated, safe for a markdown table cell: newlines and pipes become
+# spaces, and the text is cut at 200 characters. Errors are the exact text the
+# call produced, so a reader can act on them.
+cell() {
+  printf '%s' "$1" | tr '\n\r|' '   ' | cut -c1-200
+}
+
+run=$(mktemp "${TMPDIR:-/tmp}/reach-selftest.XXXXXX") || { echo "reach-selftest: no temp file" >&2; exit 2; }
+trap 'rm -f "$run"' EXIT
+
+# row <system> <credential> <reachable> <proof>
+row() {
+  printf '| %s | %s | %s | %s |\n' \
+    "$(cell "$1")" "$(cell "$2")" "$(cell "$3")" "$(cell "$4")" >> "$run"
+}
+
+# http_code <url>: the HTTP status line proves the host answers through the
+# pod's egress. Red Hat internal TLS is verified against the pod trust store.
+# --insecure is used ONLY for the OpenShift API servers, whose serving certs are
+# internal; no credential is sent on these calls, so nothing can be intercepted.
+http_code() {
+  local insecure=""
+  case "$1" in *openshiftapps.com:6443|*openshiftapps.com:443) insecure="--insecure" ;; esac
+  curl -q -s -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 20 \
+    --cacert "$cafile" $insecure "$1" 2>&1 || true
+}
+
+# sec_present <name>: yes when the mounted Secret file is present and non-empty.
+sec_present() {
+  [ -s "$SEC/$1" ] && echo yes || echo no
+}
+
+echo "building reach-selftest table" >&2
+
+# --- Jira (redhat.atlassian.net, Atlassian MCP, jira-selftest) ---------------
+jira_cred="no"
+{ [ "$(sec_present atlassian-token)" = yes ] && [ "$(sec_present JIRA_USERNAME)" = yes ]; } && jira_cred=yes
+jira_proof=""
+if [ "$jira_cred" = yes ]; then
+  # jira-selftest holds the credential itself and runs exactly one JQL search.
+  # Bounded like every other probe, so a stalled server cannot wedge the run.
+  if out="$(timeout 30 jira-selftest 2>&1)"; then
+    jira_proof="$(printf '%s' "$out" | grep -o 'PASS: .*' | tail -1)"
+    [ -n "$jira_proof" ] || jira_proof="jira-selftest PASS"
+  else
+    jira_proof="$(printf '%s' "$out" | tail -1)"
+  fi
+else
+  jira_proof="skipped: no credential"
+fi
+row "Jira, redhat.atlassian.net via the Atlassian MCP" "$jira_cred" "see proof" "$jira_proof"
+
+# --- GitHub (github.com as hosted-pulp-bot) -----------------------------------
+gh_cred=no; [ -n "${GH_TOKEN:-}" ] && gh_cred=yes
+gh_code="$(http_code https://api.github.com/)"
+gh_proof=""
+if [ "$gh_cred" = yes ] && command -v gh >/dev/null; then
+  if out="$(timeout 30 gh api repos/pulp/pulp-service --jq .full_name 2>&1)"; then
+    gh_proof="gh api repos/pulp/pulp-service: $out"
+  else
+    gh_proof="$(printf '%s' "$out" | tail -1)"
+  fi
+else
+  gh_proof="skipped: no credential"
+fi
+row "GitHub, github.com as hosted-pulp-bot" "$gh_cred" "HTTP $gh_code from api.github.com" "$gh_proof"
+
+# --- GitLab (gitlab.cee.redhat.com as alcove-bot) -----------------------------
+gl_cred=no; [ -n "${GITLAB_TOKEN:-}" ] && gl_cred=yes
+gl_code="$(http_code https://gitlab.cee.redhat.com/users/sign_in)"
+gl_proof=""
+if [ "$gl_cred" = yes ] && command -v glab >/dev/null; then
+  if out="$(timeout 30 env GITLAB_HOST=gitlab.cee.redhat.com glab api user 2>&1 | jq -r .username 2>/dev/null)"; then
+    [ -n "$out" ] && gl_proof="glab api user: $out" || gl_proof="glab api user returned no username"
+  else
+    gl_proof="$(timeout 30 env GITLAB_HOST=gitlab.cee.redhat.com glab api user 2>&1 | tail -1)"
+  fi
+else
+  gl_proof="skipped: no credential"
+fi
+row "GitLab, gitlab.cee.redhat.com as alcove-bot" "$gl_cred" "HTTP $gl_code from gitlab.cee.redhat.com" "$gl_proof"
+
+# --- Pulp API (packages.redhat.com, TBR netrc) --------------------------------
+pulp_cred="$(sec_present pulp-netrc)"
+pulp_proof=""
+if [ "$pulp_cred" = yes ]; then
+  # pulp-api holds the netrc itself and refuses every write verb.
+  out="$(timeout 30 pulp-api GET /api/pulp/default/api/v3/status/ 2>&1 >/dev/null)"
+  rc=$?
+  code="$(printf '%s' "$out" | grep -o 'HTTP [0-9]*' | tail -1)"
+  if [ $rc -eq 0 ] && [ -n "$code" ]; then
+    pulp_proof="pulp-api GET /api/pulp/default/api/v3/status/: $code"
+  else
+    pulp_proof="$(printf '%s' "$out" | tail -1)"
+  fi
+else
+  pulp_proof="skipped: no credential"
+fi
+row "Pulp API, packages.redhat.com with the TBR netrc (read only)" "$pulp_cred" "see proof" "$pulp_proof"
+
+# --- GlitchTip (glitchtip.devshift.net) ---------------------------------------
+gt_cred=no; [ -n "${GLITCHTIP_TOKEN:-}" ] && gt_cred=yes
+gt_code="$(http_code https://glitchtip.devshift.net/)"
+gt_proof=""
+if [ "$gt_cred" = yes ]; then
+  # The token goes to curl through its config on stdin, never argv, the same
+  # pattern as sumo-search. The read lists organizations: a count, not data.
+  # -f plus the jq array check, so an error body (401 detail, HTML) cannot pass:
+  # jq 'length' on a non list object would print a number and fake a success.
+  if out="$(printf 'header = "Authorization: Bearer %s"\n' "$GLITCHTIP_TOKEN" \
+      | curl -q -fsS --max-time 20 --cacert "$cafile" -K - \
+          -H 'Accept: application/json' https://glitchtip.devshift.net/api/0/organizations/ 2>&1 \
+      | jq -r 'if type=="array" then length else error("not a list") end' 2>/dev/null)"; then
+    [ -n "$out" ] && gt_proof="GET /api/0/organizations/: $out organizations" || gt_proof="GET /api/0/organizations/ returned no list"
+  else
+    gt_code="$(http_code https://glitchtip.devshift.net/api/0/organizations/)"
+    gt_proof="GET /api/0/organizations/ failed (HTTP $gt_code)"
+  fi
+else
+  gt_proof="skipped: no credential"
+fi
+row "GlitchTip, glitchtip.devshift.net" "$gt_cred" "HTTP $gt_code from glitchtip.devshift.net" "$gt_proof"
+
+# --- Sumo Logic (Search Job API, sumo-search) ---------------------------------
+sumo_cred="no"
+{ [ "$(sec_present SUMO_API_URL)" = yes ] && [ "$(sec_present SUMO_ACCESS_ID)" = yes ] \
+  && [ "$(sec_present SUMO_ACCESS_KEY)" = yes ]; } && sumo_cred=yes
+sumo_proof=""
+if [ "$sumo_cred" = yes ] && command -v sumo-search >/dev/null; then
+  # sumo-search holds the credential itself. A five minute count is the cheapest
+  # real search: an empty window still proves the API, auth and job path work.
+  if out="$(sumo-search --from -5m --timeout 60 <<'EOF' 2>/dev/null
+_index=rh_akamai | count
+EOF
+)"; then
+    n="$(printf '%s' "$out" | jq -r '.total // "?"' 2>/dev/null)"
+    sumo_proof="sumo-search count over 5 minutes of _index=rh_akamai: total $n"
+  else
+    sumo_proof="sumo-search count over 5 minutes failed"
+  fi
+else
+  sumo_proof="skipped: no credential"
+fi
+row "Sumo Logic, the Search Job API via sumo-search" "$sumo_cred" "see proof" "$sumo_proof"
+
+# --- OpenShift (oc, per person token by DM) -----------------------------------
+# No credential is held: the token is collected from the requester by DM. Each
+# API server still gets a reachability call; without a token an answer is 403,
+# which proves the route and TLS. The 6443 servers present internal certs, so
+# the reach call does not verify them (nothing sensitive is sent).
+for cluster in prod prod-workers stage stage-workers ephemeral; do
+  case "$cluster" in
+    prod)          url="https://api.crcp01ue1.o9m8.p1.openshiftapps.com:6443" ;;
+    prod-workers)  url="https://api.pulpp01ue1.ugjo.p3.openshiftapps.com:443" ;;
+    stage)         url="https://api.crcs02ue1.urby.p1.openshiftapps.com:6443" ;;
+    stage-workers) url="https://api.pulps01ue1.59uj.p3.openshiftapps.com:443" ;;
+    ephemeral)     url="https://api.crc-eph.r9lp.p1.openshiftapps.com:6443" ;;
+  esac
+  code="$(http_code "$url")"
+  if [ "$code" = "000" ]; then
+    reach="unreachable"
+  else
+    reach="reachable (HTTP $code without a token)"
+  fi
+  row "OpenShift $cluster via oc" "on demand: no credential held" "$reach" "no read run: needs the requester's token by DM"
+done
+
+# --- AWS (CloudWatch, RDS PI, per person creds by DM) -------------------------
+aws_code="$(http_code https://sts.amazonaws.com/)"
+if [ "$aws_code" = "000" ]; then aws_reach="unreachable"; else aws_reach="reachable (HTTP $aws_code from sts.amazonaws.com)"; fi
+row "AWS, CloudWatch and RDS PI via aws" "on demand: no credential held" "$aws_reach" "no read run: needs the requester's short lived credentials by DM"
+
+# --- GABI (read only SQL, prod token by DM) -----------------------------------
+gabi_code="$(http_code https://gabi-pulp-prod.apps.crcp01ue1.o9m8.p1.openshiftapps.com/query)"
+if [ "$gabi_code" = "000" ]; then gabi_reach="unreachable"; else gabi_reach="reachable (HTTP $gabi_code without a token)"; fi
+row "GABI, the Pulp prod database via gabi-query" "on demand: no credential held" "$gabi_reach" "no read run: needs a prod token from someone on the GABI users list"
+
+# --- assemble -----------------------------------------------------------------
+stamp="$(date -u '+%Y-%m-%d %H:%M UTC')"
+msg="PulpBot capabilities self test, $stamp. Proof, not description: every row is a live call from this pod. Read only, no writes, no customer data, no secret values.
+
+| system | credential | host reachable | harmless read |
+|---|---|---|---|
+$(cat "$run")
+Local binaries with no host of their own (kubectl shares the OpenShift rows, uv runs the pulp-docs scripts, git, curl, jq) are not listed. A credential shown as no means the mounted Secret lacks it; on demand rows hold nothing by design and the token or credentials arrive by DM for that session."
+
+printf '%s\n' "$msg"
+
+if [ "$post" -eq 1 ]; then
+  # Read the nsec and the owner tag straight into the environment of the buzz
+  # call only, the same handoff the base entrypoint does (the tag from the
+  # Secret, which is its fallback when the definition carries no auth-tag
+  # file). Never echoed, never on argv.
+  [ -s "$SEC/nsec" ] || { echo "reach-selftest: nsec not mounted; cannot post" >&2; exit 3; }
+  [ -s "$SEC/auth-tag" ] || { echo "reach-selftest: auth-tag not mounted; cannot post" >&2; exit 3; }
+  printf '%s' "$msg" | BUZZ_RELAY_URL="$RELAY" BUZZ_PRIVATE_KEY="$(cat "$SEC/nsec")" \
+    BUZZ_AUTH_TAG="$(tr -d '\n' < "$SEC/auth-tag")" \
+    buzz messages send --channel "$BENCH_CHANNEL" --content - >/dev/null \
+    || { echo "reach-selftest: buzz send failed" >&2; exit 3; }
+  echo "reach-selftest: table posted to #pulpbot-bench" >&2
+fi
