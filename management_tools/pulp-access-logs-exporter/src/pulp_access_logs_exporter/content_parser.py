@@ -7,7 +7,9 @@ CONTENT_LOG_REGEX = re.compile(
     r"(?P<status>\d+)\s+"
     r"(?P<bytes>\S+)\s+"
     r'"(?P<referer>[^"]*)"\s+'
-    r'"(?P<user_agent>[^"]*)"\s+'
+    # pip sends a JSON blob in its User-Agent (``pip/26.2 {"ci":null,...}``), so the
+    # field can contain double quotes. Match lazily up to the fixed ``cache:"`` field.
+    r'"(?P<user_agent>.*?)"\s+'
     r'cache:"(?P<cache>[^"]*)"\s+'
     r'artifact_size:"(?P<artifact_size>[^"]*)"\s+'
     r'rh_org_id:"(?P<rh_org_id>[^"]*)"\s+'

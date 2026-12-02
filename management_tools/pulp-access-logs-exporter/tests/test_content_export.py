@@ -43,6 +43,37 @@ class TestParseContentLogLine:
         assert result["cache"] == "MISS"
         assert result["rh_org_id"] == "-"
 
+    def test_parses_pip_user_agent_with_embedded_json(self):
+        user_agent = (
+            'pip/26.2.2 {"ci":null,"cpu":"ppc64le","distro":{"id":"Plow","libc":'
+            '{"lib":"glibc","version":"2.34"},"name":"Red Hat Enterprise Linux",'
+            '"version":"9.6"},"implementation":{"name":"CPython","version":"3.12.9"},'
+            '"installer":{"name":"pip","version":"26.2.2"},"python":"3.12.9",'
+            '"rustc_version":"1.93.0","system":{"name":"Linux","release":"5.14.0"}}'
+        )
+        line = (
+            '10.129.6.31 [20/Nov/2026:14:04:07 +0000] "GET /api/pulp-content/public-rhai/'
+            'rhoai/3.4/cpu-ubi9/cowsay-6.0-2-py2.py3-none-any.whl HTTP/1.1" 304 250 "-" '
+            f'"{user_agent}" cache:"HIT" artifact_size:"4096" rh_org_id:"-" '
+            'x_forwarded_for:"1.2.3.4, 10.0.0.1" request_time:"0.004000"'
+        )
+        result = parse_content_log_line(line)
+        assert result is not None
+        assert result["user_agent"] == user_agent
+        assert result["status"] == "304"
+        assert result["cache"] == "HIT"
+        assert result["artifact_size"] == "4096"
+        assert result["x_forwarded_for"] == "1.2.3.4, 10.0.0.1"
+        assert result["request_time"] == "0.004000"
+
+    def test_user_agent_stops_at_first_cache_field(self):
+        line = (
+            '10.0.0.1 [09/Jun/2026:14:30:00 +0000] "GET /api/pulp-content/d/r/file.rpm HTTP/1.1" '
+            '200 100 "-" "dnf/4.0" cache:"MISS" artifact_size:"100" rh_org_id:"-" '
+            'x_forwarded_for:"1.2.3.4"'
+        )
+        assert parse_content_log_line(line)["user_agent"] == "dnf/4.0"
+
     def test_returns_none_for_non_matching(self):
         result = parse_content_log_line("not a valid log line")
         assert result is None
