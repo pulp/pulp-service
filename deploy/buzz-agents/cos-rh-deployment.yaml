@@ -208,8 +208,17 @@ spec:
         secret:
           secretName: maas
           defaultMode: 0440
+      # The GitHub token (hosted-pulp-bot, shared with PulpBot) rides in cos-rh's own agent secret, Vault
+      # app-interface/pulp/stage/agents/cos-rh v5 fields github_token and github_username, so it lands with a
+      # self-serviceable version bump. app-interface !221326's separate github-cos-rh secret can be dropped later.
+      # optional: the pod still starts while the namespace is on v4, which has no github fields.
       - name: github-token
         secret:
-          secretName: github-cos-rh
+          secretName: agent-cos-rh
           optional: true
           defaultMode: 0440
+          items:
+          - key: github_token
+            path: token
+          - key: github_username
+            path: username
