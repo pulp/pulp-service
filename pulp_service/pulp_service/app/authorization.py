@@ -37,6 +37,22 @@ def set_domain_create_context(request):
     user_id_var.set(request.user.pk)
 
 
+class IsSuperuser(BasePermission):
+    """
+    Permit only authenticated superusers, for EVERY method including safe reads.
+
+    Unlike relying on a viewset access policy, this permission is evaluated directly by DRF and so
+    is not subject to PulpServiceAccessPolicy's cross-cutting SAFE-method read grants (public-*
+    domains, the admin-readonly group, DOMAIN_ACCESS_POLICIES), which would otherwise let a
+    non-superuser list or retrieve an otherwise administrator-only resource. It is also stricter
+    than drf's IsAdminUser / the "admin" access-policy principal distinction: it never grants
+    is_staff-only users, only true superusers.
+    """
+
+    def has_permission(self, request, view):
+        return bool(request.user and request.user.is_authenticated and request.user.is_superuser)
+
+
 class IsAdminOrAdminReadOnly(BasePermission):
     """
     Full access for superusers/staff; GET/HEAD/OPTIONS-only for members of the

@@ -250,3 +250,27 @@ class VulnerabilityReport(BaseModel, AutoAddObjPermsMixin):
         permissions = [
             ("manage_roles_vulnerabilityreport", "Can manage roles on vulnerability reports"),
         ]
+
+
+class TaskProfilingConfig(BaseModel):
+    """
+    Stores a configuration describing how a particular task should be profiled.
+
+    PULP-2862 scope is the API surface and persistence only: creating a configuration
+    through the REST API stores it and makes it manageable, but nothing in the
+    worker/task dispatch or execution path reads or acts on it yet. Wiring the
+    configuration into task execution (probability sampling and runtime enabling of
+    profilers) is tracked separately by PULP-2863.
+
+    Management is superuser-only, enforced by TaskProfilingConfigViewSet's access policy;
+    the model therefore needs no per-object RBAC roles. ``name`` is globally unique.
+    """
+
+    name = models.TextField(db_index=True, unique=True)
+    repository = models.ForeignKey("core.Repository", on_delete=models.CASCADE)
+    task_name = models.TextField()
+    probability = models.FloatField()
+    profilers = ArrayField(models.TextField())
+
+    class Meta:
+        default_related_name = "%(app_label)s_%(model_name)s"

@@ -54,3 +54,7 @@ LEGACY_DEFAULT_IDENTITY_CONTENT_GUARD_NAME = "pulp-service-default-x-rh-identity
 DEFAULT_VPN_CONTENT_GUARD_NAME = "hosted-pulp-default-vpn-check"
 DEFAULT_IDENTITY_OR_VPN_CONTENT_GUARD_NAME = "hosted-pulp-default-identity-or-vpn"
 VPN_VERIFIED_HEADER_NAME = "x-pulp-vpn-verified"
+
+# Fixed set of profilers a TaskProfilingConfig may enable (PULP-2862).
+# The `debug-logs` profiler type is explicitly out of scope.
+SUPPORTED_PROFILERS = frozenset({"memory", "pyinstrument", "memray"})

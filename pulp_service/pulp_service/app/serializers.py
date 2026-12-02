@@ -1,9 +1,12 @@
+import importlib
 import json
 import logging
+import math
 from gettext import gettext as _
 
 from jsonschema import ValidationError, validate
 from rest_framework import serializers
+from rest_framework.validators import UniqueValidator
 
 from pulpcore.app.models import Repository
 from pulpcore.plugin.models import ContentGuard, PulpTemporaryFile
@@ -22,6 +25,7 @@ from pulp_service.app.constants import (
     OSV_RH_ECOSYSTEM_CPES_LABEL,
     OSV_RH_ECOSYSTEM_LABEL,
     PYTHON_REPOSITORY_PULP_TYPE,
+    SUPPORTED_PROFILERS,
 )
 from pulp_service.app.content_view_serializers import (  # noqa: F401
     ContentViewDistributionStatusSerializer,
@@ -39,6 +43,7 @@ from pulp_service.app.models import (
     FeatureContentGuard,
     KesselContentGuard,
     PyPIYankMonitor,
+    TaskProfilingConfig,
     VulnerabilityReport,
     YankedPackageReport,
 )
@@ -248,3 +253,114 @@ class NpmManifestBackfillSerializer(serializers.Serializer):
         required=False,
         help_text="Replace existing manifests instead of only filling empty ones.",
     )
+
+
+class ProbabilityField(serializers.FloatField):
+    """A FloatField that rejects booleans and non-finite values and enforces the 0.0-1.0 range.
+
+    Validation lives in the field (rather than a ``validate_*`` method) so booleans and NaN are
+    caught at conversion time: DRF's FloatField otherwise coerces ``True``/``False`` to ``1.0``/
+    ``0.0`` and accepts ``NaN`` (for which ``value < 0`` and ``value > 1`` are both false), silently
+    storing a non-numeric or out-of-range value. Errors are keyed to the field, so the API returns
+    a 400 that names it.
+    """
+
+    def to_internal_value(self, data):
+        if isinstance(data, bool):
+            raise serializers.ValidationError(_("A valid number is required."))
+        value = super().to_internal_value(data)
+        if not math.isfinite(value):
+            raise serializers.ValidationError(_("A valid finite number is required."))
+        if value < 0.0 or value > 1.0:
+            raise serializers.ValidationError(_("Must be in the inclusive range 0.0 to 1.0."))
+        return value
+
+
+class TaskProfilingConfigSerializer(ModelSerializer):
+    """
+    A serializer for the TaskProfilingConfig model.
+
+    Every supplied parameter is validated; an invalid request is rejected with a 400
+    that names the offending field (PULP-2862).
+    """
+
+    pulp_href = IdentityField(view_name="task_profiling_config-detail")
+    # name/probability are validated server-side (validate_* below) rather than via field
+    # constraints (min_length / min_value / max_value). Field-level constraints are emitted
+    # into the OpenAPI schema and enforced client-side by the generated bindings, which would
+    # pre-empt the server and prevent it from returning the 400 the API contract specifies.
+    name = serializers.CharField(
+        allow_blank=True,
+        validators=[UniqueValidator(queryset=TaskProfilingConfig.objects.all())],
+        help_text=_("Unique, non-empty name for the configuration."),
+    )
+    repository = DetailRelatedField(
+        view_name_pattern=r"repositories(-.*/.*)-detail",
+        queryset=Repository.objects.all(),
+        help_text=_("The repository to profile the task against."),
+    )
+    task_name = serializers.CharField(
+        help_text=_("Dotted path of a registered, dispatchable task to profile."),
+    )
+    probability = ProbabilityField(
+        help_text=_("Sampling probability in the inclusive range 0.0 to 1.0."),
+    )
+    profilers = serializers.ListField(
+        child=serializers.CharField(),
+        allow_empty=False,
+        help_text=_(
+            "Non-empty list of profiler names; each must be one of: " + ", ".join(sorted(SUPPORTED_PROFILERS)) + "."
+        ),
+    )
+
+    def validate_name(self, value):
+        """Reject a blank/whitespace-only name (uniqueness is enforced by UniqueValidator)."""
+        if not value.strip():
+            raise serializers.ValidationError(_("This field may not be blank."))
+        return value
+
+    def validate_task_name(self, value):
+        """Reject any task name that is not a known, dispatchable task.
+
+        pulpcore has no task registry; a task is identified by the dotted path it is
+        dispatched with and resolved at run time via importlib (see
+        pulpcore.tasking.tasks._load_function). So "dispatchable" means the dotted path
+        imports to a callable. importlib is used directly to avoid importing pulpcore
+        internals / pulpcore.app from the plugin.
+        """
+        module_name, _sep, attr = value.rpartition(".")
+        if not module_name or not attr:
+            raise serializers.ValidationError(
+                _("'%s' is not a valid task name (expected a dotted module path).") % value
+            )
+        try:
+            module = importlib.import_module(module_name)
+            func = getattr(module, attr)
+        except (ImportError, AttributeError, ValueError) as exc:
+            raise serializers.ValidationError(_("'%s' is not a known, dispatchable task.") % value) from exc
+        if not callable(func):
+            raise serializers.ValidationError(_("'%s' is not a known, dispatchable task.") % value)
+        return value
+
+    def validate_profilers(self, value):
+        """Reject duplicates and any entry outside the fixed supported set."""
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError(_("Duplicate profiler names are not allowed."))
+        invalid = [p for p in value if p not in SUPPORTED_PROFILERS]
+        if invalid:
+            raise serializers.ValidationError(
+                _("Unsupported profiler(s): %(bad)s. Supported profilers are: %(ok)s.")
+                % {"bad": ", ".join(invalid), "ok": ", ".join(sorted(SUPPORTED_PROFILERS))}
+            )
+        return value
+
+    class Meta:
+        model = TaskProfilingConfig
+        fields = (
+            *ModelSerializer.Meta.fields,
+            "name",
+            "repository",
+            "task_name",
+            "probability",
+            "profilers",
+        )
