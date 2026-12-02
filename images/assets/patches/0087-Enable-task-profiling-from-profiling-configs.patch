@@ -1,0 +1,88 @@
+diff --git a/pulpcore/tasking/_util.py b/pulpcore/tasking/_util.py
+index 092a42ed80..2fedaa902b 100644
+--- a/pulpcore/tasking/_util.py
++++ b/pulpcore/tasking/_util.py
+@@ -2,6 +2,7 @@ import asyncio
+ import importlib
+ import logging
+ import os
++import random
+ import resource
+ import signal
+ import sys
+@@ -23,6 +24,7 @@ from pulpcore.app.util import (
+     configure_analytics,
+     configure_cleanup,
+     configure_periodic_telemetry,
++    get_prn,
+ )
+ from pulpcore.constants import TASK_FINAL_STATES, TASK_STATES
+ from pulpcore.tasking.tasks import dispatch
+@@ -108,9 +110,15 @@ def perform_task(task_pk, task_working_dir_rel_path):
+     # Set current contexts
+     os.chdir(task_working_dir_rel_path)
+ 
+-    if task.profile_options:
+-        profilers = set(task.profile_options) & set(settings.TASK_DIAGNOSTICS)
+-        if unavailable_profilers := set(task.profile_options) - set(settings.TASK_DIAGNOSTICS):
++    # Only fall back to profiling configs when the header set nothing (profile_options is None).
++    # An explicitly empty list is a caller opting out of profiling and is preserved.
++    if task.profile_options is not None:
++        profile_options = task.profile_options
++    else:
++        profile_options = _profile_options_from_profiling_config(task)
++    if profile_options:
++        profilers = set(profile_options) & set(settings.TASK_DIAGNOSTICS)
++        if unavailable_profilers := set(profile_options) - set(settings.TASK_DIAGNOSTICS):
+             _logger.warning(
+                 "Requested task diagnostic profilers are not available: %s",
+                 unavailable_profilers,
+@@ -120,6 +128,48 @@ def perform_task(task_pk, task_working_dir_rel_path):
+         execute_task(task)
+ 
+ 
++def _profile_options_from_profiling_config(task):
++    """Select task-diagnostics profilers for ``task`` from pulp_service TaskProfilingConfigs.
++
++    pulp-service carries this as a service-only patch (PULP-2863): pulpcore itself does not depend
++    on pulp_service, so the import is lazy and guarded. Returns None (unchanged task behavior) when
++    pulp_service is absent, the task reserves no resources, no config matches the task's name and
++    one of its reserved repositories, or the probability draw is not met. For each matching config
++    the probability is sampled independently; the result is the union of the selected configs'
++    profilers. The caller intersects this with settings.TASK_DIAGNOSTICS, exactly as it does for
++    header-supplied profile_options, so a profiler not enabled on the worker is skipped.
++    """
++    try:
++        try:
++            from pulp_service.app.models import TaskProfilingConfig
++        except ModuleNotFoundError:
++            # pulp_service is not installed (e.g. plain pulpcore); nothing to consult.
++            return None
++
++        reserved = task.reserved_resources_record or []
++        if not reserved:
++            return None
++        # reserved_resources_record stores exclusive resources as the bare PRN and shared ones with
++        # a "shared:" prefix (see pulpcore.tasking.tasks); strip that prefix to get each PRN.
++        reserved_prns = {
++            entry[len("shared:") :] if entry.startswith("shared:") else entry for entry in reserved
++        }
++
++        selected = set()
++        for config in TaskProfilingConfig.objects.filter(task_name=task.name).iterator():
++            if get_prn(config.repository) in reserved_prns and random.random() < config.probability:
++                selected.update(config.profilers)
++        return list(selected) or None
++    except Exception:
++        # A profiling-config lookup must never break an otherwise-healthy task: a transient DB or
++        # replica error, or an unexpected pulp_service import failure, is logged (so operators see a
++        # real misconfiguration) but falls back to no config-driven profiling.
++        _logger.exception(
++            "Task profiling-config lookup failed for task %s; skipping profiling", task.pk
++        )
++        return None
++
++
+ def _execute_task_and_profile(task, profile_options):
+     with tempfile.TemporaryDirectory(dir=settings.WORKING_DIRECTORY) as temp_dir:
+         _execute_task = execute_task
