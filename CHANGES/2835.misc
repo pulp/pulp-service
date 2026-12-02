@@ -1,0 +1,1 @@
+Added a parameterised one-shot Job template and driver script (`deploy/backfill/`) to replay hourly access/content log exports into the Snowpipe bucket for gaps caused by the exporter reading the wrong CloudWatch log group.
