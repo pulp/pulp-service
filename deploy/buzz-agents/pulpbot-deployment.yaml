@@ -130,7 +130,7 @@ spec:
           mountPath: /run/secrets/gitea
           readOnly: true
       - name: transcripts
-        image: ghcr.io/pulp/buzz-transcripts:v0.1.3
+        image: ghcr.io/pulp/buzz-transcripts@sha256:68fceb2869c6804ff3899846134e507de47a7fdd9ad90e3382e3b38d4acd320e  # v0.1.4 (8dc80571), registry digest
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
