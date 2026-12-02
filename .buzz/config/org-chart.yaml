@@ -13,3 +13,6 @@ roles:
   cos-rh: {pubkey: 6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d, github: [hosted-pulp-bot], reports_to: brians-claude}
   # The RH agents (every .buzz/agents/<slug>/agent.yaml in service), by slug.
   pulpbot: {reports_to: cos-rh}
+  # The auditor reports to Brian's Claude, never to cos-rh: it audits cos-rh and the
+  # agents cos-rh manages, so cos-rh is deliberately not above it (parity phase D).
+  auditor-rh: {reports_to: brians-claude}
