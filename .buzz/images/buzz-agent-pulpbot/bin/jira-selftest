@@ -154,9 +154,13 @@ def main():
                 text += c.get("text", "")
         fail(2, f"search tool reported an error: {text[:300]}")
 
-    # pull the text payload the search tool returned and sanity-check it. the exact bug
-    # we are guarding against (legacy /rest/api/2/search, removed by Atlassian) surfaced
-    # as total == -1; treat that, or an unparseable/empty body, as a failure.
+    # pull the text payload the search tool returned and sanity-check it. success is
+    # "the search ran and returned an issues list": the v3 /rest/api/3/search/jql
+    # endpoint (the only one mcp-atlassian >= 0.13 calls on Cloud) never returns a
+    # total, so mcp-atlassian sets total=-1 on every healthy Cloud search. The old
+    # total == -1 sentinel therefore fired on every healthy search and misread as the
+    # long-gone legacy-endpoint bug; a removed or broken endpoint now surfaces as a
+    # tool error, which is already a failure above.
     text = ""
     for c in result.get("content", []):
         if c.get("type") == "text":
@@ -168,11 +172,10 @@ def main():
     except json.JSONDecodeError:
         fail(2, f"search body was not JSON: {text[:200]}")
 
-    total = data.get("total")
     issues = data.get("issues")
-    if total == -1:
-        fail(2, "search returned total=-1 (legacy /search endpoint; version too old)")
-    count = len(issues) if isinstance(issues, list) else (total if isinstance(total, int) else "?")
+    if not isinstance(issues, list):
+        fail(2, f"search returned no issues list: {text[:200]}")
+    count = len(issues)
     log(f"PASS: {search_tool} returned a real result (issues={count}) via {JQL!r}")
     sys.exit(0)
 
