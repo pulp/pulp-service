@@ -403,6 +403,8 @@ objects:
             value: ${{PULP_MEDIA_ROOT}}
           - name: PULP_CONTENT_ORIGIN
             value: ${{PULP_CONTENT_ORIGIN}}
+          - name: PULP_ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT
+            value: ${PULP_ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT}
           - name: PULP_CONTENT_PATH_PREFIX
             value: ${{PULP_CONTENT_PATH_PREFIX}}
           - name: PULP_DOMAIN_ENABLED
@@ -624,6 +626,8 @@ objects:
             value: ${{PULP_MEDIA_ROOT}}
           - name: PULP_CONTENT_ORIGIN
             value: ${{PULP_CONTENT_ORIGIN}}
+          - name: PULP_ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT
+            value: ${PULP_ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT}
           - name: PULP_CONTENT_PATH_PREFIX
             value: ${{PULP_CONTENT_PATH_PREFIX}}
           - name: PULP_DOMAIN_ENABLED
@@ -1964,6 +1968,12 @@ parameters:
   - name: PULP_TASK_PROTECTION_TIME
     description: Set the time in minutes to purge tasks
     value: "20160"
+  - name: PULP_ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT
+    description: >-
+      Let HeaderContentGuard evaluate real jq programs again. pulpcore 3.124.0 (CVE-2026-123084) only
+      accepts dotted-path jq_filters and fails closed for the rest. Deprecated upstream, removed in
+      pulpcore 3.130; keep "false" unless a guard still needs it.
+    value: "false"
   - name: PULP_PYTHON_GROUP_UPLOADS
     description: Enable group uploads for Python packages
     value: "true"
