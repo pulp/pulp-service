@@ -35,7 +35,7 @@ RUN apk add --no-cache bash python3 tini-static \
 RUN --network=none tini-static -s -- cargo nextest run --offline --locked -p buzz-acp -j 1 \
  && touch /build/tests-passed
 
-FROM docker.io/library/alpine:3.22@sha256:14358309a308569c32bdc37e2e0e9694be33a9d99e68afb0f5ff33cc1f695dce
+FROM docker.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 RUN apk add --no-cache bash ca-certificates curl git \
  && adduser -D -h /home/agent agent \
  && install -d -o agent -g agent /workspace /home/agent
