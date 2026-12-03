@@ -1,0 +1,1 @@
+Added one-shot Snowpipe backfill Jobs (`backfill-snowpipe-*-v1`, disabled unless `BACKFILL_LOG_GROUP` is set) and their driver script to replay hourly access/content log exports for gaps caused by the exporter reading the wrong CloudWatch log group.
