@@ -69,6 +69,14 @@ def test_markers_are_per_group_suffix():
     )
 
 
+@pytest.fixture(autouse=True)
+def _reset_s3_client_cache():
+    """The per-thread client cache must not leak between tests."""
+    bf._thread_clients.pair = None
+    yield
+    bf._thread_clients.pair = None
+
+
 def _env():
     return {
         "BACKFILL_CONTENT_TYPE": "rpm",
@@ -202,7 +210,21 @@ def test_clowdapp_backfill_jobs_are_wired_and_prod_gated():
     assert params["BACKFILL_LOG_GROUP"]["value"] == ""
     assert params["BACKFILL_RUN"]["value"] == "v1"
     for job in jobs.values():
-        assert 'if [ -z "$BACKFILL_LOG_GROUP" ]' in job["podSpec"]["args"][0]
+        script = job["podSpec"]["args"][0]
+        assert 'if [ -z "${BACKFILL_LOG_GROUP:-}" ]' in script
+        # every secret is optional so a namespace without them still runs the no-op path
+        for env in job["podSpec"]["env"]:
+            ref = (env.get("valueFrom") or {}).get("secretKeyRef")
+            if ref:
+                assert ref["optional"] is True, env["name"]
+        # ... and the script fails fast on the ones it cannot work without
+        for var in (
+            "AWS_ACCESS_KEY_ID",
+            "S3_BUCKET_NAME",
+            "PYPI_PASSWORD",
+            "BACKUP_S3_SECRET_ACCESS_KEY",
+        ):
+            assert f': "${{{var}:?}}"' in script, var
         assert job["restartPolicy"] == "Never"
 
 

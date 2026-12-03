@@ -27,6 +27,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
@@ -110,6 +111,23 @@ def s3_client(access_key, secret_key):
     )
 
 
+_thread_clients = threading.local()
+
+
+def thread_clients(cfg):
+    """One pair of S3 clients per worker thread.
+
+    boto3 clients are not thread-safe, and building them per window would throw away
+    the connection pool for every hour.
+    """
+    want = (cfg.keys, cfg.backup_keys)
+    cached = getattr(_thread_clients, "pair", None)
+    if cached is None or cached[0] != want:
+        cached = (want, s3_client(*cfg.keys), s3_client(*cfg.backup_keys))
+        _thread_clients.pair = cached
+    return cached[1], cached[2]
+
+
 def object_exists(client, bucket, key):
     from botocore.exceptions import ClientError
 
@@ -189,8 +207,7 @@ def run_export(cfg, hour, local_file):
 
 def process_window(cfg, hour):
     label = timestamp_label(hour)
-    snowpipe = s3_client(*cfg.keys)
-    backup = s3_client(*cfg.backup_keys)
+    snowpipe, backup = thread_clients(cfg)
     marker = marker_key(cfg.content_type, hour, cfg.suffix)
 
     if object_exists(backup, cfg.backup_bucket, marker):
@@ -208,7 +225,9 @@ def process_window(cfg, hour):
             rows = parquet_rows(local_file)
             if rows == 0:
                 print(
-                    f"EMPTY {cfg.content_type} {label}: exporting nothing", flush=True
+                    f"EMPTY {cfg.content_type} {label}: archiving an empty file, "
+                    f"skipping the Snowpipe upload",
+                    flush=True,
                 )
             # Archive before publishing: a backup failure must not leave a file that
             # Snowpipe ingested but nothing recorded.

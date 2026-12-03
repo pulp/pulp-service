@@ -52,6 +52,7 @@ BACKFILL_END_ACCESS: "2026-12-02T03:00:00Z"   # access: its 02:00 hour crashed
 
 # 4. catch-up for a later outage, then remove every BACKFILL_* override
 BACKFILL_RUN: "catchup"
+BACKFILL_LOG_GROUP: "pulpp01ue1.pulp-prod"
 BACKFILL_START: "2026-12-02T16:00:00Z"
 BACKFILL_END: "2026-12-03T02:00:00Z"
 BACKFILL_END_ACCESS: "2026-12-03T03:00:00Z"
@@ -60,8 +61,13 @@ BACKFILL_END_ACCESS: "2026-12-03T03:00:00Z"
 `BACKFILL_END_ACCESS` is optional: the access job falls back to `BACKFILL_END` when it
 is empty. Never change `BACKFILL_RUN` while a job from the previous run is still
 running: both pods would race onto the same hours and the markers only protect windows
-that already finished. After a run completes, delete the `BACKFILL_*` entries from
-`deploy.yml` so nothing re-triggers by accident.
+that already finished. Retrying the windows a run reported as failed means another MR
+with a new `BACKFILL_RUN` (for example `full-retry1`) and the **same** `BACKFILL_SUFFIX`;
+the finished hours are skipped through their markers. The four jobs share
+`BACKFILL_RUN`, `BACKFILL_LOG_GROUP` and the rest of the parameters, so they always
+launch together; `BACKFILL_WORKERS` is the only per-run knob shared by all four. After a
+run completes, delete the `BACKFILL_*` entries from `deploy.yml` so nothing re-triggers
+by accident.
 
 Read-only progress checks (from the cluster or CloudWatch): the Jobs' pod logs print
 `OK <type> <hour> rows=N` per window and a final `Done: ok=... failed=...` line; the
@@ -92,8 +98,9 @@ backup bucket holds `backfill/<type>/<suffix>/<HOUR>.done` markers.
    pipes: `PULP_API_ACCESS_LOGS_PIPE`, `PULP_PYTHON_DOWNLOAD_LOGS_PIPE`,
    `PULP_RPM_DOWNLOAD_LOGS_PIPE`, `PULP_MAVEN_DOWNLOAD_LOGS_PIPE`. `pendingFileCount = 0`
    alone does not prove the files loaded, so also check
-   `information_schema.copy_history` for `status <> 'LOADED'` or `error_count > 0` on the
-   `_backfill.parquet` files.
+   `TABLE(SNOWPIPE_DB.INFORMATION_SCHEMA.COPY_HISTORY(...))` (14-day window) for
+   `status <> 'LOADED'` or `error_count > 0` on the `_backfill.parquet` files
+   (`_backfillcrc.parquet` for a replay of the old log group).
 2. `dbt run --full-refresh --select +path:models/marts` - the incremental staging
    filter `timestamp > max(event_timestamp)` drops every backfilled row otherwise.
    Coordinate with the hourly Astro DAG so the two do not overlap, and keep in mind that
