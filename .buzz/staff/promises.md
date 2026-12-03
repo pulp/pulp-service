@@ -1,6 +1,6 @@
 # Promise list
 
-One line per promise to act later, for the Pulp team's Buzz agents on the RH relay. cos-rh adds and removes lines by pull request; until merge-bot-rh exists, Brian's Claude merges them. This repository is public: a line says what will be true when the promise is done and where its thread is, never secrets, credentials or the content of a conversation.
+One line per promise to act later, for the Pulp team's Buzz agents on the RH relay. cos-rh adds and removes lines by pull request; merge-bot-rh merges them on a review line from Brian, Dennis, Decko or Brian's Claude. This repository is public: a line says what will be true when the promise is done and where its thread is, never secrets, credentials or the content of a conversation.
 
     - owner: <role> | done when: <result> | link: <channel uuid>/<64 hex thread root>
 
