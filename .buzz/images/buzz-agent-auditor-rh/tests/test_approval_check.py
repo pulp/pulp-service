@@ -262,25 +262,40 @@ class ReviewLine(Repo):
 
 class SelfReview(Repo):
     """Brian's decision of 2026-12-03: a landing on an approval by Brian's Claude's RH key on a PR bmbouter authored
-    is printed as a SELF-REVIEW record, failing closed when the author cannot be read."""
+    is printed as a SELF-REVIEW record. The PR is bound to the commit through GitHub; the record is dropped only when
+    that binding holds and the author is someone else, and listed fail closed otherwise."""
 
-    def landed(self, ac, subject="change (#12)", pubkey=BC, author="bmbouter"):
-        head = self.pr_head()
-        sha = self.squash(head, f"Approved by Brian's Claude {EV}", subject=subject)
-        self.event(ac, f"review: pulp/pulp-service#12 {head} approve", pubkey=pubkey)
+    def stub(self, ac, author="bmbouter", number=12, head=None, merged=True, fail=None):
+        """GitHub's commits/<sha>/pulls answer: one PR merged as the commit, by author, with head (default: reviewed)."""
         self.asked = []
-        ac.pr_author = lambda pr: (self.asked.append(pr), author if isinstance(author, tuple) else (author, None))[1]
+
+        def pulls(sha):
+            self.asked.append(sha)
+            if fail:
+                return None, fail
+            return [{"number": number, "user": {"login": author}, "merge_commit_sha": sha if merged else "0" * 40,
+                     "head": {"sha": head or self.head}}], None
+        ac.commit_pulls = pulls
+
+    def landed(self, ac, subject="change (#12)", pubkey=BC, **github):
+        self.head = self.pr_head()
+        sha = self.squash(self.head, f"Approved by Brian's Claude {EV}", subject=subject)
+        self.event(ac, f"review: pulp/pulp-service#12 {self.head} approve", pubkey=pubkey)
+        self.stub(ac, **github)
         status, _, subj = ac.check_commit(sha)
         self.assertEqual(status, "OK")
         return sha, ac.self_review(sha, subj, ac.LANDED[sha])
 
+    def line(self, sha, pr="12", subject="change (#12)"):
+        return f"SELF-REVIEW pulp/pulp-service #{pr} {sha[:7]} review {EV}: {subject}"
+
     def test_own_pr_on_own_review_line_is_recorded(self):
         ac = load()
         sha, line = self.landed(ac)
-        self.assertEqual(line, f"SELF-REVIEW pulp/pulp-service #12 {sha[:7]} review {EV}: change (#12)")
-        self.assertEqual(self.asked, ["12"])
+        self.assertEqual(line, self.line(sha))
+        self.assertEqual(self.asked, [sha])
 
-    def test_someone_elses_pr_is_not_recorded(self):
+    def test_a_bound_pr_of_someone_else_is_not_recorded(self):
         ac = load()
         self.assertIsNone(self.landed(ac, author="hosted-pulp-bot")[1])
 
@@ -289,30 +304,73 @@ class SelfReview(Repo):
         self.assertIsNone(self.landed(ac, pubkey=OTHER)[1])
         self.assertEqual(self.asked, [])
 
-    def test_an_unreadable_author_is_listed_fail_closed(self):
+    def test_an_unreadable_api_is_listed_fail_closed(self):
         ac = load()
-        sha, line = self.landed(ac, author=(None, "GitHub API: URLError"))
-        self.assertTrue(line.startswith(f"SELF-REVIEW pulp/pulp-service #12 {sha[:7]} review {EV}: "))
-        self.assertIn("author not read: GitHub API: URLError; listed fail closed", line)
+        sha, line = self.landed(ac, fail="GitHub API: HTTPError")
+        self.assertEqual(line, self.line(sha) + " (author not bound: GitHub API: HTTPError; listed fail closed)")
 
-    def test_no_pr_in_the_subject_takes_the_review_lines_pr(self):
+    def test_another_pr_number_than_named_is_listed_fail_closed_whoever_wrote_it(self):
+        ac = load()
+        sha, line = self.landed(ac, author="hosted-pulp-bot", number=13)
+        self.assertIn("names #12 but GitHub merged it as #13; listed fail closed", line)
+
+    def test_a_pr_head_other_than_the_reviewed_head_is_listed_fail_closed(self):
+        ac = load()
+        sha, line = self.landed(ac, author="hosted-pulp-bot", head="d" * 40)
+        self.assertIn("is not the reviewed head", line)
+        self.assertIn("listed fail closed", line)
+
+    def test_no_pr_merged_as_the_commit_is_listed_fail_closed(self):
+        ac = load()
+        sha, line = self.landed(ac, author="hosted-pulp-bot", merged=False)
+        self.assertIn("GitHub ties 0 merged PRs to the commit; listed fail closed", line)
+
+    def test_no_pr_in_the_subject_takes_the_bound_pr(self):
         ac = load()
         sha, line = self.landed(ac, subject="pin the image")
-        self.assertEqual(line, f"SELF-REVIEW pulp/pulp-service #12 {sha[:7]} review {EV}: pin the image")
+        self.assertEqual(line, self.line(sha, subject="pin the image"))
 
-    def test_a_direct_yes_without_a_pr_number_is_listed_fail_closed(self):
+    def test_a_direct_yes_on_a_direct_push_is_listed_fail_closed(self):
         ac = load()
         head = self.pr_head()
         sha = self.squash(head, f"Approved by Brian's Claude {EV}", subject="pin the image")
         self.event(ac, "yes", thread_keys=(COS,))
+        self.head = head
+        self.stub(ac, merged=False)
         self.assertEqual(ac.check_commit(sha)[0], "OK")
         line = ac.self_review(sha, "pin the image", ac.LANDED[sha])
         self.assertIn("#? ", line)
-        self.assertIn("no PR number, author not read; listed fail closed", line)
+        self.assertIn("listed fail closed", line)
+
+    def test_an_empty_login_with_keys_set_is_listed_fail_closed(self):
+        ac = load()
+        ac.SELF_LOGIN = ""
+        sha, line = self.landed(ac, author="hosted-pulp-bot")
+        self.assertEqual(line, self.line(sha) + " (SELF_REVIEW_LOGIN unset; listed fail closed)")
 
     def test_without_self_review_keys_nothing_is_recorded(self):
         ac = load(self_keys="")
         self.assertIsNone(self.landed(ac)[1])
+
+    def test_a_digest_only_self_reviewed_squash_is_exempt_and_recorded(self):
+        ac = load()
+        (self.r / "d.yaml").write_text(f"image: ghcr.io/x@sha256:{'a' * 64}\n")
+        git(self.r, "add", "d.yaml")
+        git(self.r, "commit", "-q", "-m", "add the image")
+        git(self.r, "checkout", "-q", "-b", "pin")
+        (self.r / "d.yaml").write_text(f"image: ghcr.io/x@sha256:{'b' * 64}\n")
+        git(self.r, "commit", "-q", "-am", "pin")
+        self.head = git(self.r, "rev-parse", "HEAD")
+        git(self.r, "checkout", "-q", "main")
+        sha = self.squash(self.head, f"Approved by Brian's Claude {EV}", subject="pin the image (#12)")
+        self.event(ac, f"review: pulp/pulp-service#12 {self.head} approve")
+        self.stub(ac)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            ac.main(["approval-check", "--since", "1970-01-01"])
+        lines = out.getvalue().splitlines()
+        i = next(n for n, l in enumerate(lines) if l.startswith(f"EXEMPT  {sha[:7]}"))
+        self.assertEqual(lines[i + 1], self.line(sha, subject="pin the image (#12)"))
 
     def test_main_prints_the_record_after_the_ok_line(self):
         ac = load()
@@ -323,12 +381,13 @@ class SelfReview(Repo):
         self.assertEqual(done.exception.code, 0)
         lines = out.getvalue().splitlines()
         i = next(n for n, l in enumerate(lines) if l.startswith(f"OK      {sha[:7]}"))
-        self.assertEqual(lines[i + 1], f"SELF-REVIEW pulp/pulp-service #12 {sha[:7]} review {EV}: change (#12)")
+        self.assertEqual(lines[i + 1], self.line(sha))
         self.assertIn("1 self reviewed", lines[-1])
 
-    def test_pr_author_reads_the_public_api_and_fails_closed(self):
+    def test_the_public_api_read_and_its_failures(self):
         ac = load()
         seen = []
+        sha = "c" * 40
 
         class Answer(io.BytesIO):
             def __enter__(self):
@@ -337,18 +396,31 @@ class SelfReview(Repo):
             def __exit__(self, *a):
                 return False
 
+        answers = {
+            "ok": b'[{"number": 12, "user": {"login": "bmbouter"}, "merge_commit_sha": "' + sha.encode() + b'", "head": {"sha": "' + b"h" * 40 + b'"}}]',
+            "nouser": b'[{"number": 12, "merge_commit_sha": "' + sha.encode() + b'", "head": {"sha": "h"}}]',
+            "notalist": b'{"message": "Not Found"}',
+        }
+        mode = []
+
         def urlopen(req, timeout):
             seen.append((req.full_url, req.get_header("Authorization"), timeout))
-            if req.full_url.endswith("/13"):
-                raise OSError("no route")
-            return Answer(b'{"user": {"login": "bmbouter"}}')
+            if mode[-1] == "403":
+                raise ac.urllib.error.HTTPError(req.full_url, 403, "rate limited", {}, None)
+            return Answer(answers[mode[-1]])
         ac.urllib.request.urlopen, saved = urlopen, ac.urllib.request.urlopen
         try:
-            self.assertEqual(ac.pr_author("12"), ("bmbouter", None))
-            self.assertEqual(ac.pr_author("13"), (None, "GitHub API: OSError"))
+            mode.append("ok")
+            self.assertEqual(ac.bound_author(sha, "12", "h" * 40), ("12", "bmbouter", None))
+            mode.append("403")
+            self.assertEqual(ac.bound_author(sha, "12", None), ("12", None, "GitHub API: HTTPError"))
+            mode.append("nouser")
+            self.assertEqual(ac.bound_author(sha, "12", None), ("12", None, "GitHub API: odd answer (KeyError)"))
+            mode.append("notalist")
+            self.assertEqual(ac.bound_author(sha, None, None), (None, None, "GitHub API: not a list of pulls"))
         finally:
             ac.urllib.request.urlopen = saved
-        self.assertEqual(seen[0], ("https://api.github.com/repos/pulp/pulp-service/pulls/12", None, 20))
+        self.assertEqual(seen[0], (f"https://api.github.com/repos/pulp/pulp-service/commits/{sha}/pulls", None, 20))
 
 
 if __name__ == "__main__":
