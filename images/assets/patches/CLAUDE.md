@@ -39,6 +39,13 @@ The separate `oci-storage-backup-setup` repository is unaffected.
 
 ## Patches
 
+### 0087 - Enable task profiling from profiling configs
+
+- **Package:** pulpcore
+- **Files:** `pulpcore/tasking/_util.py`
+- **Description:** Makes the task-execution path honor pulp-service `TaskProfilingConfig` records (PULP-2863, the behavior PULP-2862 deliberately left out). In `_perform_task`, when a task has no `profile_options` set via the `X-Task-Diagnostics` header, it consults configs matching the task's `task_name` and one of its reserved repositories (matched by PRN against `reserved_resources_record`), samples each config's `probability`, and runs the union of the selected configs' profilers. The result is intersected with `settings.TASK_DIAGNOSTICS` by the existing code, so a profiler not enabled on the worker is skipped — identical to the header path, producing the same retrievable `profile_artifacts`. The `pulp_service` import is lazy and guarded, so a pulpcore without pulp_service (or a task with no matching/selected config) behaves exactly as before, with no added overhead.
+- **Upstream:** not submitted and not upstreamable as-is: the carry reads a pulp_service model, and pulpcore must not depend on pulp_service. Intentional service-only patch (a general pulpcore extension point would be the upstream path, out of scope for PULP-2863). Functional tests live in `pulp_service/pulp_service/tests/functional/test_task_profiling.py`.
+
 ### 0086 - Allow constant string-literal jq filters in HeaderContentGuard
 
 - **Package:** pulpcore

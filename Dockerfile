@@ -201,6 +201,9 @@ RUN patch -p1 -d /usr/local/lib/pulp/lib/python${PYTHON_VERSION}/site-packages <
 COPY images/assets/patches/0086-Allow-presence-only-jq-filter-in-HeaderContentGuard.patch /tmp/
 RUN patch -p1 -d /usr/local/lib/pulp/lib/python${PYTHON_VERSION}/site-packages < /tmp/0086-Allow-presence-only-jq-filter-in-HeaderContentGuard.patch
 
+COPY images/assets/patches/0087-Enable-task-profiling-from-profiling-configs.patch /tmp/
+RUN patch -p1 -d /usr/local/lib/pulp/lib/python${PYTHON_VERSION}/site-packages < /tmp/0087-Enable-task-profiling-from-profiling-configs.patch
+
 RUN mkdir /licenses
 COPY LICENSE /licenses/LICENSE
 
