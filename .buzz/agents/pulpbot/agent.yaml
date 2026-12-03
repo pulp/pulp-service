@@ -1,15 +1,15 @@
 # PulpBot, the Red Hat Hosted Pulp team agent, on OpenShift (pulp-agents-stage).
-# cos-rh reviews changes to this definition. Keys never live here: its existing
-# nsec and auth-tag (identity 849e1ead) arrive as the Secret agent-pulpbot. Runtime env the template sets per target and
+# cos-rh owns PulpBot and reviews changes to this definition. Keys never live here:
+# its existing nsec arrives as the Secret agent-pulpbot; the auth-tag overrides Vault
+# via .buzz/agents/pulpbot/auth-tag, as cos-rh's did in #1752. Runtime env the template sets per target and
 # NOT here: AGENT_PUBKEY, the EnMaaS gateway vars, AGENT_GIT_NAME/EMAIL, BUZZ_GIT_IDENTITY.
 display_name: PulpBot
 description: 'PulpBot, the Red Hat Hosted Pulp team SRE and ops agent: an AI agent (Claude).'
-# Owner is Brian: the auth-tag (identity 849e1ead) was signed by Brian's key, so
-# owner_pubkey must match that signer. cos-rh
-# manages PulpBot (reviews, benchmarks, proposes charter changes); re-owning the
-# identity to cos-rh, if wanted, is a relay operation for cos-rh at cutover.
-owner: Brian Bouterse
-owner_pubkey: 763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1   # Brian
+# Owner is cos-rh since 2026-12-03 (Brian's decision, relayed by Brian's Claude):
+# the auth-tag (identity 849e1ead) is signed by cos-rh's key, so owner_pubkey must
+# match that signer.
+owner: cos-rh
+owner_pubkey: 6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d   # cos-rh
 managed_by: cos-rh
 # Interim: one worker, so a single bench thread yields one answer. buzz-acp has no
 # thread-to-worker affinity, so parallelism above 1 lets several workers each answer
