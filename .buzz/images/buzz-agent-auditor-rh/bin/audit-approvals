@@ -1,7 +1,9 @@
 #!/bin/bash
 # audit-approvals: run the approval-check (determinism items 2 and 9) over a fresh
 # clone of pulp/pulp-service on GitHub since yesterday, for the daily audit. Prints
-# every MISSING or BAD commit. Warn mode: this only lists, it never blocks (nothing
+# every MISSING or BAD commit, then a "Self reviewed landings:" line and every
+# SELF-REVIEW line (a record of an approver's yes on their own PR, not a finding),
+# each part "none" when empty. Warn mode: this only lists, it never blocks (nothing
 # here can block a push anyway).
 #
 # Pinned judge: the check this runs is /usr/local/bin/approval-check, the copy baked
@@ -43,4 +45,7 @@ if [ "$rc" -ne 0 ]; then
 fi
 flags=$(printf '%s\n' "$out" | grep -E '^(MISSING|BAD) ')
 if [ -n "$flags" ]; then printf '%s\n' "$flags"; else echo none; fi
+selfs=$(printf '%s\n' "$out" | grep -E '^SELF-REVIEW ')
+echo "Self reviewed landings:"
+if [ -n "$selfs" ]; then printf '%s\n' "$selfs"; else echo none; fi
 exit 0

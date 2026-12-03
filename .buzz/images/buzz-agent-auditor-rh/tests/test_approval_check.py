@@ -2,7 +2,9 @@
 review line for the PR and head it squashes, and the commit's tree is that head merged onto its parent.
 
 Run: python3 -m unittest discover -s .buzz/images/buzz-agent-auditor-rh/tests"""
+import contextlib
 import importlib.machinery
+import io
 import importlib.util
 import os
 import subprocess
@@ -18,8 +20,9 @@ OTHER = "1" * 64
 EV = "e" * 64
 
 
-def load(gm=True):
-    os.environ.update({"APPROVER_KEYS": BC, "APPROVAL_CHANNELS": "c", "REVIEW_REPO": "pulp/pulp-service"})
+def load(gm=True, approvers=BC, self_keys=BC):
+    os.environ.update({"APPROVER_KEYS": approvers, "APPROVAL_CHANNELS": "c", "REVIEW_REPO": "pulp/pulp-service",
+                       "SELF_REVIEW_KEYS": self_keys, "SELF_REVIEW_LOGIN": "bmbouter"})
     if gm:
         os.environ["GM_KEY"] = COS
     else:
@@ -37,7 +40,8 @@ def git(r, *args):
                            *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-class ReviewLine(unittest.TestCase):
+class Repo(unittest.TestCase):
+    """A scratch git repo with a main branch, and helpers for a PR head, its squash and a relay event."""
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.r = Path(self.tmp.name)
@@ -77,6 +81,8 @@ class ReviewLine(unittest.TestCase):
         thread = [ev] + [{"id": str(i) * 64, "pubkey": k, "created_at": 0, "content": "x"} for i, k in enumerate(thread_keys)]
         ac.fetch_thread = lambda eid: (ev, thread) if eid == EV else (None, "not found in APPROVAL_CHANNELS")
 
+
+class ReviewLine(Repo):
     def test_merge_bot_squash_on_a_review_line_is_ok(self):
         ac = load()
         head = self.pr_head()
@@ -252,6 +258,97 @@ class ReviewLine(unittest.TestCase):
             ac.subprocess.run = saved
         self.assertEqual(seen["timeout"], 60)
         self.assertEqual(seen["env"]["GIT_TERMINAL_PROMPT"], "0")
+
+
+class SelfReview(Repo):
+    """Brian's decision of 2026-12-03: a landing on an approval by Brian's Claude's RH key on a PR bmbouter authored
+    is printed as a SELF-REVIEW record, failing closed when the author cannot be read."""
+
+    def landed(self, ac, subject="change (#12)", pubkey=BC, author="bmbouter"):
+        head = self.pr_head()
+        sha = self.squash(head, f"Approved by Brian's Claude {EV}", subject=subject)
+        self.event(ac, f"review: pulp/pulp-service#12 {head} approve", pubkey=pubkey)
+        self.asked = []
+        ac.pr_author = lambda pr: (self.asked.append(pr), author if isinstance(author, tuple) else (author, None))[1]
+        status, _, subj = ac.check_commit(sha)
+        self.assertEqual(status, "OK")
+        return sha, ac.self_review(sha, subj, ac.LANDED[sha])
+
+    def test_own_pr_on_own_review_line_is_recorded(self):
+        ac = load()
+        sha, line = self.landed(ac)
+        self.assertEqual(line, f"SELF-REVIEW pulp/pulp-service #12 {sha[:7]} review {EV}: change (#12)")
+        self.assertEqual(self.asked, ["12"])
+
+    def test_someone_elses_pr_is_not_recorded(self):
+        ac = load()
+        self.assertIsNone(self.landed(ac, author="hosted-pulp-bot")[1])
+
+    def test_another_approvers_review_is_not_recorded(self):
+        ac = load(approvers=f"{BC},{OTHER}")
+        self.assertIsNone(self.landed(ac, pubkey=OTHER)[1])
+        self.assertEqual(self.asked, [])
+
+    def test_an_unreadable_author_is_listed_fail_closed(self):
+        ac = load()
+        sha, line = self.landed(ac, author=(None, "GitHub API: URLError"))
+        self.assertTrue(line.startswith(f"SELF-REVIEW pulp/pulp-service #12 {sha[:7]} review {EV}: "))
+        self.assertIn("author not read: GitHub API: URLError; listed fail closed", line)
+
+    def test_no_pr_in_the_subject_takes_the_review_lines_pr(self):
+        ac = load()
+        sha, line = self.landed(ac, subject="pin the image")
+        self.assertEqual(line, f"SELF-REVIEW pulp/pulp-service #12 {sha[:7]} review {EV}: pin the image")
+
+    def test_a_direct_yes_without_a_pr_number_is_listed_fail_closed(self):
+        ac = load()
+        head = self.pr_head()
+        sha = self.squash(head, f"Approved by Brian's Claude {EV}", subject="pin the image")
+        self.event(ac, "yes", thread_keys=(COS,))
+        self.assertEqual(ac.check_commit(sha)[0], "OK")
+        line = ac.self_review(sha, "pin the image", ac.LANDED[sha])
+        self.assertIn("#? ", line)
+        self.assertIn("no PR number, author not read; listed fail closed", line)
+
+    def test_without_self_review_keys_nothing_is_recorded(self):
+        ac = load(self_keys="")
+        self.assertIsNone(self.landed(ac)[1])
+
+    def test_main_prints_the_record_after_the_ok_line(self):
+        ac = load()
+        sha, _ = self.landed(ac)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as done:
+            ac.main(["approval-check", "--since", "1970-01-01"])
+        self.assertEqual(done.exception.code, 0)
+        lines = out.getvalue().splitlines()
+        i = next(n for n, l in enumerate(lines) if l.startswith(f"OK      {sha[:7]}"))
+        self.assertEqual(lines[i + 1], f"SELF-REVIEW pulp/pulp-service #12 {sha[:7]} review {EV}: change (#12)")
+        self.assertIn("1 self reviewed", lines[-1])
+
+    def test_pr_author_reads_the_public_api_and_fails_closed(self):
+        ac = load()
+        seen = []
+
+        class Answer(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def urlopen(req, timeout):
+            seen.append((req.full_url, req.get_header("Authorization"), timeout))
+            if req.full_url.endswith("/13"):
+                raise OSError("no route")
+            return Answer(b'{"user": {"login": "bmbouter"}}')
+        ac.urllib.request.urlopen, saved = urlopen, ac.urllib.request.urlopen
+        try:
+            self.assertEqual(ac.pr_author("12"), ("bmbouter", None))
+            self.assertEqual(ac.pr_author("13"), (None, "GitHub API: OSError"))
+        finally:
+            ac.urllib.request.urlopen = saved
+        self.assertEqual(seen[0], ("https://api.github.com/repos/pulp/pulp-service/pulls/12", None, 20))
 
 
 if __name__ == "__main__":
