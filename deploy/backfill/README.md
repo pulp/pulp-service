@@ -82,7 +82,7 @@ backup bucket holds `backfill/<type>/<suffix>/<HOUR>.done` markers.
   `BACKFILL_RUN`), because the driver takes a single range: any already-loaded hour
   inside it would be loaded twice.
 * Stop the range at the first hour the CronJobs already covered (`2026-12-02T02:00:00Z`),
-  except `access`, whose 02:00 hour crashed 7 times (OOM at 1Gi) - end it at
+  except `access`, which hit the old 1Gi memory limit on peak hours - end it at
   `2026-12-02T03:00:00Z`.
 * CloudWatch retention is 90 days, so the oldest hours disappear daily.
 
@@ -103,13 +103,15 @@ backup bucket holds `backfill/<type>/<suffix>/<HOUR>.done` markers.
 
 ## Capacity
 
-Each worker holds one hour in memory (access logs peak around 0.9-1.3 GB, the rest
-less), so 3 workers need roughly 4 GB; the jobs ask for 6Gi. Lower `BACKFILL_WORKERS`
-if a job reports OOM-killed windows.
-
+Each worker runs one exporter process, which peaks around 0.9-1.3 GB for a busy access
+hour and less for the rest, so 3 workers need ~4 GB: the jobs request 4Gi and are capped
+at 6Gi. Four jobs therefore ask for 16Gi of requests in the namespace, so check the
+`ResourceQuota` before launching them all at once. Lower `BACKFILL_WORKERS` if a job
+reports OOM-killed windows.
 
 Measured per busy hour from a laptop: maven ~40s, python ~70s, rpm ~90s, access ~105s
-(12+ five-minute CloudWatch queries each). With 3 workers that is roughly 13-18 hours per
-type for 2,160 hours; in-cluster should be faster. Four Jobs x 3 workers stays under the
-30 concurrent Logs Insights queries limit shared with the hourly CronJobs, so raise
-`BACKFILL_WORKERS` only with the memory limit.
+(12+ five-minute CloudWatch queries each). The 2026-09-03T00:00Z -> 2026-12-02T02:00Z
+range is 2,162 hours: roughly 8 hours for maven and about 21 for access at 3 workers,
+less in-cluster. Four jobs at 3 workers stays under the 30 concurrent Logs Insights
+queries limit shared with the hourly CronJobs, so raise `BACKFILL_WORKERS` only together
+with the memory limit.
