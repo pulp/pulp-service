@@ -14,6 +14,7 @@ Configuration is read from the environment:
   BACKFILL_LOG_GROUP      CloudWatch log group to read
   BACKFILL_START          hour-aligned ISO timestamp, inclusive (e.g. 2026-09-03T00:00:00Z)
   BACKFILL_END            hour-aligned ISO timestamp, exclusive
+  BACKFILL_END_ACCESS     optional end for the access logs only; falls back to BACKFILL_END
   BACKFILL_SUFFIX         filename suffix, e.g. "backfill" (must be unique per log group)
   BACKFILL_WORKERS        concurrent windows (default 3)
   BACKFILL_DRY_RUN        "true" lists work and skips export/upload
@@ -68,7 +69,7 @@ def snowpipe_key(content_type, hour, suffix, prefix):
     else:
         name = f"pulp_content_{content_type}_{label}_{suffix}.parquet"
         subdir = "maven/" if content_type == "maven" else ""
-    return f"{prefix}/{subdir}{name}"
+    return "/".join(part for part in (prefix, subdir.rstrip("/"), name) if part)
 
 
 def backup_key(content_type, hour, suffix):
@@ -121,23 +122,11 @@ def object_exists(client, bucket, key):
         raise
 
 
-def dedupe_parquet(path):
-    """Drop exact duplicate rows in place and return the remaining row count.
-
-    Exporter releases up to 20260703.0 query adjacent CloudWatch windows with an
-    inclusive end, so the boundary second is exported twice (~0.5% of rows). The
-    copies are byte-identical, so removing them is lossless. A fixed exporter makes
-    this a no-op.
-    """
-    import pyarrow.compute as pc
+def parquet_rows(path):
+    """Number of rows in a Parquet file, without loading it into memory."""
     import pyarrow.parquet as pq
 
-    table = pq.read_table(path)
-    unique = table.group_by(table.column_names, use_threads=False).aggregate([])
-    if unique.num_rows != table.num_rows:
-        unique = unique.take(pc.sort_indices(unique["timestamp"]))
-        pq.write_table(unique.select(table.column_names), path, compression="snappy")
-    return unique.num_rows
+    return pq.ParquetFile(path).metadata.num_rows
 
 
 class Config:
@@ -147,7 +136,10 @@ class Config:
             raise ValueError(f"BACKFILL_CONTENT_TYPE must be one of {CONTENT_TYPES}")
         self.log_group = env["BACKFILL_LOG_GROUP"]
         self.start = parse_hour(env["BACKFILL_START"])
-        self.end = parse_hour(env["BACKFILL_END"])
+        end = env["BACKFILL_END"]
+        if self.content_type == "access" and env.get("BACKFILL_END_ACCESS"):
+            end = env["BACKFILL_END_ACCESS"]
+        self.end = parse_hour(end)
         if self.end <= self.start:
             raise ValueError("BACKFILL_END must be after BACKFILL_START")
         self.suffix = env["BACKFILL_SUFFIX"]
@@ -170,6 +162,9 @@ def run_export(cfg, hour, local_file):
         cfg.content_type, cfg.log_group, hour, local_file, cfg.region
     )
     for attempt in range(1, EXPORT_ATTEMPTS + 1):
+        # A failed attempt can leave a truncated file behind; never hand it to the uploader.
+        if os.path.exists(local_file):
+            os.unlink(local_file)
         try:
             result = subprocess.run(
                 command,
@@ -187,7 +182,8 @@ def run_export(cfg, hour, local_file):
             f"attempt {attempt}/{EXPORT_ATTEMPTS}: {detail}",
             flush=True,
         )
-        time.sleep(15 * attempt)
+        if attempt < EXPORT_ATTEMPTS:
+            time.sleep(15 * attempt)
     return False
 
 
@@ -209,17 +205,24 @@ def process_window(cfg, hour):
 
         rows = 0
         if os.path.exists(local_file):
-            rows = dedupe_parquet(local_file)
-            snowpipe.upload_file(
-                local_file,
-                cfg.bucket,
-                snowpipe_key(cfg.content_type, hour, cfg.suffix, cfg.prefix),
-            )
+            rows = parquet_rows(local_file)
+            if rows == 0:
+                print(
+                    f"EMPTY {cfg.content_type} {label}: exporting nothing", flush=True
+                )
+            # Archive before publishing: a backup failure must not leave a file that
+            # Snowpipe ingested but nothing recorded.
             backup.upload_file(
                 local_file,
                 cfg.backup_bucket,
                 backup_key(cfg.content_type, hour, cfg.suffix),
             )
+            if rows:
+                snowpipe.upload_file(
+                    local_file,
+                    cfg.bucket,
+                    snowpipe_key(cfg.content_type, hour, cfg.suffix, cfg.prefix),
+                )
 
         body = json.dumps({"rows": rows, "log_group": cfg.log_group})
         backup.put_object(Bucket=cfg.backup_bucket, Key=marker, Body=body.encode())

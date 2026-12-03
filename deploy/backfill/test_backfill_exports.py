@@ -69,6 +69,22 @@ def test_markers_are_per_group_suffix():
     )
 
 
+def _env():
+    return {
+        "BACKFILL_CONTENT_TYPE": "rpm",
+        "BACKFILL_LOG_GROUP": "pulpp01ue1.pulp-prod",
+        "BACKFILL_START": "2026-09-03T00:00:00Z",
+        "BACKFILL_END": "2026-09-03T03:00:00Z",
+        "BACKFILL_SUFFIX": "backfill",
+        "S3_BUCKET_NAME": "snowpipe",
+        "S3_ACCESS_KEY_ID": "a",
+        "S3_SECRET_ACCESS_KEY": "b",
+        "BACKUP_S3_BUCKET_NAME": "backup",
+        "BACKUP_S3_ACCESS_KEY_ID": "c",
+        "BACKUP_S3_SECRET_ACCESS_KEY": "d",
+    }
+
+
 class FakeS3:
     def __init__(self, store):
         self.store = store
@@ -87,28 +103,14 @@ class FakeS3:
 
 
 def _config():
-    return bf.Config(
-        {
-            "BACKFILL_CONTENT_TYPE": "rpm",
-            "BACKFILL_LOG_GROUP": "pulpp01ue1.pulp-prod",
-            "BACKFILL_START": "2026-09-03T00:00:00Z",
-            "BACKFILL_END": "2026-09-03T03:00:00Z",
-            "BACKFILL_SUFFIX": "backfill",
-            "S3_BUCKET_NAME": "snowpipe",
-            "S3_ACCESS_KEY_ID": "a",
-            "S3_SECRET_ACCESS_KEY": "b",
-            "BACKUP_S3_BUCKET_NAME": "backup",
-            "BACKUP_S3_ACCESS_KEY_ID": "c",
-            "BACKUP_S3_SECRET_ACCESS_KEY": "d",
-        }
-    )
+    return bf.Config(_env())
 
 
 def test_process_window_uploads_marks_and_resumes(monkeypatch):
     pytest.importorskip("botocore")
     store = {}
     monkeypatch.setattr(bf, "s3_client", lambda *_: FakeS3(store))
-    monkeypatch.setattr(bf, "dedupe_parquet", lambda _path: 42)
+    monkeypatch.setattr(bf, "parquet_rows", lambda _path: 42)
     calls = []
 
     def fake_export(cfg, hour, local_file):
@@ -204,102 +206,123 @@ def test_clowdapp_backfill_jobs_are_wired_and_prod_gated():
         assert job["restartPolicy"] == "Never"
 
 
-def test_dedupe_parquet_drops_exact_duplicates_only(tmp_path):
-    pa = pytest.importorskip("pyarrow")
-    pq = pytest.importorskip("pyarrow.parquet")
-    rows = [
-        {"timestamp": 3, "artifact_path": "/a", "status_code": 302},
-        {"timestamp": 1, "artifact_path": "/a", "status_code": 302},
-        {
-            "timestamp": 1,
-            "artifact_path": "/a",
-            "status_code": 302,
-        },  # boundary duplicate
-        {
-            "timestamp": 1,
-            "artifact_path": "/a",
-            "status_code": 304,
-        },  # same event, different row
-        {"timestamp": 2, "artifact_path": None, "status_code": 200},
-        {
-            "timestamp": 2,
-            "artifact_path": None,
-            "status_code": 200,
-        },  # duplicate with nulls
-    ]
-    path = tmp_path / "x.parquet"
-    pq.write_table(pa.Table.from_pylist(rows), path)
+def test_backup_copy_is_written_before_the_snowpipe_upload(monkeypatch):
+    """A crash must never leave a file Snowpipe ingested with no archived copy."""
+    pytest.importorskip("botocore")
+    order = []
 
-    assert bf.dedupe_parquet(str(path)) == 4
+    class RecordingS3(FakeS3):
+        def __init__(self, store, label):
+            super().__init__(store)
+            self.label = label
 
-    out = pq.read_table(path)
-    assert out.num_rows == 4
-    assert out.column_names == ["timestamp", "artifact_path", "status_code"]
-    assert out["timestamp"].to_pylist() == sorted(out["timestamp"].to_pylist())
+        def upload_file(self, path, bucket, key):
+            order.append((self.label, "upload"))
+            super().upload_file(path, bucket, key)
 
+        def put_object(self, Bucket, Key, Body):
+            order.append((self.label, "marker"))
+            super().put_object(Bucket=Bucket, Key=Key, Body=Body)
 
-def test_dedupe_parquet_leaves_clean_files_untouched(tmp_path):
-    pa = pytest.importorskip("pyarrow")
-    pq = pytest.importorskip("pyarrow.parquet")
-    path = tmp_path / "x.parquet"
-    pq.write_table(pa.Table.from_pylist([{"timestamp": 2}, {"timestamp": 1}]), path)
-    before = path.read_bytes()
-
-    assert bf.dedupe_parquet(str(path)) == 2
-    assert path.read_bytes() == before
-
-
-def test_dedupe_parquet_with_production_column_types(tmp_path):
-    pa = pytest.importorskip("pyarrow")
-    pq = pytest.importorskip("pyarrow.parquet")
-    from datetime import datetime
-
-    schema = pa.schema(
-        [
-            ("timestamp", pa.timestamp("ns")),
-            ("domain", pa.string()),
-            ("artifact_size", pa.int64()),
-            ("status_code", pa.int16()),
-            ("cache_hit", pa.bool_()),
-            ("org_id", pa.string()),
-            ("epoch", pa.int32()),
-        ]
+    store = {}
+    monkeypatch.setattr(
+        bf,
+        "s3_client",
+        lambda *a: RecordingS3(store, "backup" if a[0] == "c" else "snowpipe"),
     )
-    boundary = datetime(2026, 11, 20, 14, 2, 30, 924000)
-    rows = [
-        {
-            "timestamp": boundary,
-            "domain": "d",
-            "artifact_size": 5,
-            "status_code": 302,
-            "cache_hit": None,
-            "org_id": None,
-            "epoch": 0,
-        },
-        {
-            "timestamp": boundary,
-            "domain": "d",
-            "artifact_size": 5,
-            "status_code": 302,
-            "cache_hit": None,
-            "org_id": None,
-            "epoch": 0,
-        },  # boundary duplicate (nulls)
-        {
-            "timestamp": datetime(2026, 11, 20, 14, 0, 0),
-            "domain": "d",
-            "artifact_size": None,
-            "status_code": 304,
-            "cache_hit": True,
-            "org_id": "1",
-            "epoch": 1,
-        },
-    ]
-    path = tmp_path / "x.parquet"
-    pq.write_table(pa.Table.from_pylist(rows, schema=schema), path)
+    monkeypatch.setattr(bf, "parquet_rows", lambda _path: 7)
+    monkeypatch.setattr(
+        bf, "run_export", lambda cfg, hour, path: bool(open(path, "wb").write(b"x"))
+    )
 
-    assert bf.dedupe_parquet(str(path)) == 2
+    cfg = bf.Config({**_env(), "BACKFILL_END": "2026-09-03T01:00:00Z"})
+    bf.process_window(cfg, cfg.start)
 
-    out = pq.read_table(path)
-    assert out.schema.equals(schema)
-    assert out["timestamp"].to_pylist() == sorted(out["timestamp"].to_pylist())
+    assert order == [("backup", "upload"), ("snowpipe", "upload"), ("backup", "marker")]
+
+
+def test_empty_export_marks_the_hour_without_uploading(monkeypatch):
+    pytest.importorskip("botocore")
+    store = {}
+    uploads = []
+    monkeypatch.setattr(bf, "s3_client", lambda *_: FakeS3(store))
+    monkeypatch.setattr(bf, "parquet_rows", lambda _path: 0)
+    monkeypatch.setattr(
+        bf, "run_export", lambda cfg, hour, path: bool(open(path, "wb").write(b"x"))
+    )
+
+    def record(path, bucket, key):
+        uploads.append((bucket, key))
+
+    monkeypatch.setattr(
+        FakeS3, "upload_file", lambda self, path, bucket, key: record(path, bucket, key)
+    )
+
+    cfg = bf.Config({**_env(), "BACKFILL_END": "2026-09-03T01:00:00Z"})
+    label, status, rows = bf.process_window(cfg, cfg.start)
+
+    assert (status, rows) == ("ok", 0)
+    assert uploads == [("backup", "backfill/rpm/backfill/20260903T000000Z.parquet")]
+    assert ("backup", "backfill/rpm/backfill/20260903T000000Z.done") in store
+
+
+def test_retry_deletes_a_partial_file_before_the_next_attempt(monkeypatch, tmp_path):
+    partial = tmp_path / "x.parquet"
+    seen = []
+
+    def fake_run(cmd, capture_output, text, timeout):
+        seen.append(partial.exists())
+        partial.write_bytes(b"truncated from the previous attempt")
+
+        class R:
+            returncode = 1
+            stderr = "boom"
+
+        return R()
+
+    monkeypatch.setattr(bf.subprocess, "run", fake_run)
+    monkeypatch.setattr(bf.time, "sleep", lambda _s: None)
+    cfg = bf.Config(_env())
+
+    assert bf.run_export(cfg, cfg.start, str(partial)) is False
+    # first attempt sees no file, the two retries must not see the leftover
+    assert seen == [False, False, False]
+
+
+def test_end_of_range_falls_back_and_applies_to_access_only():
+    env = {
+        **_env(),
+        "BACKFILL_START": "2026-09-03T00:00:00Z",
+        "BACKFILL_END": "2026-09-04T00:00:00Z",
+    }
+    rpm = bf.Config(env)
+    assert rpm.end == bf.parse_hour("2026-09-04T00:00:00Z")
+
+    access_fallback = bf.Config({**env, "BACKFILL_CONTENT_TYPE": "access"})
+    assert access_fallback.end == rpm.end
+
+    access_override = bf.Config(
+        {
+            **env,
+            "BACKFILL_CONTENT_TYPE": "access",
+            "BACKFILL_END_ACCESS": "2026-09-05T00:00:00Z",
+        }
+    )
+    assert access_override.end == bf.parse_hour("2026-09-05T00:00:00Z")
+
+    # the override is ignored for the content types
+    assert (
+        bf.Config({**env, "BACKFILL_END_ACCESS": "2026-09-05T00:00:00Z"}).end == rpm.end
+    )
+
+
+def test_snowpipe_key_without_prefix_has_no_leading_slash():
+    hour = datetime(2026, 9, 15, 12, tzinfo=UTC)
+    assert (
+        bf.snowpipe_key("rpm", hour, "backfill", "")
+        == "pulp_content_rpm_20260915T120000Z_backfill.parquet"
+    )
+    assert (
+        bf.snowpipe_key("maven", hour, "backfill", "/")
+        == "maven/pulp_content_maven_20260915T120000Z_backfill.parquet"
+    )
