@@ -1,1 +1,1 @@
-Fixed the access/content log exporter returning the boundary second of every CloudWatch query window twice, silently dropping content log lines whose User-Agent contains double quotes (pip sends a JSON blob), and silently dropping records when a window cannot be resolved below the 10,000 result limit.
+Fixed the access/content log exporter returning boundary seconds twice, dropping python lines whose pip User-Agent contains quotes, and silently truncating CloudWatch windows; export CronJobs now fail on error and have enough memory for peak hours.

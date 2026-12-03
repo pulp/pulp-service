@@ -1185,10 +1185,10 @@ objects:
           resources:
             requests:
               cpu: 250m
-              memory: 512Mi
-            limits:
-              cpu: 500m
               memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
 
       - name: export-content-python-v1
         schedule: "25 * * * *"
@@ -1333,10 +1333,10 @@ objects:
           resources:
             requests:
               cpu: 250m
-              memory: 512Mi
-            limits:
-              cpu: 500m
               memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
 
       - name: export-content-rpm-v1
         schedule: "35 * * * *"
@@ -1481,10 +1481,10 @@ objects:
           resources:
             requests:
               cpu: 250m
-              memory: 512Mi
-            limits:
-              cpu: 500m
               memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
 
       - name: export-content-maven-v1
         schedule: "45 * * * *"
@@ -1629,10 +1629,10 @@ objects:
           resources:
             requests:
               cpu: 250m
-              memory: 512Mi
-            limits:
-              cpu: 500m
               memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
 
 - apiVersion: cloud.redhat.com/v1alpha1
   kind: ClowdJobInvocation
