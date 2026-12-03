@@ -2844,4 +2844,4 @@ parameters:
     value: "false"
   - name: BACKFILL_EXPORTER_VERSION
     description: pulp-access-logs-exporter version the backfill installs (matches the CronJobs)
-    value: "20261202.0"
+    value: "20261202.1"
