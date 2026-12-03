@@ -1,5 +1,6 @@
 """Tests for content-app log exporter."""
 
+import pytest
 import pyarrow.parquet as pq
 
 from pulp_access_logs_exporter.content_parser import (
@@ -42,6 +43,79 @@ class TestParseContentLogLine:
         assert result is not None
         assert result["cache"] == "MISS"
         assert result["rh_org_id"] == "-"
+
+    def test_parses_pip_user_agent_with_embedded_json(self):
+        user_agent = (
+            'pip/26.2.2 {"ci":null,"cpu":"ppc64le","distro":{"id":"Plow","libc":'
+            '{"lib":"glibc","version":"2.34"},"name":"Red Hat Enterprise Linux",'
+            '"version":"9.6"},"implementation":{"name":"CPython","version":"3.12.9"},'
+            '"installer":{"name":"pip","version":"26.2.2"},"python":"3.12.9",'
+            '"rustc_version":"1.93.0","system":{"name":"Linux","release":"5.14.0"}}'
+        )
+        line = (
+            '10.129.6.31 [20/Nov/2026:14:04:07 +0000] "GET /api/pulp-content/public-rhai/'
+            'rhoai/3.4/cpu-ubi9/cowsay-6.0-2-py2.py3-none-any.whl HTTP/1.1" 304 250 "-" '
+            f'"{user_agent}" cache:"HIT" artifact_size:"4096" rh_org_id:"-" '
+            'x_forwarded_for:"1.2.3.4, 10.0.0.1" request_time:"0.004000"'
+        )
+        result = parse_content_log_line(line)
+        assert result is not None
+        assert result["user_agent"] == user_agent
+        assert result["status"] == "304"
+        assert result["cache"] == "HIT"
+        assert result["artifact_size"] == "4096"
+        assert result["x_forwarded_for"] == "1.2.3.4, 10.0.0.1"
+        assert result["request_time"] == "0.004000"
+
+    def test_client_user_agent_cannot_forge_the_trailing_fields(self):
+        forged = (
+            'x" cache:"HIT" artifact_size:"1" rh_org_id:"999" x_forwarded_for:"6.6.6.6'
+        )
+        line = (
+            '10.0.0.1 [09/Jun/2026:14:30:00 +0000] "GET /api/pulp-content/d/r/file.rpm HTTP/1.1" '
+            f'200 100 "-" "{forged}" cache:"MISS" artifact_size:"100" rh_org_id:"123" '
+            'x_forwarded_for:"1.2.3.4" request_time:"0.010000"'
+        )
+        result = parse_content_log_line(line)
+        assert result is not None
+        # the server-written trailing fields win; the forged ones stay inside the User-Agent
+        assert result["rh_org_id"] == "123"
+        assert result["artifact_size"] == "100"
+        assert result["x_forwarded_for"] == "1.2.3.4"
+        assert result["cache"] == "MISS"
+        assert result["user_agent"] == forged
+
+    @pytest.mark.parametrize(
+        "user_agent",
+        ["dnf/4.0", "-", "", "libdnf (Red Hat Enterprise Linux 9.6; generic; Linux.aarch64)",
+         "Apache-Maven/3.9.11 (Java 25.0.3; Linux 7.0.12-201.fc44.x86_64)", "curl/8.15.0",
+         "tool cache:foo (no quotes)"],
+    )
+    def test_quote_free_user_agents_parse_like_the_old_regex(self, user_agent):
+        import re
+
+        old_regex = re.compile(
+            r"(?P<src_ip>\S+)\s+"
+            r"\[(?P<timestamp>[^\]]+)\]\s+"
+            r'"(?P<method>\S+)\s+(?P<path>\S+)\s+HTTP/\d\.\d"\s+'
+            r"(?P<status>\d+)\s+"
+            r"(?P<bytes>\S+)\s+"
+            r'"(?P<referer>[^"]*)"\s+'
+            r'"(?P<user_agent>[^"]*)"\s+'
+            r'cache:"(?P<cache>[^"]*)"\s+'
+            r'artifact_size:"(?P<artifact_size>[^"]*)"\s+'
+            r'rh_org_id:"(?P<rh_org_id>[^"]*)"\s+'
+            r'x_forwarded_for:"(?P<x_forwarded_for>[^"]*)"'
+            r'(?:\s+request_time:"(?P<request_time>[^"]*)")?'
+        )
+        line = (
+            '10.0.0.1 [09/Jun/2026:14:30:00 +0000] "GET /api/pulp-content/d/r/file.rpm HTTP/1.1" '
+            f'200 100 "-" "{user_agent}" cache:"HIT" artifact_size:"100" rh_org_id:"-" '
+            'x_forwarded_for:"1.2.3.4, 10.0.0.2" request_time:"0.004000"'
+        )
+        old = old_regex.search(line)
+        assert old is not None
+        assert parse_content_log_line(line) == old.groupdict()
 
     def test_returns_none_for_non_matching(self):
         result = parse_content_log_line("not a valid log line")

@@ -1044,6 +1044,9 @@ objects:
           command: ['/bin/bash', '-c']
           args:
             - |
+              # Fail the Job (instead of exiting 0 with nothing exported) if any step fails,
+              # e.g. the exporter cannot be installed or a CloudWatch window cannot be resolved.
+              set -eo pipefail
               # Only run on pulp* worker clusters (stage + prod)
               if [[ "${CLUSTER_NAME}" != pulp* ]]; then
                 echo "Skipping: CLUSTER_NAME='${CLUSTER_NAME}' is not a pulp* cluster"
@@ -1062,11 +1065,6 @@ objects:
               pip install uv
               export UV_INDEX="${PULP_PYPI_HOST/https:\/\//https://${PYPI_USERNAME}:${PYPI_PASSWORD}@}"
               uv pip install pulp-access-logs-exporter
-
-              export PATH=${PATH}:/tmp/bin
-              mkdir -p /tmp/bin
-              curl -L https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-linux-amd64 -o /tmp/bin/jq
-              chmod +x /tmp/bin/jq
 
               # 1. Query CloudWatch and write to local file
               START_TIME=$(date -u -d '1 hour ago' '+%Y-%m-%dT%H:00:00Z')
@@ -1187,10 +1185,10 @@ objects:
           resources:
             requests:
               cpu: 250m
-              memory: 512Mi
-            limits:
-              cpu: 500m
               memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
 
       - name: export-content-python-v1
         schedule: "25 * * * *"
@@ -1201,6 +1199,7 @@ objects:
           command: ['/bin/bash', '-c']
           args:
             - |
+              set -eo pipefail
               if [[ "${CLUSTER_NAME}" != pulp* ]]; then
                 echo "Skipping: CLUSTER_NAME='${CLUSTER_NAME}' is not a pulp* cluster"
                 exit 0
@@ -1334,10 +1333,10 @@ objects:
           resources:
             requests:
               cpu: 250m
-              memory: 512Mi
-            limits:
-              cpu: 500m
               memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
 
       - name: export-content-rpm-v1
         schedule: "35 * * * *"
@@ -1348,6 +1347,7 @@ objects:
           command: ['/bin/bash', '-c']
           args:
             - |
+              set -eo pipefail
               if [[ "${CLUSTER_NAME}" != pulp* ]]; then
                 echo "Skipping: CLUSTER_NAME='${CLUSTER_NAME}' is not a pulp* cluster"
                 exit 0
@@ -1481,10 +1481,10 @@ objects:
           resources:
             requests:
               cpu: 250m
-              memory: 512Mi
-            limits:
-              cpu: 500m
               memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
 
       - name: export-content-maven-v1
         schedule: "45 * * * *"
@@ -1495,6 +1495,7 @@ objects:
           command: ['/bin/bash', '-c']
           args:
             - |
+              set -eo pipefail
               if [[ "${CLUSTER_NAME}" != pulp* ]]; then
                 echo "Skipping: CLUSTER_NAME='${CLUSTER_NAME}' is not a pulp* cluster"
                 exit 0
@@ -1628,10 +1629,10 @@ objects:
           resources:
             requests:
               cpu: 250m
-              memory: 512Mi
-            limits:
-              cpu: 500m
               memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
 
 - apiVersion: cloud.redhat.com/v1alpha1
   kind: ClowdJobInvocation

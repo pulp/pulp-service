@@ -1,7 +1,8 @@
 """CloudWatch Logs Insights query execution."""
 
+import re
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any
 import boto3
 import pyarrow as pa
@@ -66,13 +67,27 @@ def build_query(
 
 
 CLOUDWATCH_RESULT_LIMIT = 10000
-MAX_SUBDIVISION_DEPTH = 5
+# A 300s chunk reaches one-second windows at depth 9 (300 -> 150 -> 75 -> 38 -> 19 -> 10 -> 5
+# -> 3 -> 2 -> 1). A window is only split when it is truncated and wider than one second, so
+# this is a safety bound that is not reached in practice; the one-second limit comes first.
+MAX_SUBDIVISION_DEPTH = 10
+
+
+class CloudWatchTruncationError(RuntimeError):
+    """Raised when a query window still hits the result limit and cannot be split.
+
+    Exporting anyway would silently drop records, so the export fails instead.
+    """
 
 
 def _execute_query(
     logs_client, log_group: str, query: str, start_epoch: int, end_epoch: int
 ) -> dict:
-    """Start a CloudWatch Logs Insights query and poll until complete."""
+    """Start a CloudWatch Logs Insights query and poll until complete.
+
+    ``start_epoch`` and ``end_epoch`` are passed to ``start_query`` unchanged.
+    CloudWatch treats both as inclusive whole seconds.
+    """
     response = logs_client.start_query(
         logGroupNames=[log_group],
         startTime=start_epoch,
@@ -105,6 +120,27 @@ def _execute_query(
         poll_interval = min(poll_interval * 2, max_poll_interval)
 
 
+_AGGREGATING_QUERY_RE = re.compile(r"(?:^|\|)\s*stats\b", re.IGNORECASE | re.MULTILINE)
+
+
+def _is_truncated(result: dict, query: str = "") -> bool:
+    """True when the query matched more events than it returned.
+
+    ``statistics.recordsMatched`` is the true number of matching events, so it
+    tells a window that happens to hold exactly CLOUDWATCH_RESULT_LIMIT events
+    (complete) from one that held more (truncated). It equals ``len(results)`` for
+    every non-truncated window of a query that returns one row per event (plain
+    ``filter``/``parse``/``fields`` pipelines). A ``stats`` stage aggregates many
+    events into fewer rows, so for those queries, and when ``recordsMatched`` is
+    missing, only a full page counts as truncation.
+    """
+    returned = len(result["results"])
+    matched = result.get("statistics", {}).get("recordsMatched")
+    if matched is None or _AGGREGATING_QUERY_RE.search(query):
+        return returned >= CLOUDWATCH_RESULT_LIMIT
+    return int(matched) > returned
+
+
 def _fetch_chunk(
     logs_client,
     log_group: str,
@@ -114,49 +150,56 @@ def _fetch_chunk(
     depth: int = 0,
 ) -> List[Dict[str, Any]]:
     """
-    Fetch a single time-window chunk, subdividing on truncation.
+    Fetch the half-open window [chunk_start, chunk_end), subdividing on truncation.
 
-    When a chunk returns exactly CLOUDWATCH_RESULT_LIMIT records, it is
-    likely truncated. The chunk is bisected and each half is queried
-    separately. Recursion stops at MAX_SUBDIVISION_DEPTH.
+    ``start_query`` treats ``endTime`` as inclusive, so the window is queried as
+    ``[start, end - 1]`` in whole seconds. Adjacent windows therefore never share
+    a second and no event is returned twice.
+
+    When a window returns CLOUDWATCH_RESULT_LIMIT records, or matches more
+    events than it returned, it is truncated. The window is bisected on a whole
+    second and each half is queried separately. If a window is still truncated
+    at MAX_SUBDIVISION_DEPTH, or cannot be split any further,
+    CloudWatchTruncationError is raised rather than dropping records.
     """
+    start_epoch = int(chunk_start.timestamp())
+    end_epoch = int(chunk_end.timestamp())
     print(
-        f"{'  ' * depth}Querying logs from {chunk_start.isoformat()} to {chunk_end.isoformat()}..."
+        f"{'  ' * depth}Querying logs from {chunk_start.isoformat()} to {chunk_end.isoformat()} (end exclusive)..."
     )
 
     result = _execute_query(
         logs_client,
         log_group,
         query,
-        int(chunk_start.timestamp()),
-        int(chunk_end.timestamp()),
+        start_epoch,
+        end_epoch - 1,
     )
 
     chunk_results = result["results"]
     print(f"{'  ' * depth}  Retrieved {len(chunk_results)} records")
 
-    if len(chunk_results) >= CLOUDWATCH_RESULT_LIMIT:
-        if depth >= MAX_SUBDIVISION_DEPTH:
-            stats = result.get("statistics", {})
-            records_matched = stats.get("recordsMatched", 0)
-            print(
-                f"{'  ' * depth}  WARNING: Truncated at max subdivision depth {depth} "
-                f"({chunk_start.isoformat()} to {chunk_end.isoformat()}, "
-                f"matched: {records_matched}). Some records may be lost."
+    if _is_truncated(result, query):
+        records_matched = result.get("statistics", {}).get("recordsMatched", 0)
+        if depth >= MAX_SUBDIVISION_DEPTH or end_epoch - start_epoch < 2:
+            raise CloudWatchTruncationError(
+                f"Window {chunk_start.isoformat()} to {chunk_end.isoformat()} is still "
+                f"truncated at depth {depth} (returned {len(chunk_results)}, "
+                f"matched {records_matched}); refusing to export incomplete data."
             )
-        else:
-            midpoint = chunk_start + (chunk_end - chunk_start) / 2
-            print(
-                f"{'  ' * depth}  Truncated at {CLOUDWATCH_RESULT_LIMIT} records, "
-                f"subdividing at {midpoint.isoformat()}..."
-            )
-            first_half = _fetch_chunk(
-                logs_client, log_group, query, chunk_start, midpoint, depth + 1
-            )
-            second_half = _fetch_chunk(
-                logs_client, log_group, query, midpoint, chunk_end, depth + 1
-            )
-            return first_half + second_half
+        midpoint_epoch = start_epoch + (end_epoch - start_epoch) // 2
+        midpoint = datetime.fromtimestamp(midpoint_epoch, tz=timezone.utc)
+        print(
+            f"{'  ' * depth}  Truncated at {len(chunk_results)} records "
+            f"(matched {records_matched}), subdividing at {midpoint.isoformat()}..."
+        )
+        first_half = _fetch_chunk(
+            logs_client, log_group, query, chunk_start, midpoint, depth + 1
+        )
+        second_half = _fetch_chunk(
+            logs_client, log_group, query, midpoint, chunk_end, depth + 1
+        )
+        return first_half + second_half
 
     records = []
     for record in chunk_results:
@@ -179,15 +222,17 @@ def fetch_cloudwatch_logs(
     logs.get_query_results() until Complete. Handles time-based chunking
     for queries that may return >10K results.
 
-    When a 5-minute chunk returns the maximum 10K records, it is
-    automatically bisected into smaller windows until no truncation
-    occurs (up to MAX_SUBDIVISION_DEPTH levels).
+    ``start_time`` and ``end_time`` are both inclusive epoch seconds (matching
+    CloudWatch), so ``end_time`` may be e.g. ``HH:59:59``. The range is split into
+    5-minute windows that never overlap. A window that hits the 10K limit is
+    bisected until no truncation occurs (up to MAX_SUBDIVISION_DEPTH levels);
+    if it cannot be resolved, CloudWatchTruncationError is raised.
 
     Args:
         log_group: CloudWatch log group name
         query: CloudWatch Logs Insights query string
-        start_time: Start timestamp (Unix epoch seconds)
-        end_time: End timestamp (Unix epoch seconds)
+        start_time: Start timestamp (Unix epoch seconds), inclusive
+        end_time: End timestamp (Unix epoch seconds), inclusive
         region: AWS region
 
     Returns:
@@ -196,8 +241,10 @@ def fetch_cloudwatch_logs(
     logs_client = boto3.client("logs", region_name=region)
 
     chunk_duration = timedelta(minutes=5)
-    start_dt = datetime.fromtimestamp(start_time)
-    end_dt = datetime.fromtimestamp(end_time)
+    # UTC keeps the 5-minute stepping independent of the container's timezone/DST.
+    start_dt = datetime.fromtimestamp(start_time, tz=timezone.utc)
+    # Internally windows are half-open, so move the inclusive end up one second.
+    end_dt = datetime.fromtimestamp(end_time + 1, tz=timezone.utc)
 
     all_results = []
     current = start_dt

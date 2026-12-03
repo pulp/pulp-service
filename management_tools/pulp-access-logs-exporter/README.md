@@ -34,7 +34,7 @@ pip install -e .
 export-access-logs \
   --cloudwatch-group /aws/containerinsights/pulp-prod/application \
   --start-time "2026-02-04T14:00:00Z" \
-  --end-time "2026-02-04T15:00:00Z" \
+  --end-time "2026-02-04T14:59:59Z" \
   --output-path /tmp/logs.parquet
 ```
 
@@ -54,7 +54,7 @@ export-access-logs \
 - `--cloudwatch-group`: CloudWatch log group name (required)
 - `--cloudwatch-stream`: CloudWatch stream name (optional)
 - `--start-time`: Start timestamp - ISO format or relative (e.g., "1 hour ago")
-- `--end-time`: End timestamp - ISO format or relative (e.g., "now")
+- `--end-time`: End timestamp - ISO format or relative (e.g., "now"). **Inclusive**, like CloudWatch: an hourly run uses `HH:59:59`, so back-to-back runs never export the same second twice
 - `--output-path`: Local file path or S3 URI (s3://bucket/key)
 - `--aws-region`: AWS region (default: us-east-1)
 - `--filter-paths`: Include only these path prefixes (default: /api/pypi/)

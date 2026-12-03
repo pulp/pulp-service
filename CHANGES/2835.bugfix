@@ -1,0 +1,1 @@
+Fixed the access/content log exporter returning boundary seconds twice, dropping python lines whose pip User-Agent contains quotes, and silently truncating CloudWatch windows; export CronJobs now fail on error and have enough memory for peak hours.
