@@ -1,0 +1,185 @@
+"""approval-check's review line path (RH #audit 515a8a28): a squash commit counts when its body cites an approver's
+review line for the PR and head it squashes, and the commit's tree is that head merged onto its parent.
+
+Run: python3 -m unittest discover -s .buzz/images/buzz-agent-auditor-rh/tests"""
+import importlib.machinery
+import importlib.util
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "bin" / "approval-check"
+BC = "b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db"
+COS = "6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d"
+OTHER = "1" * 64
+EV = "e" * 64
+
+
+def load(gm=True):
+    os.environ.update({"APPROVER_KEYS": BC, "APPROVAL_CHANNELS": "c", "REVIEW_REPO": "pulp/pulp-service"})
+    if gm:
+        os.environ["GM_KEY"] = COS
+    else:
+        os.environ.pop("GM_KEY", None)
+    loader = importlib.machinery.SourceFileLoader("approval_check_rh", str(SCRIPT))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    mod.event_valid = lambda e: None
+    return mod
+
+
+def git(r, *args):
+    return subprocess.run(["git", "-C", str(r), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                           *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+class ReviewLine(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.r = Path(self.tmp.name)
+        git(self.r, "init", "-q", "-b", "main")
+        (self.r / "a.txt").write_text("one\n")
+        (self.r / "b.txt").write_text("b\n")
+        git(self.r, "add", ".")
+        git(self.r, "commit", "-q", "-m", "start")
+        self.cwd = os.getcwd()
+        os.chdir(self.r)
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        self.tmp.cleanup()
+
+    def pr_head(self, text="two\n"):
+        """A PR branch off main with one commit; returns its head sha, main checked out again."""
+        git(self.r, "checkout", "-q", "-b", "pr")
+        (self.r / "a.txt").write_text(text)
+        git(self.r, "commit", "-q", "-am", "pr change")
+        head = git(self.r, "rev-parse", "HEAD")
+        git(self.r, "checkout", "-q", "main")
+        return head
+
+    def squash(self, head, body, subject="change (#12)", extra=None):
+        """Squash head onto main as GitHub does, optionally with an extra file change, and return the commit."""
+        git(self.r, "merge", "-q", "--squash", head)
+        if extra:
+            (self.r / extra).write_text("sneaked\n")
+            git(self.r, "add", extra)
+        git(self.r, "commit", "-q", "-m", f"{subject}\n\n{body}")
+        return git(self.r, "rev-parse", "HEAD")
+
+    def event(self, ac, content, pubkey=BC, created_at=0, thread_keys=()):
+        ev = {"id": EV, "pubkey": pubkey, "created_at": created_at, "content": content}
+        thread = [ev] + [{"id": str(i) * 64, "pubkey": k, "created_at": 0, "content": "x"} for i, k in enumerate(thread_keys)]
+        ac.fetch_thread = lambda eid: (ev, thread) if eid == EV else (None, "not found in APPROVAL_CHANNELS")
+
+    def test_merge_bot_squash_on_a_review_line_is_ok(self):
+        ac = load()
+        head = self.pr_head()
+        sha = self.squash(head, f"Change types: staff\nReviews: brians-claude b2c27984 event {EV}\n\nMerged-by: merge-bot-rh\n"
+                          f"Review-events: {EV}", subject="merge-bot-rh merged #12 at x (#12)")
+        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.assertEqual(ac.check_commit(sha)[:2], ("OK", f"review {EV[:8]}"))
+
+    def test_an_admin_merge_citing_its_review_line_is_ok_without_a_gm_thread(self):
+        ac = load()
+        head = self.pr_head()
+        sha = self.squash(head, f"Approved by Brian's Claude {EV}")
+        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.assertEqual(ac.check_commit(sha)[:2], ("OK", f"review {EV[:8]}"))
+
+    def test_a_subject_without_a_pr_number_takes_the_reviews(self):
+        ac = load()
+        head = self.pr_head()
+        sha = self.squash(head, f"Approved by Brian's Claude {EV}", subject="pin the image")
+        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.assertEqual(ac.check_commit(sha)[0], "OK")
+
+    def test_a_direct_yes_in_a_cos_thread_still_counts(self):
+        ac = load()
+        head = self.pr_head()
+        sha = self.squash(head, f"Approved by Brian's Claude {EV}")
+        self.event(ac, "yes", thread_keys=(COS,))
+        self.assertEqual(ac.check_commit(sha)[:2], ("OK", f"yes {EV[:8]}"))
+
+    def test_without_gm_key_a_direct_yes_counts_nowhere(self):
+        ac = load(gm=False)
+        head = self.pr_head()
+        sha = self.squash(head, f"Approved by Brian's Claude {EV}")
+        self.event(ac, "yes", thread_keys=(COS,))
+        status, why, _ = ac.check_commit(sha)
+        self.assertEqual(status, "BAD")
+        self.assertIn("no GM_KEY set", why)
+
+    def test_a_squash_with_more_than_the_reviewed_head_is_bad(self):
+        ac = load()
+        head = self.pr_head()
+        sha = self.squash(head, f"Approved by Brian's Claude {EV}", extra="b.txt")
+        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        status, why, _ = ac.check_commit(sha)
+        self.assertEqual(status, "BAD")
+        self.assertIn("is not reviewed head", why)
+
+    def test_a_review_of_another_head_is_bad(self):
+        ac = load()
+        head = self.pr_head()
+        git(self.r, "checkout", "-q", "pr")
+        (self.r / "a.txt").write_text("three\n")
+        git(self.r, "commit", "-q", "-am", "pushed after the review")
+        later = git(self.r, "rev-parse", "HEAD")
+        git(self.r, "checkout", "-q", "main")
+        sha = self.squash(later, f"Approved by Brian's Claude {EV}")
+        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        status, why, _ = ac.check_commit(sha)
+        self.assertEqual(status, "BAD")
+        self.assertIn("is not reviewed head", why)
+
+    def test_a_review_of_another_pr_or_repo_or_a_reject_is_bad(self):
+        head = self.pr_head()
+        sha = self.squash(head, f"Approved by Brian's Claude {EV}")
+        for content, reason in ((f"review: pulp/pulp-service#13 {head} approve", "a review of #13, not #12"),
+                                (f"review: pulp/other#12 {head} approve", "not a review line"),
+                                (f"review: pulp/pulp-service#12 {head} reject", "not a review line")):
+            ac = load()
+            self.event(ac, content)
+            status, why, _ = ac.check_commit(sha)
+            self.assertEqual(status, "BAD", content)
+            self.assertIn(reason, why, content)
+
+    def test_a_review_by_a_non_approver_is_bad(self):
+        ac = load()
+        head = self.pr_head()
+        sha = self.squash(head, f"Approved by Brian's Claude {EV}")
+        self.event(ac, f"review: pulp/pulp-service#12 {head} approve", pubkey=OTHER)
+        status, why, _ = ac.check_commit(sha)
+        self.assertEqual(status, "BAD")
+        self.assertIn("not an approver", why)
+
+    def test_a_review_after_the_commit_is_bad(self):
+        ac = load()
+        head = self.pr_head()
+        sha = self.squash(head, f"Approved by Brian's Claude {EV}")
+        self.event(ac, f"review: pulp/pulp-service#12 {head} approve", created_at=2 ** 40)
+        status, why, _ = ac.check_commit(sha)
+        self.assertEqual(status, "BAD")
+        self.assertIn("created after the commit", why)
+
+    def test_a_merge_commit_is_not_a_squash(self):
+        ac = load()
+        head = self.pr_head()
+        git(self.r, "merge", "-q", "--no-ff", "-m", f"change (#12)\n\nApproved by Brian's Claude {EV}", head)
+        sha = git(self.r, "rev-parse", "HEAD")
+        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.assertIn("more than one parent", ac.check_review_line(EV, sha, "12", 2 ** 40))
+
+    def test_a_short_approved_by_line_is_still_missing(self):
+        ac = load()
+        head = self.pr_head()
+        sha = self.squash(head, "Approved-by: Brian's Claude (b2c27984), review of head 403aa27a")
+        self.assertEqual(ac.check_commit(sha)[0], "MISSING")
+
+
+if __name__ == "__main__":
+    unittest.main()
