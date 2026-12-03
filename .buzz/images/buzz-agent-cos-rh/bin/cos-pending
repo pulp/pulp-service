@@ -2,10 +2,12 @@
 """gm-pending: list the work waiting on the GM (determinism item 7).
 
 Adopted from GM-ic (imagine-circus/cluster e5bac4d, tools/gm-pending, sha256 b77e8ba19271).
-Personal changes: no approval-check env file here, so the Personal keys and channels are
-the defaults (env still overrides each); COS_KEY defaults to the Personal CoS; the asker
-prefix is ASK_PREFIX (default "For the GM:") so a CoS copy needs only env; a later GM
-message in the same channel naming the ask's 8 character id answers it.
+RH changes: no keys or channels are baked in as defaults. The approver set, GM key, CoS
+key and channels come only from BAKED_ENV (or PENDING_ENV for off-image tests); with
+neither file present the tool fails closed (CHECK FAILED) rather than fall back to any
+other community's keys; the asker prefix is ASK_PREFIX (default "For the GM:") so a CoS
+copy needs only env; a later GM message in the same channel naming the ask's 8 character
+id answers it.
 
   gm-pending [--hours 48] [--now UNIXTIME]
 
@@ -36,10 +38,11 @@ when a fetch fails or the configuration is missing.
 
 Configuration, from the root owned file BAKED_ENV (/opt/agent/approval-check.env) when
 it exists, else from the env file PENDING_ENV if set and present (off-image tests
-only), else the Personal defaults below (the keys gm-approval-check uses). When the
-baked file exists, PENDING_ENV is ignored, so a caller cannot point it at a file of
-its own; the running agent's environment cannot override these (review minor 13),
-so the approver set is tamper proof:
+only). No keys or channels are built in: with neither file present the tool fails
+closed rather than trust any other community's defaults. When the baked file exists,
+PENDING_ENV is ignored, so a caller cannot point it at a file of its own; the running
+agent's environment cannot override these (review minor 13), so the approver set is
+tamper proof:
 APPROVER_KEYS, GM_KEY, APPROVAL_CHANNELS (first is #gm, second #staff), COS_KEY,
 ASK_PREFIX, BUZZ (default buzz), CHANNEL_NAMES (labels for APPROVAL_CHANNELS in order,
 default "#gm,#staff"; a channel without one is shown by its first 8 characters).
@@ -50,12 +53,9 @@ import subprocess
 import sys
 import time
 
+# Presentation-only fallbacks: no keys or channels are baked in (they come from
+# BAKED_ENV, or PENDING_ENV for off-image tests; anything else fails closed).
 DEFAULTS = {
-    "APPROVER_KEYS": "763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1,"
-                     "e5abab3a573180128c205fd9b7764511c81ee641b8594e6c7acbb2f90631a0a4",
-    "GM_KEY": "c18423106decbd49cdbdec6b12e4bb156c3457097bf0e73723f050baed931f04",
-    "APPROVAL_CHANNELS": "737366af-014c-4d79-b9db-8e80a9a8dae2,e7b736a9-0c12-422e-abe5-e18728a25331",
-    "COS_KEY": "80fe6edf6c680189b7ac10bab11e0c70557b2673f09ef58a7aa1e3855099746f",
     "ASK_PREFIX": "For the GM:",
     "BUZZ": "buzz",
     "CHANNEL_NAMES": "#gm,#staff",
@@ -75,16 +75,18 @@ def config():
     # The baked file wins whenever it exists: PENDING_ENV is caller controlled, so
     # honoring it in the image would let any invocation substitute the approver list.
     path = BAKED_ENV if os.path.exists(BAKED_ENV) else os.environ.get("PENDING_ENV", "")
-    if path and os.path.exists(path):
-        with open(path) as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith("#") and "=" in line:
-                    k, _, v = line.partition("=")
-                    conf[k.strip()] = v.strip()
+    if not path or not os.path.exists(path):
+        # Fail closed: no baked-in keys or channels to fall back to.
+        raise CheckFailed(f"no config file: {BAKED_ENV} missing and PENDING_ENV not set or absent")
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, _, v = line.partition("=")
+                conf[k.strip()] = v.strip()
     # No env override of the baked values (review minor 13): the approver list,
-    # keys and channels come from the root owned BAKED_ENV file (or the built-in
-    # DEFAULTS), never from the running agent's environment, so a compromised
+    # keys and channels come from the root owned BAKED_ENV file (or PENDING_ENV
+    # for tests), never from the running agent's environment, so a compromised
     # session cannot widen its own approver set.
     split = lambda v: [x.strip().lower() for x in (v or "").split(",") if x.strip()]
     c = {"approvers": set(split(conf.get("APPROVER_KEYS"))), "gm": (conf.get("GM_KEY") or "").strip().lower(),
@@ -93,7 +95,7 @@ def config():
          "buzz": conf.get("BUZZ") or "buzz",
          "names": [x.strip() for x in (conf.get("CHANNEL_NAMES") or "").split(",")]}
     if not c["approvers"] or not c["gm"] or not c["channels"]:
-        raise CheckFailed(f"APPROVER_KEYS, GM_KEY and APPROVAL_CHANNELS must be set (BAKED_ENV, PENDING_ENV or defaults)")
+        raise CheckFailed(f"APPROVER_KEYS, GM_KEY and APPROVAL_CHANNELS must be set in {path}")
     return c
 
 
