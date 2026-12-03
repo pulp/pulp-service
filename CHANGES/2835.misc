@@ -1,0 +1,1 @@
+Added the `PULP_ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT` template parameter (default `false`), passed to the api and content deployments, so HeaderContentGuard jq filters can be re-enabled per environment while guards are migrated to pulpcore 3.124.0.
