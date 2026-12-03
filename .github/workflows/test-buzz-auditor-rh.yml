@@ -1,0 +1,16 @@
+name: Test auditor-rh
+on:
+  pull_request:
+    paths:
+      - '.buzz/images/buzz-agent-auditor-rh/**'
+      - '.github/workflows/test-buzz-auditor-rh.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Test
+        run: python3 -m unittest discover -s .buzz/images/buzz-agent-auditor-rh/tests

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """approval-check: every commit that needs a yes names one that holds up.
 
-Determinism backlog item 2, one definition for every instance (Personal, RH).
+Determinism backlog item 2, one definition for every instance (Personal, IC, RH).
 Runs in CI on each push to main, and the Auditor reruns it over git log.
 
 For each commit in the range (merges skipped):
@@ -13,7 +13,28 @@ For each commit in the range (merges skipped):
           3. is signed by one of APPROVER_KEYS,
           4. was created before the commit (plus CLOCK_SLACK seconds),
           5. sits in a thread where GM_KEY has posted (it answers the GM).
-  MISSING no "Approved by" line, or only short ids.
+             With GM_KEY unset (an instance with no GM, such as RH since the
+             parity plan), no direct yes counts: the id must pass as a review
+             line below.
+  OK      also: a squash merge of PR #N whose body
+          names, on an "Approved by", "Reviews:" or "Review-events:" line, a
+          64 hex event id that
+          1. the relay returns from one of APPROVAL_CHANNELS,
+          2. has a valid id and signature, as above,
+          3. is signed by one of APPROVER_KEYS,
+          4. has the first line "review: <REVIEW_REPO>#<N> <head> approve",
+             where N is the PR the subject names ("(#N)" at its end), when it
+             names one,
+          5. was created before the commit (plus CLOCK_SLACK seconds),
+          6. and the commit is exactly that head squashed onto its parent: the
+             commit has one parent, and its tree is the tree git merge-tree
+             writes for the parent and the reviewed head (fetched from origin
+             when the clone lacks it). This binds the yes to the change itself,
+             so neither the body's trailers nor the GitHub identity that pushed
+             it (merge-bot-rh and cos-rh both push as hosted-pulp-bot) is
+             trusted. It covers merge-bot-rh's squash merges and Brian's
+             Claude's admin merges that cite their review line.
+  MISSING no "Approved by" line, or only short ids, and no review line.
   BAD     every named id failed one of the checks above; the reason is printed.
 
 MODE=warn always exits 0 (the first week). MODE=block exits 1 on any
@@ -24,7 +45,9 @@ Usage: approval-check <base> <head>      commits in base..head
 
 Configuration, all from the environment:
   APPROVER_KEYS      comma separated hex pubkeys whose yes counts
-  GM_KEY             hex pubkey of this instance's GM
+  GM_KEY             hex pubkey of this instance's GM; optional: unset means
+                     no direct "Approved by" yes counts (only review lines)
+  REVIEW_REPO        owner/name in the review line (default pulp/pulp-service)
   APPROVAL_CHANNELS  comma separated channel UUIDs to look the yes up in
   MODE               warn (default) or block
   EXEMPT_PATHS       comma separated globs that never need a yes (default:
@@ -131,10 +154,13 @@ MODE = os.environ.get("MODE", "warn")
 EXEMPT = [g.strip() for g in os.environ.get("EXEMPT_PATHS", DEFAULT_EXEMPT).split(",") if g.strip()]
 SLACK = int(os.environ.get("CLOCK_SLACK", "300"))
 BUZZ = os.environ.get("BUZZ", "buzz")
+REVIEW_REPO = os.environ.get("REVIEW_REPO", "pulp/pulp-service").strip()
 SCOPE_PATHS = [p.strip() for p in os.environ.get("SCOPE_PATHS", "").split(",") if p.strip()]
 
 HEX64 = re.compile(r"\b[0-9a-f]{64}\b")
 SHORT = re.compile(r"\b[0-9a-f]{8,63}\b")
+PR_SUBJECT = re.compile(r"\(#(\d+)\)\s*$")
+TRAILER = ("approved by", "reviews:", "review-events:")
 DIGEST_LINE = re.compile(r"^\s*(-\s*)?(image|newDigest|digest):\s*\S*sha256:[0-9a-f]{64}\s*$")
 
 
@@ -206,8 +232,58 @@ def check_yes(event_id, commit_time):
         return f"signed by {ev['pubkey'][:8]}, not an approver"
     if ev["created_at"] > commit_time + SLACK:
         return "created after the commit"
+    if not GM_KEYS:
+        return "no GM_KEY set (no GM), so a direct yes counts nowhere"
     if not any(e.get("pubkey", "").lower() in GM_KEYS and not event_valid(e) for e in thread):
         return "no message from the GM in its thread"
+    return None
+
+
+def soft_git(*args):
+    r = subprocess.run(["git", *args], capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def have_commit(head, pr):
+    """True when head is a commit in the clone, fetching it (or the PR's head ref) from origin if needed."""
+    if soft_git("cat-file", "-e", f"{head}^{{commit}}") is not None:
+        return True
+    for ref in (head, f"pull/{pr}/head"):
+        soft_git("fetch", "-q", "origin", ref)
+        if soft_git("cat-file", "-e", f"{head}^{{commit}}") is not None:
+            return True
+    return False
+
+
+def check_review_line(event_id, sha, pr, commit_time):
+    """None when event_id is a review line that backs the squash commit sha of PR pr, else why not."""
+    ev, thread = fetch_thread(event_id)
+    if ev is None:
+        return thread
+    why = event_valid(ev)
+    if why:
+        return why
+    if ev["pubkey"].lower() not in APPROVERS:
+        return f"signed by {ev['pubkey'][:8]}, not an approver"
+    if ev["created_at"] > commit_time + SLACK:
+        return "created after the commit"
+    first = ev["content"].splitlines()[0].strip() if ev["content"] else ""
+    m = re.fullmatch(r"review: " + re.escape(REVIEW_REPO) + r"#(\d+) ([0-9a-f]{40}) approve", first)
+    if not m:
+        return f"not a review line for {REVIEW_REPO}"
+    if pr is not None and m.group(1) != pr:
+        return f"a review of #{m.group(1)}, not #{pr}"
+    pr, head = m.group(1), m.group(2)
+    parents = git("show", "-s", "--format=%P", sha).split()
+    if len(parents) != 1:
+        return "not a squash commit (it has more than one parent)"
+    if not have_commit(head, pr):
+        return f"reviewed head {head[:7]} is not on origin"
+    out = soft_git("merge-tree", "--write-tree", parents[0], head)
+    if out is None:
+        return f"reviewed head {head[:7]} does not merge cleanly onto {parents[0][:7]}"
+    if out.split()[0] != git("rev-parse", f"{sha}^{{tree}}").strip():
+        return f"the commit is not reviewed head {head[:7]} squashed onto its parent"
     return None
 
 
@@ -220,16 +296,24 @@ def check_commit(sha):
     commit_time = int(git("show", "-s", "--format=%ct", sha).strip())
     lines = [l for l in body.splitlines() if "approved by" in l.lower()]
     ids = sorted({i for l in lines for i in HEX64.findall(l.lower())})
-    if not ids:
+    review_ids = sorted({i for l in body.splitlines() if l.lower().lstrip().startswith(TRAILER) or "approved by" in l.lower()
+                         for i in HEX64.findall(l.lower())})
+    if not review_ids:
         if any(SHORT.search(l.lower()) for l in lines):
             return "MISSING", "only short event ids; write the full 64 hex id", subject
-        return "MISSING", "no 'Approved by ... <event id>' line", subject
+        return "MISSING", "no 'Approved by ... <event id>' line and no review line", subject
     reasons = []
     for i in ids:
         why = check_yes(i, commit_time)
         if why is None:
             return "OK", f"yes {i[:8]}", subject
         reasons.append(f"{i[:8]}: {why}")
+    named = PR_SUBJECT.search(subject)
+    for i in review_ids:
+        why = check_review_line(i, sha, named.group(1) if named else None, commit_time)
+        if why is None:
+            return "OK", f"review {i[:8]}", subject
+        reasons.append(f"review {i[:8]}: {why}")
     return "BAD", "; ".join(reasons), subject
 
 
@@ -241,8 +325,8 @@ def rev_list(*args):
 
 
 def main(argv):
-    if not APPROVERS or not GM_KEYS or not CHANNELS:
-        die("APPROVER_KEYS, GM_KEY and APPROVAL_CHANNELS must all be set")
+    if not APPROVERS or not CHANNELS:
+        die("APPROVER_KEYS and APPROVAL_CHANNELS must both be set")
     if MODE not in ("warn", "block"):
         die("MODE must be warn or block")
     if len(argv) == 3 and argv[1] == "--since":
