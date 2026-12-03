@@ -25,8 +25,12 @@ For each commit in the range (merges skipped):
           4. has the first line "review: <REVIEW_REPO>#<N> <head> approve",
              where N is the PR the subject names ("(#N)" at its end), when it
              names one,
-          5. was created before the commit (plus CLOCK_SLACK seconds),
-          6. and the commit is exactly that head squashed onto its parent: the
+          5. was created before the commit (plus CLOCK_SLACK seconds) and no
+             more than MAX_REVIEW_AGE (7 days) before it,
+          6. is single use: no commit in the parent's history already names
+             the same event id (a review line approves one landing; after a
+             revert, landing the same head again needs a new review line),
+          7. and the commit is exactly that head squashed onto its parent: the
              commit has one parent, and its tree is the tree git merge-tree
              writes for the parent and the reviewed head (fetched from origin
              when the clone lacks it). This binds the yes to the change itself,
@@ -161,6 +165,7 @@ HEX64 = re.compile(r"\b[0-9a-f]{64}\b")
 SHORT = re.compile(r"\b[0-9a-f]{8,63}\b")
 PR_SUBJECT = re.compile(r"\(#(\d+)\)\s*$")
 TRAILER = ("approved by", "reviews:", "review-events:")
+MAX_REVIEW_AGE = 7 * 86400  # fixed, not an environment knob: a review line older than this is stale
 DIGEST_LINE = re.compile(r"^\s*(-\s*)?(image|newDigest|digest):\s*\S*sha256:[0-9a-f]{64}\s*$")
 
 
@@ -232,6 +237,8 @@ def check_yes(event_id, commit_time):
         return f"signed by {ev['pubkey'][:8]}, not an approver"
     if ev["created_at"] > commit_time + SLACK:
         return "created after the commit"
+    if ev["content"].lstrip().lower().startswith("review:"):
+        return "a review line, which counts only as a review of the head it names"
     if not GM_KEYS:
         return "no GM_KEY set (no GM), so a direct yes counts nowhere"
     if not any(e.get("pubkey", "").lower() in GM_KEYS and not event_valid(e) for e in thread):
@@ -240,7 +247,12 @@ def check_yes(event_id, commit_time):
 
 
 def soft_git(*args):
-    r = subprocess.run(["git", *args], capture_output=True, text=True)
+    """git's stdout, or None when it fails or hangs (a fetch never waits on a prompt or past 60 seconds)."""
+    try:
+        r = subprocess.run(["git", *args], capture_output=True, text=True, timeout=60,
+                           env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except subprocess.TimeoutExpired:
+        return None
     return r.stdout if r.returncode == 0 else None
 
 
@@ -267,6 +279,8 @@ def check_review_line(event_id, sha, pr, commit_time):
         return f"signed by {ev['pubkey'][:8]}, not an approver"
     if ev["created_at"] > commit_time + SLACK:
         return "created after the commit"
+    if ev["created_at"] < commit_time - MAX_REVIEW_AGE:
+        return f"older than {MAX_REVIEW_AGE // 86400} days at the commit"
     first = ev["content"].splitlines()[0].strip() if ev["content"] else ""
     m = re.fullmatch(r"review: " + re.escape(REVIEW_REPO) + r"#(\d+) ([0-9a-f]{40}) approve", first)
     if not m:
@@ -277,6 +291,11 @@ def check_review_line(event_id, sha, pr, commit_time):
     parents = git("show", "-s", "--format=%P", sha).split()
     if len(parents) != 1:
         return "not a squash commit (it has more than one parent)"
+    used = soft_git("log", "--format=%H", "-F", "-i", f"--grep={event_id}", parents[0])
+    if used is None:
+        return f"could not read the history of {parents[0][:7]}"
+    if used.split():
+        return f"already used by {used.split()[0][:7]}, a review line is single use"
     if not have_commit(head, pr):
         return f"reviewed head {head[:7]} is not on origin"
     out = soft_git("merge-tree", "--write-tree", parents[0], head)

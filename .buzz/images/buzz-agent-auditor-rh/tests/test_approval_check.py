@@ -7,6 +7,7 @@ import importlib.util
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -70,7 +71,8 @@ class ReviewLine(unittest.TestCase):
         git(self.r, "commit", "-q", "-m", f"{subject}\n\n{body}")
         return git(self.r, "rev-parse", "HEAD")
 
-    def event(self, ac, content, pubkey=BC, created_at=0, thread_keys=()):
+    def event(self, ac, content, pubkey=BC, created_at=None, thread_keys=()):
+        created_at = int(time.time()) - 60 if created_at is None else created_at
         ev = {"id": EV, "pubkey": pubkey, "created_at": created_at, "content": content}
         thread = [ev] + [{"id": str(i) * 64, "pubkey": k, "created_at": 0, "content": "x"} for i, k in enumerate(thread_keys)]
         ac.fetch_thread = lambda eid: (ev, thread) if eid == EV else (None, "not found in APPROVAL_CHANNELS")
@@ -172,13 +174,84 @@ class ReviewLine(unittest.TestCase):
         git(self.r, "merge", "-q", "--no-ff", "-m", f"change (#12)\n\nApproved by Brian's Claude {EV}", head)
         sha = git(self.r, "rev-parse", "HEAD")
         self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
-        self.assertIn("more than one parent", ac.check_review_line(EV, sha, "12", 2 ** 40))
+        self.assertIn("more than one parent", ac.check_review_line(EV, sha, "12", int(time.time())))
 
     def test_a_short_approved_by_line_is_still_missing(self):
         ac = load()
         head = self.pr_head()
         sha = self.squash(head, "Approved-by: Brian's Claude (b2c27984), review of head 403aa27a")
         self.assertEqual(ac.check_commit(sha)[0], "MISSING")
+
+    def test_a_replay_after_a_revert_is_bad(self):
+        ac = load()
+        head = self.pr_head()
+        first = self.squash(head, f"Approved by Brian's Claude {EV}")
+        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.assertEqual(ac.check_commit(first)[0], "OK")
+        git(self.r, "revert", "--no-edit", first)
+        again = self.squash(head, f"Approved by Brian's Claude {EV}")
+        status, why, _ = ac.check_commit(again)
+        self.assertEqual(status, "BAD")
+        self.assertIn(f"already used by {first[:7]}, a review line is single use", why)
+
+    def test_a_merge_bot_replay_naming_the_event_in_its_trailer_is_bad(self):
+        ac = load()
+        head = self.pr_head()
+        body = f"Reviews: brians-claude b2c27984 event {EV}\n\nMerged-by: merge-bot-rh\nReview-events: {EV}"
+        first = self.squash(head, body, subject="merge-bot-rh merged #12 at x (#12)")
+        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.assertEqual(ac.check_commit(first)[0], "OK")
+        git(self.r, "revert", "--no-edit", first)
+        again = self.squash(head, body, subject="merge-bot-rh merged #12 at x (#12)")
+        self.assertEqual(ac.check_commit(again)[0], "BAD")
+
+    def test_a_new_review_line_relands_after_a_revert(self):
+        ac = load()
+        head = self.pr_head()
+        first = self.squash(head, f"Approved by Brian's Claude {EV}")
+        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.assertEqual(ac.check_commit(first)[0], "OK")
+        git(self.r, "revert", "--no-edit", first)
+        fresh = "f" * 64
+        again = self.squash(head, f"Approved by Brian's Claude {fresh}")
+        ev = {"id": fresh, "pubkey": BC, "created_at": int(time.time()) - 60,
+              "content": f"review: pulp/pulp-service#12 {head} approve"}
+        ac.fetch_thread = lambda eid: (ev, [ev]) if eid == fresh else (None, "not found")
+        self.assertEqual(ac.check_commit(again)[:2], ("OK", f"review {fresh[:8]}"))
+
+    def test_a_review_line_older_than_seven_days_is_bad(self):
+        ac = load()
+        head = self.pr_head()
+        sha = self.squash(head, f"Approved by Brian's Claude {EV}")
+        self.event(ac, f"review: pulp/pulp-service#12 {head} approve", created_at=int(time.time()) - 8 * 86400)
+        status, why, _ = ac.check_commit(sha)
+        self.assertEqual(status, "BAD")
+        self.assertIn("older than 7 days at the commit", why)
+
+    def test_a_review_line_is_not_a_direct_yes(self):
+        ac = load()
+        head = self.pr_head()
+        sha = self.squash(head, f"Approved by Brian's Claude {EV}")
+        self.event(ac, f"review: pulp/pulp-service#13 {head} approve", thread_keys=(COS,))
+        self.assertIn("a review line, which counts only", ac.check_yes(EV, 2 ** 40))
+        status, why, _ = ac.check_commit(sha)
+        self.assertEqual(status, "BAD")
+        self.assertIn("a review of #13, not #12", why)
+
+    def test_soft_git_has_a_timeout_and_no_prompt(self):
+        ac = load()
+        seen = {}
+
+        def run(cmd, **kw):
+            seen.update(kw)
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        ac.subprocess.run, saved = run, ac.subprocess.run
+        try:
+            self.assertIsNone(ac.soft_git("fetch", "-q", "origin", "x"))
+        finally:
+            ac.subprocess.run = saved
+        self.assertEqual(seen["timeout"], 60)
+        self.assertEqual(seen["env"]["GIT_TERMINAL_PROMPT"], "0")
 
 
 if __name__ == "__main__":
