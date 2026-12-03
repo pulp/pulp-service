@@ -1,0 +1,1 @@
+Fixed saving a pulp-mgmt admin Group with more than 1000 role assignments failing with "Please submit at most 0 forms" by replacing the read-only role inline with a one-line summary that links to the GroupRole changelist filtered to the group.
