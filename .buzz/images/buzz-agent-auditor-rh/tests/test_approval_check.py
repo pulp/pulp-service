@@ -2,7 +2,9 @@
 review line for the PR and head it squashes, and the commit's tree is that head merged onto its parent.
 
 Run: python3 -m unittest discover -s .buzz/images/buzz-agent-auditor-rh/tests"""
+import contextlib
 import importlib.machinery
+import io
 import importlib.util
 import os
 import subprocess
@@ -18,8 +20,9 @@ OTHER = "1" * 64
 EV = "e" * 64
 
 
-def load(gm=True):
-    os.environ.update({"APPROVER_KEYS": BC, "APPROVAL_CHANNELS": "c", "REVIEW_REPO": "pulp/pulp-service"})
+def load(gm=True, approvers=BC, self_keys=BC):
+    os.environ.update({"APPROVER_KEYS": approvers, "APPROVAL_CHANNELS": "c", "REVIEW_REPO": "pulp/pulp-service",
+                       "SELF_REVIEW_KEYS": self_keys, "SELF_REVIEW_LOGIN": "bmbouter"})
     if gm:
         os.environ["GM_KEY"] = COS
     else:
@@ -37,7 +40,8 @@ def git(r, *args):
                            *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-class ReviewLine(unittest.TestCase):
+class Repo(unittest.TestCase):
+    """A scratch git repo with a main branch, and helpers for a PR head, its squash and a relay event."""
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.r = Path(self.tmp.name)
@@ -77,6 +81,8 @@ class ReviewLine(unittest.TestCase):
         thread = [ev] + [{"id": str(i) * 64, "pubkey": k, "created_at": 0, "content": "x"} for i, k in enumerate(thread_keys)]
         ac.fetch_thread = lambda eid: (ev, thread) if eid == EV else (None, "not found in APPROVAL_CHANNELS")
 
+
+class ReviewLine(Repo):
     def test_merge_bot_squash_on_a_review_line_is_ok(self):
         ac = load()
         head = self.pr_head()
@@ -252,6 +258,169 @@ class ReviewLine(unittest.TestCase):
             ac.subprocess.run = saved
         self.assertEqual(seen["timeout"], 60)
         self.assertEqual(seen["env"]["GIT_TERMINAL_PROMPT"], "0")
+
+
+class SelfReview(Repo):
+    """Brian's decision of 2026-12-03: a landing on an approval by Brian's Claude's RH key on a PR bmbouter authored
+    is printed as a SELF-REVIEW record. The PR is bound to the commit through GitHub; the record is dropped only when
+    that binding holds and the author is someone else, and listed fail closed otherwise."""
+
+    def stub(self, ac, author="bmbouter", number=12, head=None, merged=True, fail=None):
+        """GitHub's commits/<sha>/pulls answer: one PR merged as the commit, by author, with head (default: reviewed)."""
+        self.asked = []
+
+        def pulls(sha):
+            self.asked.append(sha)
+            if fail:
+                return None, fail
+            return [{"number": number, "user": {"login": author}, "merge_commit_sha": sha if merged else "0" * 40,
+                     "head": {"sha": head or self.head}}], None
+        ac.commit_pulls = pulls
+
+    def landed(self, ac, subject="change (#12)", pubkey=BC, **github):
+        self.head = self.pr_head()
+        sha = self.squash(self.head, f"Approved by Brian's Claude {EV}", subject=subject)
+        self.event(ac, f"review: pulp/pulp-service#12 {self.head} approve", pubkey=pubkey)
+        self.stub(ac, **github)
+        status, _, subj = ac.check_commit(sha)
+        self.assertEqual(status, "OK")
+        return sha, ac.self_review(sha, subj, ac.LANDED[sha])
+
+    def line(self, sha, pr="12", subject="change (#12)"):
+        return f"SELF-REVIEW pulp/pulp-service #{pr} {sha[:7]} review {EV}: {subject}"
+
+    def test_own_pr_on_own_review_line_is_recorded(self):
+        ac = load()
+        sha, line = self.landed(ac)
+        self.assertEqual(line, self.line(sha))
+        self.assertEqual(self.asked, [sha])
+
+    def test_a_bound_pr_of_someone_else_is_not_recorded(self):
+        ac = load()
+        self.assertIsNone(self.landed(ac, author="hosted-pulp-bot")[1])
+
+    def test_another_approvers_review_is_not_recorded(self):
+        ac = load(approvers=f"{BC},{OTHER}")
+        self.assertIsNone(self.landed(ac, pubkey=OTHER)[1])
+        self.assertEqual(self.asked, [])
+
+    def test_an_unreadable_api_is_listed_fail_closed(self):
+        ac = load()
+        sha, line = self.landed(ac, fail="GitHub API: HTTPError")
+        self.assertEqual(line, self.line(sha) + " (author not bound: GitHub API: HTTPError; listed fail closed)")
+
+    def test_another_pr_number_than_named_is_listed_fail_closed_whoever_wrote_it(self):
+        ac = load()
+        sha, line = self.landed(ac, author="hosted-pulp-bot", number=13)
+        self.assertIn("names #12 but GitHub merged it as #13; listed fail closed", line)
+
+    def test_a_pr_head_other_than_the_reviewed_head_is_listed_fail_closed(self):
+        ac = load()
+        sha, line = self.landed(ac, author="hosted-pulp-bot", head="d" * 40)
+        self.assertIn("is not the reviewed head", line)
+        self.assertIn("listed fail closed", line)
+
+    def test_no_pr_merged_as_the_commit_is_listed_fail_closed(self):
+        ac = load()
+        sha, line = self.landed(ac, author="hosted-pulp-bot", merged=False)
+        self.assertIn("GitHub ties 0 merged PRs to the commit; listed fail closed", line)
+
+    def test_no_pr_in_the_subject_takes_the_bound_pr(self):
+        ac = load()
+        sha, line = self.landed(ac, subject="pin the image")
+        self.assertEqual(line, self.line(sha, subject="pin the image"))
+
+    def test_a_direct_yes_on_a_direct_push_is_listed_fail_closed(self):
+        ac = load()
+        head = self.pr_head()
+        sha = self.squash(head, f"Approved by Brian's Claude {EV}", subject="pin the image")
+        self.event(ac, "yes", thread_keys=(COS,))
+        self.head = head
+        self.stub(ac, merged=False)
+        self.assertEqual(ac.check_commit(sha)[0], "OK")
+        line = ac.self_review(sha, "pin the image", ac.LANDED[sha])
+        self.assertIn("#? ", line)
+        self.assertIn("listed fail closed", line)
+
+    def test_an_empty_login_with_keys_set_is_listed_fail_closed(self):
+        ac = load()
+        ac.SELF_LOGIN = ""
+        sha, line = self.landed(ac, author="hosted-pulp-bot")
+        self.assertEqual(line, self.line(sha) + " (SELF_REVIEW_LOGIN unset; listed fail closed)")
+
+    def test_without_self_review_keys_nothing_is_recorded(self):
+        ac = load(self_keys="")
+        self.assertIsNone(self.landed(ac)[1])
+
+    def test_a_digest_only_self_reviewed_squash_is_exempt_and_recorded(self):
+        ac = load()
+        (self.r / "d.yaml").write_text(f"image: ghcr.io/x@sha256:{'a' * 64}\n")
+        git(self.r, "add", "d.yaml")
+        git(self.r, "commit", "-q", "-m", "add the image")
+        git(self.r, "checkout", "-q", "-b", "pin")
+        (self.r / "d.yaml").write_text(f"image: ghcr.io/x@sha256:{'b' * 64}\n")
+        git(self.r, "commit", "-q", "-am", "pin")
+        self.head = git(self.r, "rev-parse", "HEAD")
+        git(self.r, "checkout", "-q", "main")
+        sha = self.squash(self.head, f"Approved by Brian's Claude {EV}", subject="pin the image (#12)")
+        self.event(ac, f"review: pulp/pulp-service#12 {self.head} approve")
+        self.stub(ac)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            ac.main(["approval-check", "--since", "1970-01-01"])
+        lines = out.getvalue().splitlines()
+        i = next(n for n, l in enumerate(lines) if l.startswith(f"EXEMPT  {sha[:7]}"))
+        self.assertEqual(lines[i + 1], self.line(sha, subject="pin the image (#12)"))
+
+    def test_main_prints_the_record_after_the_ok_line(self):
+        ac = load()
+        sha, _ = self.landed(ac)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as done:
+            ac.main(["approval-check", "--since", "1970-01-01"])
+        self.assertEqual(done.exception.code, 0)
+        lines = out.getvalue().splitlines()
+        i = next(n for n, l in enumerate(lines) if l.startswith(f"OK      {sha[:7]}"))
+        self.assertEqual(lines[i + 1], self.line(sha))
+        self.assertIn("1 self reviewed", lines[-1])
+
+    def test_the_public_api_read_and_its_failures(self):
+        ac = load()
+        seen = []
+        sha = "c" * 40
+
+        class Answer(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        answers = {
+            "ok": b'[{"number": 12, "user": {"login": "bmbouter"}, "merge_commit_sha": "' + sha.encode() + b'", "head": {"sha": "' + b"h" * 40 + b'"}}]',
+            "nouser": b'[{"number": 12, "merge_commit_sha": "' + sha.encode() + b'", "head": {"sha": "h"}}]',
+            "notalist": b'{"message": "Not Found"}',
+        }
+        mode = []
+
+        def urlopen(req, timeout):
+            seen.append((req.full_url, req.get_header("Authorization"), timeout))
+            if mode[-1] == "403":
+                raise ac.urllib.error.HTTPError(req.full_url, 403, "rate limited", {}, None)
+            return Answer(answers[mode[-1]])
+        ac.urllib.request.urlopen, saved = urlopen, ac.urllib.request.urlopen
+        try:
+            mode.append("ok")
+            self.assertEqual(ac.bound_author(sha, "12", "h" * 40), ("12", "bmbouter", None))
+            mode.append("403")
+            self.assertEqual(ac.bound_author(sha, "12", None), ("12", None, "GitHub API: HTTPError"))
+            mode.append("nouser")
+            self.assertEqual(ac.bound_author(sha, "12", None), ("12", None, "GitHub API: odd answer (KeyError)"))
+            mode.append("notalist")
+            self.assertEqual(ac.bound_author(sha, None, None), (None, None, "GitHub API: not a list of pulls"))
+        finally:
+            ac.urllib.request.urlopen = saved
+        self.assertEqual(seen[0], (f"https://api.github.com/repos/pulp/pulp-service/commits/{sha}/pulls", None, 20))
 
 
 if __name__ == "__main__":

@@ -41,6 +41,22 @@ For each commit in the range (merges skipped):
   MISSING no "Approved by" line, or only short ids, and no review line.
   BAD     every named id failed one of the checks above; the reason is printed.
 
+  SELF-REVIEW  a record, not a finding: printed after an OK line when the event
+          the commit lands on (its direct yes, or its review line) is signed by
+          one of SELF_REVIEW_KEYS and the PR's author on GitHub is
+          SELF_REVIEW_LOGIN (an author approving their own PR). An EXEMPT
+          commit (a digest only squash, say) is checked too: any 64 hex id in
+          its body that is a validly signed event from SELF_REVIEW_KEYS.
+          Format: "SELF-REVIEW <REVIEW_REPO> #<N> <sha7> review <event id>:
+          <subject>". The PR and its author come from GitHub's public API with
+          no token (the repo is public), from the commit itself
+          (commits/<sha>/pulls): exactly one PR merged as this commit, the PR
+          the commit names, and for a review line the PR's head is the
+          reviewed head. The record is dropped only when that binding holds
+          and the author is someone else; in every other case (no PR,
+          network, rate limit, a mismatch, SELF_REVIEW_LOGIN unset) the line
+          is printed with the reason and "listed fail closed".
+
 MODE=warn always exits 0 (the first week). MODE=block exits 1 on any
 MISSING or BAD. Exit 2 means the check itself could not run (relay, git).
 
@@ -60,6 +76,10 @@ Configuration, all from the environment:
   SCOPE_PATHS        comma separated pathspecs; when set, only commits that
                      touch one of these paths are checked (the Auditor scopes
                      a busy product repo down to the agent definitions).
+  SELF_REVIEW_KEYS   comma separated hex pubkeys whose approvals are recorded
+                     as SELF-REVIEW when the PR author is SELF_REVIEW_LOGIN
+                     (unset: no SELF-REVIEW lines)
+  SELF_REVIEW_LOGIN  GitHub login of the author those keys belong to
   CLOCK_SLACK        seconds a yes may postdate its commit (default 300)
   BUZZ               path to the buzz CLI (default: buzz); it needs
                      BUZZ_RELAY_URL and BUZZ_PRIVATE_KEY for an identity that
@@ -72,6 +92,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.request
 
 # ---- BIP-340 Schnorr verification (reference algorithm, stdlib only) ----
 P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
@@ -159,6 +180,8 @@ EXEMPT = [g.strip() for g in os.environ.get("EXEMPT_PATHS", DEFAULT_EXEMPT).spli
 SLACK = int(os.environ.get("CLOCK_SLACK", "300"))
 BUZZ = os.environ.get("BUZZ", "buzz")
 REVIEW_REPO = os.environ.get("REVIEW_REPO", "pulp/pulp-service").strip()
+SELF_KEYS = _keys("SELF_REVIEW_KEYS")
+SELF_LOGIN = os.environ.get("SELF_REVIEW_LOGIN", "").strip().lower()
 SCOPE_PATHS = [p.strip() for p in os.environ.get("SCOPE_PATHS", "").split(",") if p.strip()]
 
 HEX64 = re.compile(r"\b[0-9a-f]{64}\b")
@@ -306,6 +329,81 @@ def check_review_line(event_id, sha, pr, commit_time):
     return None
 
 
+def commit_pulls(sha):
+    """(pulls, None): the PRs GitHub's public API ties to commit sha of REVIEW_REPO, or (None, why)."""
+    req = urllib.request.Request(f"https://api.github.com/repos/{REVIEW_REPO}/commits/{sha}/pulls",
+                                 headers={"Accept": "application/vnd.github+json", "User-Agent": "approval-check"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            pulls = json.load(r)
+        if not isinstance(pulls, list):
+            return None, "GitHub API: not a list of pulls"
+        return pulls, None
+    except Exception as e:  # network, HTTP error (403 rate limit), odd JSON: all fail closed
+        return None, f"GitHub API: {type(e).__name__}"
+
+
+def bound_author(sha, named, head):
+    """(pr, login, None) when GitHub ties squash commit sha to exactly one PR, that PR is the one the commit
+    names (named, when it names one) and its head is the reviewed head (head, for a review line); else
+    (pr or None, None, why). Only a bound PR's author is trusted."""
+    pulls, why = commit_pulls(sha)
+    if pulls is None:
+        return named, None, why
+    try:
+        merged = [p for p in pulls if p.get("merge_commit_sha") == sha]
+        if len(merged) != 1:
+            return named, None, f"GitHub ties {len(merged)} merged PRs to the commit"
+        pr = merged[0]
+        number, login = str(pr["number"]), pr["user"]["login"]
+        if named is not None and number != named:
+            return named, None, f"the commit names #{named} but GitHub merged it as #{number}"
+        if head is not None and pr["head"]["sha"] != head:
+            return number, None, f"#{number} head {pr['head']['sha'][:7]} is not the reviewed head {head[:7]}"
+        if not login:
+            return number, None, "no author in the API answer"
+        return number, login, None
+    except (KeyError, TypeError, AttributeError) as e:
+        return named, None, f"GitHub API: odd answer ({type(e).__name__})"
+
+
+def self_review(sha, subject, event_id):
+    """The SELF-REVIEW line when event_id, the approval commit sha lands on, is a self review, else None.
+    The record is dropped only when GitHub binds the commit to a PR whose author is someone else."""
+    if not SELF_KEYS:
+        return None
+    ev, _ = fetch_thread(event_id)
+    if ev is None or ev["pubkey"].lower() not in SELF_KEYS or event_valid(ev):
+        return None
+    named = PR_SUBJECT.search(subject)
+    first = ev["content"].splitlines()[0].strip() if ev["content"] else ""
+    reviewed = re.fullmatch(r"review: " + re.escape(REVIEW_REPO) + r"#(\d+) ([0-9a-f]{40}) approve", first)
+    named = named.group(1) if named else reviewed.group(1) if reviewed else None
+    pr, login, why = bound_author(sha, named, reviewed.group(2) if reviewed else None)
+    line = f"SELF-REVIEW {REVIEW_REPO} #{pr or '?'} {sha[:7]} review {event_id}: {subject}"
+    if login is None:
+        return f"{line} (author not bound: {why}; listed fail closed)"
+    if not SELF_LOGIN:
+        return f"{line} (SELF_REVIEW_LOGIN unset; listed fail closed)"
+    return line if login.lower() == SELF_LOGIN else None
+
+
+def exempt_self_reviews(sha, subject):
+    """An EXEMPT commit never reads its approvals, so a digest only squash on a self review would print no
+    record: return the SELF-REVIEW line for the first 64 hex id in its body that is one, else None."""
+    if not SELF_KEYS:
+        return None
+    body = git("show", "-s", "--format=%B", sha).lower()
+    for i in sorted(set(HEX64.findall(body))):
+        line = self_review(sha, subject, i)
+        if line:
+            return line
+    return None
+
+
+LANDED = {}  # sha -> the full event id an OK commit lands on
+
+
 def check_commit(sha):
     subject = git("show", "-s", "--format=%s", sha).strip()
     why = exempt(sha)
@@ -325,12 +423,14 @@ def check_commit(sha):
     for i in ids:
         why = check_yes(i, commit_time)
         if why is None:
+            LANDED[sha] = i
             return "OK", f"yes {i[:8]}", subject
         reasons.append(f"{i[:8]}: {why}")
     named = PR_SUBJECT.search(subject)
     for i in review_ids:
         why = check_review_line(i, sha, named.group(1) if named else None, commit_time)
         if why is None:
+            LANDED[sha] = i
             return "OK", f"review {i[:8]}", subject
         reasons.append(f"review {i[:8]}: {why}")
     return "BAD", "; ".join(reasons), subject
@@ -359,12 +459,17 @@ def main(argv):
     else:
         print(__doc__)
         sys.exit(2)
-    failed = 0
+    failed = selfs = 0
     for sha in shas:
         status, why, subject = check_commit(sha)
         failed += status in ("MISSING", "BAD")
         print(f"{status:7} {sha[:7]} {subject[:60]} ({why})")
-    print(f"approval-check: {len(shas)} commits, {failed} without a valid yes, mode {MODE}")
+        line = (self_review(sha, subject, LANDED[sha]) if status == "OK"
+                else exempt_self_reviews(sha, subject) if status == "EXEMPT" else None)
+        if line:
+            selfs += 1
+            print(line)
+    print(f"approval-check: {len(shas)} commits, {failed} without a valid yes, {selfs} self reviewed, mode {MODE}")
     sys.exit(1 if failed and MODE == "block" else 0)
 
 
