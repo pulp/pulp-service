@@ -222,33 +222,52 @@ class StateClone(unittest.TestCase):
     PR = {"number": 7, "head": SHA}
 
     def setUp(self):
-        import subprocess
         import tempfile
-        self.sp = subprocess
         self.work = os.path.join(tempfile.mkdtemp(), "clone")
-        self.logged, self.cmds, self.envs, self.fail_fetches = [], [], [], 0
+        self.logged, self.cmds, self.envs, self.fail_fetches, self.hang_fetches = [], [], [], 0, 0
+        self.stderr = None
+        self.killed = []
         for x in [mock.patch.object(m, "WORK", self.work), mock.patch.object(m, "token", return_value=self.TOKEN),
-                  mock.patch.object(m, "log", side_effect=lambda *a: self.logged.append(" ".join(map(str, a))))]:
+                  mock.patch.object(m, "log", side_effect=lambda *a: self.logged.append(" ".join(map(str, a)))),
+                  mock.patch.object(m.subprocess, "Popen", side_effect=self.popen),
+                  mock.patch.object(m.os, "killpg", side_effect=lambda pid, sig: self.killed.append((pid, sig)))]:
             x.start()
             self.addCleanup(x.stop)
 
-    def fake_run(self, cmd, **kw):
+    def popen(self, cmd, **kw):
+        test = self
         self.cmds.append(cmd)
         self.envs.append(kw.get("env") or {})
-        if cmd[1] == "init":
-            os.makedirs(os.path.join(self.work, "objects"))
-        elif "fetch" in cmd and self.fail_fetches:
-            self.fail_fetches -= 1
-            raise self.sp.CalledProcessError(128, cmd, "", "fatal: Unable to create '%s/shallow.lock': File exists. "
-                                             "remote https://x-access-token:%s@github.com/x said Authorization: Bearer %s"
-                                             % (self.work, self.TOKEN, self.TOKEN))
-        out = {"rev-parse": SHA + "\n", "merge-base": "b" * 40 + "\n",
-               "diff": ":100644 100644 " + "1" * 40 + " " + "2" * 40 + " M\0.buzz/a.md\0"}
-        return self.sp.CompletedProcess(cmd, 0, next((v for k, v in out.items() if k in cmd), ""), "")
+        self.assertTrue(kw.get("start_new_session"), "git must run in its own process group")
+
+        class P:
+            pid = 4242
+            returncode = 0
+
+            def communicate(p, timeout=None):
+                if p.done is not None:
+                    return p.done
+                if cmd[1] == "init":
+                    os.makedirs(os.path.join(test.work, "objects"))
+                elif "fetch" in cmd and test.hang_fetches:
+                    test.hang_fetches -= 1
+                    p.done = ("", "")
+                    raise m.subprocess.TimeoutExpired(cmd, timeout)
+                elif "fetch" in cmd and test.fail_fetches:
+                    test.fail_fetches -= 1
+                    p.returncode = 128
+                    return "", test.stderr or (
+                        "fatal: Unable to create '%s/shallow.lock': File exists. remote https://x-access-token:%s@"
+                        "github.com/x said Authorization: Bearer %s" % (test.work, test.TOKEN, test.TOKEN))
+                out = {"rev-parse": SHA + "\n", "merge-base": "b" * 40 + "\n",
+                       "diff": ":100644 100644 " + "1" * 40 + " " + "2" * 40 + " M\0.buzz/a.md\0"}
+                return next((v for k, v in out.items() if k in cmd), ""), ""
+        p = P()
+        p.done = None
+        return p
 
     def read(self):
-        with mock.patch.object(m.subprocess, "run", side_effect=self.fake_run):
-            return m.changed_files(self.PR)
+        return m.changed_files(self.PR)
 
     def fetches(self):
         return [c for c in self.cmds if "fetch" in c]
@@ -259,9 +278,11 @@ class StateClone(unittest.TestCase):
         self.assertNotIn(self.TOKEN, " ".join(" ".join(c) for c in self.cmds))
         self.assertIn("https://github.com/pulp/pulp-service.git", self.fetches()[0])
         env = self.envs[-1]
+        conf = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
         self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
-        self.assertEqual(env["GIT_CONFIG_KEY_0"], "http.https://github.com/.extraheader")
-        self.assertTrue(env["GIT_CONFIG_VALUE_0"].startswith("Authorization: Basic "))
+        self.assertTrue(conf["http.https://github.com/.extraheader"].startswith("Authorization: Basic "))
+        self.assertIn("http.lowSpeedLimit", conf)
+        self.assertIn("http.lowSpeedTime", conf)
         self.assertEqual(self.logged, [])
 
     def test_a_failed_read_wipes_the_clone_and_retries_once(self):
@@ -291,10 +312,8 @@ class StateClone(unittest.TestCase):
         self.fail_fetches = 2
         out = io.StringIO()
         pr = dict(self.PR, author="bmbouter", base="main", head_repo="pulp/pulp-service", draft=False)
-        with mock.patch.object(m, "api_paths", return_value=[".buzz/a.md"]), \
-             mock.patch.object(m, "log", side_effect=lambda *a: self.logged.append(" ".join(map(str, a)))), \
-             mock.patch("sys.stdout", out):
-            self.assertIsNone(self.read_one(pr))
+        with mock.patch.object(m, "api_paths", return_value=[".buzz/a.md"]), mock.patch("sys.stdout", out):
+            self.assertIsNone(m.decide_one(pr, ORG, [CH], {}, None, True, None))
         text = "\n".join(self.logged) + out.getvalue()
         self.assertEqual(len(self.logged), 2)
         self.assertIn("could not read its files (GitFailed", self.logged[1])
@@ -303,18 +322,35 @@ class StateClone(unittest.TestCase):
         self.assertNotIn(m.base64.b64encode(f"x-access-token:{self.TOKEN}".encode()).decode(), text)
         self.assertIn("https://***@github.com", text)
 
-    def read_one(self, pr):
-        with mock.patch.object(m.subprocess, "run", side_effect=self.fake_run):
-            return m.decide_one(pr, ORG, [CH], {}, None, True, None)
+    def test_a_token_at_the_truncation_cut_is_masked(self):
+        basic = m.base64.b64encode(f"x-access-token:{self.TOKEN}".encode()).decode()
+        for secret in (self.TOKEN, basic):
+            for shift in range(1, len(secret)):
+                # The cut keeps the last GIT_STDERR_MAX characters; place the secret so it straddles that cut.
+                tail = "x" * (m.GIT_STDERR_MAX - shift)
+                self.stderr, self.fail_fetches, self.cmds = "fatal: " + secret + tail, 1, []
+                os.makedirs(os.path.join(self.work, "objects"), exist_ok=True)
+                with self.assertRaises(m.GitFailed) as e:
+                    m.run_git("fetch", "x")
+                msg = str(e.exception)
+                for k in range(8, len(secret) + 1):
+                    self.assertNotIn(secret[-k:], msg, f"a {k} character suffix leaked at shift {shift}")
 
-    def test_a_hung_git_is_a_failure_too(self):
-        def hang(cmd, **kw):
-            if "fetch" in cmd:
-                raise self.sp.TimeoutExpired(cmd, kw.get("timeout"))
-            return self.fake_run(cmd, **kw)
-        with mock.patch.object(m.subprocess, "run", side_effect=hang), self.assertRaises(m.GitFailed) as e:
-            m.changed_files(self.PR)
+    def test_a_hung_git_is_killed_by_group_and_retried_once(self):
+        self.hang_fetches = 1
+        self.assertEqual([f["path"] for f in self.read()], [".buzz/a.md"])
+        self.assertEqual(len(self.fetches()), 2, "the hung read was not wiped and retried once")
+        self.assertEqual(self.killed, [(4242, m.signal.SIGKILL)])
+        self.assertEqual(len(self.logged), 1)
+        self.assertIn("timed out", self.logged[0])
+
+    def test_a_hung_git_twice_is_a_failure_without_a_third_try(self):
+        self.hang_fetches = 3
+        with self.assertRaises(m.GitFailed) as e:
+            self.read()
         self.assertIn("timed out", str(e.exception))
+        self.assertEqual(len(self.fetches()), 2)
+        self.assertEqual(len(self.killed), 2)
 
     def test_redact(self):
         b = m.base64.b64encode(b"x-access-token:tok123").decode()

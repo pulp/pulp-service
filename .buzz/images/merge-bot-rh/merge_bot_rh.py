@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -448,10 +449,14 @@ def git_env(tok):
     """The header is sent up front. A token in the URL is not: git offers it only after a 401, which a public
     repository never sends, so the old fetches ran anonymously and under GitHub's anonymous limits."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    # A stalled transfer ends by itself: git-remote-https is a grandchild the timeout below cannot always reach.
+    conf = [("http.lowSpeedLimit", "1000"), ("http.lowSpeedTime", "60")]
     if tok:
         basic = base64.b64encode(f"x-access-token:{tok}".encode()).decode()
-        env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
-                    "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}"})
+        conf.append(("http.https://github.com/.extraheader", f"Authorization: Basic {basic}"))
+    env["GIT_CONFIG_COUNT"] = str(len(conf))
+    for i, (k, v) in enumerate(conf):
+        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = k, v
     return env
 
 
@@ -462,15 +467,24 @@ class GitFailed(Exception):
 def run_git(*args, cwd=True):
     tok = token()
     cmd = ["git", "-C", WORK, *args] if cwd else ["git", *args]
+    # Its own process group, so a timeout kills git and every helper it started, not only the direct child.
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=git_env(tok),
+                         start_new_session=True)
     try:
-        return subprocess.run(cmd, check=True, capture_output=True, text=True, env=git_env(tok),
-                              timeout=GIT_TIMEOUT_S).stdout
-    except subprocess.CalledProcessError as e:
-        err = " | ".join(line for line in (e.stderr or "").strip().splitlines() if line.strip())
-        err = err if len(err) <= GIT_STDERR_MAX else "..." + err[-GIT_STDERR_MAX:]
-        raise GitFailed(redact(f"`{' '.join(cmd)}` exited {e.returncode}: {err}", tok)) from None
+        out, err = p.communicate(timeout=GIT_TIMEOUT_S)
     except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.communicate()
         raise GitFailed(redact(f"`{' '.join(cmd)}` timed out after {GIT_TIMEOUT_S} s", tok)) from None
+    if p.returncode != 0:
+        # Redact the whole stderr first, then cut it, so a token straddling the cut is never left half masked.
+        err = redact(" | ".join(line for line in (err or "").strip().splitlines() if line.strip()), tok)
+        err = err if len(err) <= GIT_STDERR_MAX else "..." + err[-GIT_STDERR_MAX:]
+        raise GitFailed(redact(f"`{' '.join(cmd)}` exited {p.returncode}: {err}", tok))
+    return out
 
 
 def git(*args):
