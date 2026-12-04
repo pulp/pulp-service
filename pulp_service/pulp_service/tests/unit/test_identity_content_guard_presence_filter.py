@@ -1,8 +1,9 @@
 """
-Unit tests for the patched ``HeaderContentGuard`` jq handling (patch 0086).
+Unit tests for the overridden ``HeaderContentGuard`` jq handling.
 
 pulpcore 3.124.0 (CVE-2026-123084) only evaluates dotted-path jq filters unless the insecure
-setting is enabled. Patch 0086 adds two further kinds of filter that stay safe to evaluate:
+setting is enabled. ``pulp_service.app.header_content_guard_overrides`` adds two further
+kinds of filter that stay safe to evaluate:
 
 * constant string literals (``'""'``, ``'"identity-present"'``), evaluated without jq at all;
 * filters accepted by the service's restricted jq policy
