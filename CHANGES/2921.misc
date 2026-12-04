@@ -1,0 +1,1 @@
+Switch the pulp-content readiness and liveness probes in deploy/clowdapp.yaml from HTTP GET checks on /api/pulp-content/default/ to TCP socket checks on port 8000 so database slowness no longer triggers pod restarts.
