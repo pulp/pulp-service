@@ -25,6 +25,10 @@ them.
   it on the org chart.
 - **Merging** is a squash pinned to the reviewed head sha. When it does not merge, it says why in one comment per head
   and decision. Rate limits are waited out per call.
+- **Its clone heals itself:** it reads modes and renames from a blobless clone in `/state`. When git fails there, it logs
+  the command and git's stderr (the token masked), wipes the clone, makes it again and retries once; a second failure
+  waits for the next pass. The token reaches git as a header through the environment, never in a URL, so it is not
+  written into the clone's config and git does not fall back to anonymous fetches.
 - **Deploy:** the Deployment pins the image by registry digest before it runs (a test checks this).
 
 Copied from bmbouter/cluster `images/merge-bot` (signature check, review line format, forbidden file shapes), with a
