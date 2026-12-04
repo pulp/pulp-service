@@ -552,14 +552,14 @@ objects:
             inheritEnv: True
         readinessProbe:
           tcpSocket:
-            port: 8000
+            port: web
           initialDelaySeconds: 60
           periodSeconds: 10
           timeoutSeconds: 2
           failureThreshold: 3
         livenessProbe:
           tcpSocket:
-            port: 8000
+            port: web
           initialDelaySeconds: 60
           periodSeconds: 30
           timeoutSeconds: 2
