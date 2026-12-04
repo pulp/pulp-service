@@ -1,8 +1,8 @@
 diff --git a/pulpcore/app/models/publication.py b/pulpcore/app/models/publication.py
-index 736e93f..6351bae 100644
+index 736e93f..d97d6ba 100644
 --- a/pulpcore/app/models/publication.py
 +++ b/pulpcore/app/models/publication.py
-@@ -43,6 +43,19 @@ else:
+@@ -43,6 +43,50 @@ else:
      # Match a dotted identifier path.
      # e.g.: "tenant.auth.token"
      json_path_re = re.compile(r"(?:\.\w+)+", flags=re.ASCII)
@@ -19,35 +19,78 @@ index 736e93f..6351bae 100644
 +    if value is not None and CONSTANT_STRING_JQ_FILTER_RE.fullmatch(value):
 +        return value[1:-1]
 +    return None
++
++
++def evaluate_policy_jq_filter(source, header_json):
++    """
++    Evaluate a non-dotted ``jq_filter`` under the service's restricted jq policy.
++
++    The policy lives in ``pulp_service.app.jq_filter_policy`` so its tokenizer, parser and
++    tests are reviewable as ordinary source instead of build-time patch content. It validates
++    the filter against a small grammar before handing it to jq, which keeps the filters that
++    are already deployed working without enabling
++    ``ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT``.
++
++    Returns a ``(status, value)`` pair where status is ``"value"``, ``"denied"`` when jq could
++    not evaluate the filter against this header, or ``"rejected"`` when the filter is outside
++    the allowed grammar. A missing policy module is treated as rejected so guards fail closed.
++    """
++    try:
++        from pulp_service.app.jq_filter_policy import (
++            PolicyEvaluationError,
++            PolicyError,
++            evaluate_policy_filter,
++        )
++    except Exception:  # pragma: no cover - the module ships with the service
++        return "rejected", None
++
++    try:
++        return "value", evaluate_policy_filter(source, header_json)
++    except PolicyEvaluationError:
++        return "denied", None
++    except PolicyError:
++        return "rejected", None
  
  
  class PublicationQuerySet(models.QuerySet):
-@@ -584,6 +597,8 @@ class HeaderContentGuard(ContentGuard, AutoAddObjPermsMixin):
+@@ -584,6 +628,16 @@ class HeaderContentGuard(ContentGuard, AutoAddObjPermsMixin):
                  elif json_path_re.fullmatch(self.jq_filter):
                      path = self.jq_filter.lstrip(".").split(".")
                      header_value = reduce(lambda x, y: x[y], path, header_json)
 +                elif (constant_value := constant_string_jq_filter_value(self.jq_filter)) is not None:
 +                    header_value = constant_value
++                elif (policy_status := evaluate_policy_jq_filter(self.jq_filter, header_json))[0] != "rejected":
++                    if policy_status[0] == "denied":
++                        _logger.debug(
++                            "Access not allowed - jq filter could not be evaluated. Guard %s.",
++                            self.name,
++                        )
++                        raise PermissionError(_("Access denied."))
++                    header_value = policy_status[1]
                  else:
                      _logger.warning(
                          "Using 'jq_filter' is only allowed with simple paths on this installation."
 diff --git a/pulpcore/app/serializers/publication.py b/pulpcore/app/serializers/publication.py
-index be82412..85a35c4 100644
+index be82412..bf8aff6 100644
 --- a/pulpcore/app/serializers/publication.py
 +++ b/pulpcore/app/serializers/publication.py
-@@ -7,6 +7,7 @@ from drf_spectacular.utils import extend_schema_field
+@@ -7,6 +7,10 @@ from drf_spectacular.utils import extend_schema_field
  from rest_framework import serializers
  
  from pulpcore.app import models
-+from pulpcore.app.models.publication import constant_string_jq_filter_value
++from pulpcore.app.models.publication import (
++    constant_string_jq_filter_value,
++    evaluate_policy_jq_filter,
++)
  from pulpcore.app.role_util import get_groups_with_perms, get_users_with_perms
  from pulpcore.app.serializers import (
      BaseURLField,
-@@ -175,6 +176,7 @@ class HeaderContentGuardSerializer(ContentGuardSerializer, GetOrCreateSerializer
+@@ -175,6 +179,8 @@ class HeaderContentGuardSerializer(ContentGuardSerializer, GetOrCreateSerializer
      def validate_jq_filter(self, value):
          if (
              value is not None
 +            and constant_string_jq_filter_value(value) is None
++            and evaluate_policy_jq_filter(value, {})[0] == "rejected"
              and not settings.ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT
          ):  # noqa
              RegexValidator(r"(?:\.\w+)+", re.ASCII)(value)
