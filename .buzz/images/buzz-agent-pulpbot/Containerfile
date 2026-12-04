@@ -9,11 +9,14 @@
 # sumo-search, GLITCHTIP_TOKEN, TBR_*, the Pulp netrc, GITLAB_TOKEN, GH_TOKEN, the Atlassian token and JIRA_USERNAME) mount from
 # the agent secret. Built by pulp-service CI to ghcr.io/pulp/buzz-agent-pulpbot.
 #
-# v0.2.5 carries the /run/agent-session memory mount (pulp-service #1592); the base
-# entrypoint empties it at start. dm-watch, oc-login, aws-creds and gabi-query keep per
-# requester DM tokens there (mode 600), so a secret never lands on the persistent state
-# volume the transcripts sidecar mounts. Bump the tag and digest below deliberately.
-FROM ghcr.io/pulp/buzz-agent-base:v0.2.5@sha256:8d3f0a38e1c29293827d28f3ed584d8e032bf524f75bc3defe8bc8820b6cfe98
+# v0.2.6 is the heartbeat-gate fix: buzz-acp grows --heartbeat-gate, so
+# agent-entrypoint's promise_gate can make PulpBot's heartbeats real (its buzz-acp
+# started with heartbeat=0 on v0.2.5 because PulpBot has no heartbeat.md; that is why
+# its tick never ran). dm-watch, oc-login, aws-creds and gabi-query keep per requester
+# DM tokens in /run/agent-session (mode 600, #1592), so a secret never lands on the
+# persistent state volume the transcripts sidecar mounts. Bump the tag and digest below
+# deliberately.
+FROM ghcr.io/pulp/buzz-agent-base:v0.2.6@sha256:bca4578044321036ecb8083f710a1f45937a5e5f9a902e63eeafb6d755fac46c
 USER root
 
 # Pinned tool versions and tarball checksums. The base image itself is pinned by digest
