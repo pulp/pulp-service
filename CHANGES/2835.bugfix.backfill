@@ -1,0 +1,1 @@
+Fixed the Snowpipe backfill driver treating the dataverse bucket value ("<bucket>/<key prefix>") as a single bucket name, which failed every window with InvalidBucketName.
