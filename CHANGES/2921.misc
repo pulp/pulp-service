@@ -1,1 +1,6 @@
-Switch the pulp-content readiness and liveness probes in deploy/clowdapp.yaml from HTTP GET checks on /api/pulp-content/default/ to TCP socket checks on port 8000 so database slowness no longer triggers pod restarts.
+Add a lightweight GET /healthz endpoint to the content app (following the Clowder
+convention) and switch the pulp-content probes in deploy/clowdapp.yaml: readiness
+now uses httpGet /healthz on the named ``web`` port, and liveness uses tcpSocket on
+the same port. The previous probes hit the database-backed
+/api/pulp-content/default/ handler, so database slowness timed out the liveness
+probe and restarted pods. The new probes do not depend on the database.

@@ -551,7 +551,8 @@ objects:
               - "/usr/bin/wait_on_postgres.py && /usr/bin/wait_on_database_migrations.sh"
             inheritEnv: True
         readinessProbe:
-          tcpSocket:
+          httpGet:
+            path: /healthz
             port: web
           initialDelaySeconds: 60
           periodSeconds: 10
