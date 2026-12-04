@@ -450,7 +450,10 @@ def git_env(tok):
     repository never sends, so the old fetches ran anonymously and under GitHub's anonymous limits."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     # A stalled transfer ends by itself: git-remote-https is a grandchild the timeout below cannot always reach.
-    conf = [("http.lowSpeedLimit", "1000"), ("http.lowSpeedTime", "60")]
+    conf = [("http.lowSpeedLimit", "1000"), ("http.lowSpeedTime", "60"),
+            # gc runs inside the fetch that triggers it, never detached in its own session where it would still be
+            # repacking the clone while the next fetch writes to it.
+            ("gc.autoDetach", "false"), ("maintenance.autoDetach", "false")]
     if tok:
         basic = base64.b64encode(f"x-access-token:{tok}".encode()).decode()
         conf.append(("http.https://github.com/.extraheader", f"Authorization: Basic {basic}"))
@@ -462,6 +465,10 @@ def git_env(tok):
 
 class GitFailed(Exception):
     """A git command failed; its message is the command and its stderr, already redacted."""
+
+
+class GitTimedOut(GitFailed):
+    """A git command ran past GIT_TIMEOUT_S: the network or GitHub, not the clone."""
 
 
 def run_git(*args, cwd=True):
@@ -478,7 +485,7 @@ def run_git(*args, cwd=True):
         except ProcessLookupError:
             pass
         p.communicate()
-        raise GitFailed(redact(f"`{' '.join(cmd)}` timed out after {GIT_TIMEOUT_S} s", tok)) from None
+        raise GitTimedOut(redact(f"`{' '.join(cmd)}` timed out after {GIT_TIMEOUT_S} s", tok)) from None
     if p.returncode != 0:
         # Redact the whole stderr first, then cut it, so a token straddling the cut is never left half masked.
         err = redact(" | ".join(line for line in (err or "").strip().splitlines() if line.strip()), tok)
@@ -507,9 +514,13 @@ def _read_files(pr):
 def changed_files(pr):
     """The pull request's files from the state clone. A git failure there may be the clone itself (a stale lock, a
     broken pack, a bad config left by an earlier pass), which no later pass would fix, so it is logged, the clone is
-    wiped and made again, and the read is tried once more. A second failure goes to the caller, for the next pass."""
+    wiped and made again, and the read is tried once more. A second failure goes to the caller, for the next pass.
+    A timeout is the network, not the clone: wiping would only make the next fetch a full one, so it goes straight to
+    the caller and the next pass tries again with the clone as it is."""
     try:
         return _read_files(pr)
+    except GitTimedOut:
+        raise
     except GitFailed as e:
         log(f"#{pr['number']}: git failed: {e}; wiping {WORK} and cloning again")
     shutil.rmtree(WORK, ignore_errors=True)
@@ -531,6 +542,25 @@ def review_events(channels):
 
 # ---------- The pass ----------
 
+# What the last pass did, so a quiet bot is visibly alive: one line when that changes, else every HEARTBEAT_S.
+HEARTBEAT_S = int(os.environ.get("HEARTBEAT_S", "1800"))
+_tally = {}
+_last = {"summary": None, "at": 0.0}
+
+
+def count(outcome):
+    _tally[outcome] = _tally.get(outcome, 0) + 1
+
+
+def pass_summary(n_open, seconds, now=None):
+    """Logs `pass: ...` when the counts differ from the last pass's, or HEARTBEAT_S after the last such line."""
+    now = time.time() if now is None else now
+    summary = f"{n_open} open, " + ", ".join(f"{k} {_tally.get(k, 0)}" for k in
+                                             ("mine", "waiting", "merged", "refused", "unread", "errors"))
+    if summary != _last["summary"] or now - _last["at"] >= HEARTBEAT_S:
+        log(f"pass: {summary} ({seconds:.0f} s)")
+        _last.update(summary=summary, at=now)
+
 def one_pass(only=None, act=True):
     roster = yaml.safe_load(raw_file(ROSTER_PATH)) or {}
     org = with_login_roles(load_org(raw_file(roster.get("org_chart", ".buzz/config/org-chart.yaml"))), roster.get("login_roles"))
@@ -539,11 +569,16 @@ def one_pass(only=None, act=True):
     # Only branches in the repository itself (a fork's branch is not the bot's business), and drafts wait silently.
     prs = [p for p in open_prs() if (only is None or p["number"] == only) and p["head_repo"] == REPO and not p["draft"]]
     events = None
+    _tally.clear()
+    started = time.time()
     for pr in prs:
         try:
             events = decide_one(pr, org, channels, types, events, act, only)
         except (urllib.error.URLError, OSError, ValueError, RuntimeError) as e:
+            count("errors")
             log(f"#{pr['number']}: {e.__class__.__name__}: {e}; next pass")
+    if act and only is None:
+        pass_summary(len(prs), time.time() - started)
 
 
 def api_paths(pr):
@@ -564,9 +599,11 @@ def decide_one(pr, org, channels, types, events, act, only):
         if only is not None:
             print(json.dumps({"number": pr["number"], "mine": False}))
         return events
+    count("mine")
     try:
         files = changed_files(pr)
     except (GitFailed, RuntimeError) as e:
+        count("unread")
         log(f"#{pr['number']}: could not read its files ({e.__class__.__name__}: {e}); next pass")
         return events
     if not all(on_buzz_path(p) for f in files for p in filter(None, (f["path"], f.get("old_path")))):
@@ -579,12 +616,15 @@ def decide_one(pr, org, channels, types, events, act, only):
         print(json.dumps({"number": pr["number"], **d}, indent=1))
         return events
     if not d["merge"]:
+        count("waiting")
         comment_once(pr["number"], pr["head"], "not merged: " + "; ".join(d["why"]))
         return events
     try:
         merge(pr, d)
+        count("merged")
         log(f"#{pr['number']}: merged at {pr['head']} ({', '.join(d['types'])})")
     except urllib.error.HTTPError as e:
+        count("refused")
         comment_once(pr["number"], pr["head"], f"merge refused by GitHub (HTTP {e.code})")
     return events
 

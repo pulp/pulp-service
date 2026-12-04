@@ -29,6 +29,11 @@ them.
   the command and git's stderr (the token masked), wipes the clone, makes it again and retries once; a second failure
   waits for the next pass. The token reaches git as a header through the environment, never in a URL, so it is not
   written into the clone's config and git does not fall back to anonymous fetches.
+  A timeout (`GIT_TIMEOUT_S`, 300 s) is the network, not the clone: it is logged and left for the next pass, with no
+  wipe. git's own gc runs inside the fetch, never detached beside the next one.
+- **It says it is alive:** after a pass it logs `pass: <open> open, mine, waiting, merged, refused, unread, errors`
+  when the counts differ from the last pass, and otherwise every `HEARTBEAT_S` (1800 s). A quiet log with no such
+  line for longer than that means the loop is stuck.
 - **Deploy:** the Deployment pins the image by registry digest before it runs (a test checks this).
 
 Copied from bmbouter/cluster `images/merge-bot` (signature check, review line format, forbidden file shapes), with a

@@ -336,26 +336,77 @@ class StateClone(unittest.TestCase):
                 for k in range(8, len(secret) + 1):
                     self.assertNotIn(secret[-k:], msg, f"a {k} character suffix leaked at shift {shift}")
 
-    def test_a_hung_git_is_killed_by_group_and_retried_once(self):
-        self.hang_fetches = 1
-        self.assertEqual([f["path"] for f in self.read()], [".buzz/a.md"])
-        self.assertEqual(len(self.fetches()), 2, "the hung read was not wiped and retried once")
-        self.assertEqual(self.killed, [(4242, m.signal.SIGKILL)])
-        self.assertEqual(len(self.logged), 1)
-        self.assertIn("timed out", self.logged[0])
-
-    def test_a_hung_git_twice_is_a_failure_without_a_third_try(self):
+    def test_a_hung_git_is_killed_by_group_and_left_for_the_next_pass_without_a_wipe(self):
+        os.makedirs(os.path.join(self.work, "objects"))
+        keep = os.path.join(self.work, "objects", "pack-keep")
+        open(keep, "w").close()
         self.hang_fetches = 3
-        with self.assertRaises(m.GitFailed) as e:
+        with self.assertRaises(m.GitTimedOut) as e:
             self.read()
         self.assertIn("timed out", str(e.exception))
-        self.assertEqual(len(self.fetches()), 2)
-        self.assertEqual(len(self.killed), 2)
+        self.assertEqual(len(self.fetches()), 1, "a timeout must not be retried in the same pass")
+        self.assertEqual(self.killed, [(4242, m.signal.SIGKILL)])
+        self.assertTrue(os.path.exists(keep), "a timeout must not wipe the clone")
+        self.assertEqual(self.logged, [])
+
+    def test_a_timeout_is_logged_once_by_the_caller(self):
+        self.hang_fetches = 1
+        pr = dict(self.PR, author="bmbouter", base="main", head_repo="pulp/pulp-service", draft=False)
+        with mock.patch.object(m, "api_paths", return_value=[".buzz/a.md"]):
+            self.assertIsNone(m.decide_one(pr, ORG, [CH], {}, None, True, None))
+        self.assertEqual(len(self.logged), 1)
+        self.assertIn("could not read its files (GitTimedOut", self.logged[0])
+        self.assertNotIn("wiping", self.logged[0])
+
+    def test_gc_never_runs_detached(self):
+        env = m.git_env("t")
+        conf = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
+        self.assertEqual(conf["gc.autoDetach"], "false")
+        self.assertEqual(conf["maintenance.autoDetach"], "false")
 
     def test_redact(self):
         b = m.base64.b64encode(b"x-access-token:tok123").decode()
         self.assertEqual(m.redact(f"tok123 https://u:p@github.com Authorization: Basic {b}", "tok123"),
                          "*** https://***@github.com Authorization: Basic ***")
+
+
+class PassSummary(unittest.TestCase):
+    """A quiet bot says it is alive: one line when a pass differs from the last, else one every HEARTBEAT_S."""
+
+    def setUp(self):
+        self.logged = []
+        for x in [mock.patch.object(m, "log", side_effect=lambda *a: self.logged.append(" ".join(map(str, a)))),
+                  mock.patch.dict(m._last, {"summary": None, "at": 0.0})]:
+            x.start()
+            self.addCleanup(x.stop)
+        m._tally.clear()
+        self.addCleanup(m._tally.clear)
+
+    def test_same_pass_logs_once_then_on_change_and_on_heartbeat(self):
+        for _ in range(6):
+            m.count("mine")
+            m.count("waiting")
+        m.pass_summary(40, 3.2, now=1000)
+        m.pass_summary(40, 3.1, now=1070)
+        self.assertEqual(len(self.logged), 1)
+        self.assertIn("pass: 40 open, mine 6, waiting 6, merged 0, refused 0, unread 0, errors 0", self.logged[0])
+        m.count("merged")
+        m.pass_summary(40, 3.0, now=1140)
+        self.assertEqual(len(self.logged), 2)
+        m.pass_summary(40, 3.0, now=1140 + m.HEARTBEAT_S)
+        self.assertEqual(len(self.logged), 3)
+
+    def test_a_pass_counts_what_it_did(self):
+        def one(pr, *a):
+            m.count("mine")
+            m.count("waiting" if pr["number"] % 2 else "merged")
+        with mock.patch.object(m, "raw_file", side_effect=lambda p: repo_file(p)), \
+             mock.patch.object(m, "open_prs", return_value=[{"number": n, "head_repo": m.REPO, "draft": False}
+                                                            for n in (1, 2, 3)]), \
+             mock.patch.object(m, "decide_one", side_effect=one):
+            m.one_pass()
+        self.assertEqual(len(self.logged), 1)
+        self.assertIn("pass: 3 open, mine 3, waiting 2, merged 1,", self.logged[0])
 
 
 class _Resp:
