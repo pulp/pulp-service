@@ -565,8 +565,9 @@ Stage mirrors this with `crcs02ue1` + `pulps01ue1` (dedicated stage worker clust
   - CPU: 250m request, 500m limit
   - Memory: 256Mi request, 512Mi limit
 - **Health Checks**:
-  - Readiness: GET `/api/pulp-content/default/` (delay: 60s, period: 60s)
-  - Liveness: GET `/api/pulp-content/default/` (delay: 60s, period: 120s)
+  - `/healthz`: DB-independent handler on the content app, returns 200 from any serving worker
+  - Readiness: GET `/healthz` on the `web` port (delay: 60s, period: 10s, timeout: 2s, failureThreshold: 3)
+  - Liveness: TCP connect to the `web` port (delay: 60s, period: 30s, timeout: 2s, failureThreshold: 5)
 - **Auto-scaling**:
   - Min replicas: 2 (configurable via `PULP_CONTENT_MIN_REPLICA_COUNT`)
   - Max replicas: 10 (configurable via `PULP_CONTENT_MAX_REPLICA_COUNT`)
