@@ -8,4 +8,3 @@ The owner is a role in .buzz/config/org-chart.yaml. cos-rh's and Brian's Claude'
 
 - owner: cos-rh | done when: every RH agent's liveness is served by its transcripts sidecar tick port and promise-watcher-rh's freshness pass reads a liveness output for cos-rh, PulpBot and auditor-rh | link: ab32a1ee-7b21-4187-a556-de579d1c6a7a/b44872be043b29f25835b3c9cbb646b282a135f8220ced4b377bae4e362014da
 - owner: cos-rh | done when: PulpBot's gabi-query reaches GABI on the new prod host, with the fixed image deployed and a live PASS row in the bench thread | link: ab32a1ee-7b21-4187-a556-de579d1c6a7a/fc5325a373a53c45c8496f7c87eb39f6afbbf3b99ab0eb1bcec46acd185d9d8b
-- owner: cos-rh | done when: PR triage b449619f is complete: bonfire reruns and sprig-rh builds on 1762/1764/1765 judged and reported, then re-asked for review | link: ab32a1ee-7b21-4187-a556-de579d1c6a7a/b449619f88a81addbbd45603fa36f7123acb75528b9d897658998a5b5d49ac52
