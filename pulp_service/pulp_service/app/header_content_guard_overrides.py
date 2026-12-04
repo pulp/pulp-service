@@ -112,6 +112,16 @@ def permit(self, request):
     """
     header_content = request.headers.get(self.header_name)
     if not header_content:
+        # Distinguish "you must authenticate" from "you are not allowed". A missing
+        # ``x-rh-identity`` header means the caller has not identified itself, so raise
+        # AuthenticationError: pulpcore.content.handler turns that into 401 with a
+        # ``WWW-Authenticate: Basic`` challenge, and clients retry with credentials. Any other
+        # guard header (for example ``X-Pulp-VPN-Verified``) carries no credential, so its
+        # absence is an ordinary authorization denial and stays a 403.
+        #
+        # This reproduces patch 0078, which edits this same method. The override replaces the
+        # method wholesale, so 0078's publication.py hunk no longer has any effect and the
+        # behaviour has to live here. If 0078's semantics change, update this block too.
         if self.header_name.casefold() == "x-rh-identity":
             _logger.info("Authentication required. Header %s not found.", self.header_name)
             raise AuthenticationError(_("Authentication required."))
