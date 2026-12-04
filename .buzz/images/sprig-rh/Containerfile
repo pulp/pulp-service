@@ -5,7 +5,7 @@
 # Bump BUZZ_REV and the patches together, deliberately.
 # heartbeat-gate.patch: --heartbeat-gate and --metrics-addr, so agent-base's
 # promise-check can gate each heartbeat. Drop it once upstream carries the feature.
-FROM docker.io/library/rust:1.95-alpine3.22@sha256:064dfc925d68d1a63f4fd2871bd7dc6e6ea56692989a487185855d62885d90aa AS builder
+FROM docker.io/library/rust:1.100-alpine3.22@sha256:419cec9d3164c20ff947f01dc63ac3f0c826d8dadb04946099353b05526ebfb5 AS builder
 ARG BUZZ_REV=16eb0b6685a9ea5cd06275aed172903dac69f225
 RUN apk add --no-cache build-base cmake git musl-dev openssl-dev openssl-libs-static perl pkgconf protoc
 WORKDIR /build
