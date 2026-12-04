@@ -348,3 +348,47 @@ def test_snowpipe_key_without_prefix_has_no_leading_slash():
         bf.snowpipe_key("maven", hour, "backfill", "/")
         == "maven/pulp_content_maven_20260915T120000Z_backfill.parquet"
     )
+
+
+def test_parse_bucket_uri_splits_the_dataverse_value():
+    # the dataverse secret holds "<bucket>/<key prefix>" (see the CronJob s3:// URIs)
+    assert bf.parse_bucket_uri("dataverse-prod-snowpipe/source-prod-pulp", "data") == (
+        "dataverse-prod-snowpipe",
+        "source-prod-pulp/data",
+    )
+    assert bf.parse_bucket_uri(
+        "/dataverse-prod-snowpipe/source-prod-pulp/", "/data/"
+    ) == (
+        "dataverse-prod-snowpipe",
+        "source-prod-pulp/data",
+    )
+    # a plain bucket name keeps working, with and without a prefix
+    assert bf.parse_bucket_uri("pulp-prod-dataverse-s3") == (
+        "pulp-prod-dataverse-s3",
+        "",
+    )
+    assert bf.parse_bucket_uri("bucket", "data") == ("bucket", "data")
+    assert bf.parse_bucket_uri("bucket/") == ("bucket", "")
+
+
+def test_config_uses_the_split_bucket_and_prefix():
+    cfg = bf.Config(
+        {
+            **_env(),
+            "S3_BUCKET_NAME": "dataverse-prod-snowpipe/source-prod-pulp",
+            "S3_BUCKET_PREFIX": "data",
+        }
+    )
+    assert (cfg.bucket, cfg.prefix) == (
+        "dataverse-prod-snowpipe",
+        "source-prod-pulp/data",
+    )
+    hour = bf.parse_hour("2026-11-20T07:00:00Z")
+    assert (
+        bf.snowpipe_key("rpm", hour, "backfill", cfg.prefix)
+        == "source-prod-pulp/data/pulp_content_rpm_20261120T070000Z_backfill.parquet"
+    )
+    assert (
+        bf.snowpipe_key("maven", hour, "backfill", cfg.prefix)
+        == "source-prod-pulp/data/maven/pulp_content_maven_20261120T070000Z_backfill.parquet"
+    )

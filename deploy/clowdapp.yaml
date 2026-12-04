@@ -2269,6 +2269,19 @@ objects:
           return hour.strftime("%Y%m%dT%H0000Z")
 
 
+      def parse_bucket_uri(value, prefix=""):
+          """Split the configured bucket value into (bucket, key prefix).
+
+          The dataverse secret stores the bucket and the key prefix in one value
+          (``dataverse-prod-snowpipe/source-prod-pulp``), exactly as the production CronJobs
+          rely on when they build ``s3://<bucket>/<prefix>/<file>``: ``upload-parquet`` takes
+          the first segment as the bucket. boto3 needs the same split.
+          """
+          bucket, _, base = value.strip("/").partition("/")
+          parts = [part for part in (base.strip("/"), prefix.strip("/")) if part]
+          return bucket, "/".join(parts)
+
+
       def snowpipe_key(content_type, hour, suffix, prefix):
           """Object key for the Snowpipe bucket, matching the CronJob layout plus the suffix."""
           label = timestamp_label(hour)
@@ -2373,10 +2386,11 @@ objects:
               self.workers = int(env.get("BACKFILL_WORKERS", "3"))
               self.dry_run = env.get("BACKFILL_DRY_RUN", "false").lower() == "true"
               self.region = env.get("AWS_REGION", "us-east-1")
-              self.bucket = env["S3_BUCKET_NAME"].strip("/")
-              self.prefix = env.get("S3_BUCKET_PREFIX", "data")
+              self.bucket, self.prefix = parse_bucket_uri(
+                  env["S3_BUCKET_NAME"], env.get("S3_BUCKET_PREFIX", "data")
+              )
               self.keys = (env["S3_ACCESS_KEY_ID"], env["S3_SECRET_ACCESS_KEY"])
-              self.backup_bucket = env["BACKUP_S3_BUCKET_NAME"]
+              self.backup_bucket = parse_bucket_uri(env["BACKUP_S3_BUCKET_NAME"])[0]
               self.backup_keys = (
                   env["BACKUP_S3_ACCESS_KEY_ID"],
                   env["BACKUP_S3_SECRET_ACCESS_KEY"],

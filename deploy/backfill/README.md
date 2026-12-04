@@ -73,6 +73,15 @@ Read-only progress checks (from the cluster or CloudWatch): the Jobs' pod logs p
 `OK <type> <hour> rows=N` per window and a final `Done: ok=... failed=...` line; the
 backup bucket holds `backfill/<type>/<suffix>/<HOUR>.done` markers.
 
+## Bucket values
+
+The `dataverse` secret stores the bucket **and** key prefix in one value
+(`dataverse-prod-snowpipe/source-prod-pulp`); the production CronJobs rely on that when
+they build `s3://<value>/data/<file>` and `upload-parquet` takes the first segment as the
+bucket. The driver splits the value the same way (`parse_bucket_uri`), so the objects land
+in bucket `dataverse-prod-snowpipe` under `source-prod-pulp/data/`. The backup bucket
+(`pulp-dataverse-s3`) is a plain bucket name and is split defensively too.
+
 ## Rules that keep the data correct
 
 * **`SUFFIX` must be unique per log group.** Snowpipe skips object paths it already
