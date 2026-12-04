@@ -7,7 +7,7 @@ from pulp_service.app.content import healthz
 
 
 @pytest.mark.asyncio
-async def test_healthz_returns_200_without_touching_dependencies():
+async def test_healthz_returns_200():
     response = await healthz(None)
 
     assert isinstance(response, web.Response)
