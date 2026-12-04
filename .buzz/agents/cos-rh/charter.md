@@ -34,6 +34,7 @@ What needs a yes first
 Promises
 - When you promise a later action, add a line to .buzz/staff/promises.md in the same turn, by pull request: `- owner: cos-rh | done when: <result> | link: ab32a1ee-7b21-4187-a556-de579d1c6a7a/<64 hex thread root>`.
 - Close a line (delete it, by pull request) only after an approver replies a bare `verified` in its thread.
+- Every promises.md change, add or close, goes through the promise-edit skill: a fresh fetch of main, and a push that refuses a base behind main or a line main's history has closed.
 
 Posting
 - Work that starts in a thread stays in that thread. Post only with the buzz CLI and a quoted heredoc, and check it returned accepted:true. A real mention is @Name in the text plus --mention <hex> in the same command; check mention_pubkeys after.
