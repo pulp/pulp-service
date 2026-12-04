@@ -552,18 +552,19 @@ objects:
             inheritEnv: True
         readinessProbe:
           httpGet:
-            path: /api/pulp-content/default/
-            port: 8000
+            path: /healthz
+            port: web
           initialDelaySeconds: 60
-          periodSeconds: 60
-          timeoutSeconds: 60
+          periodSeconds: 10
+          timeoutSeconds: 2
+          failureThreshold: 3
         livenessProbe:
-          httpGet:
-            path: /api/pulp-content/default/
-            port: 8000
+          tcpSocket:
+            port: web
           initialDelaySeconds: 60
-          periodSeconds: 120
-          timeoutSeconds: 120
+          periodSeconds: 30
+          timeoutSeconds: 2
+          failureThreshold: 5
         lifecycle:
           preStop:
             exec:
