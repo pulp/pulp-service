@@ -1162,12 +1162,59 @@ def buzz(*args):
     return json.loads(p.stdout or "null", strict=False)
 
 
+_BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+
+
+def _bech32_polymod(values):
+    gen = (0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)
+    chk = 1
+    for v in values:
+        top = chk >> 25
+        chk = (chk & 0x1FFFFFF) << 5 ^ v
+        for i in range(5):
+            chk ^= gen[i] if (top >> i) & 1 else 0
+    return chk
+
+
+def _nsec_bytes(s):
+    """The 32 key bytes of a bech32 nsec, checksum checked; ValueError on anything else."""
+    s = s.lower()
+    if not s.startswith("nsec1") or any(c not in _BECH32 for c in s[5:]):
+        raise ValueError("not an nsec")
+    data = [_BECH32.index(c) for c in s[5:]]
+    hrp = [ord(c) >> 5 for c in "nsec"] + [0] + [ord(c) & 31 for c in "nsec"]
+    if len(data) < 7 or _bech32_polymod(hrp + data) != 1:
+        raise ValueError("bad nsec checksum")
+    acc = bits = 0
+    out = bytearray()
+    for v in data[:-6]:
+        acc = (acc << 5) | v
+        bits += 5
+        if bits >= 8:
+            bits -= 8
+            out.append((acc >> bits) & 255)
+    return bytes(out)
+
+
+def secret_key(raw):
+    """The secret key as an int from the key file's text: 64 hex or a bech32 nsec (the Vault secret holds an nsec,
+    as buzz-acp and the buzz CLI accept). A bad key is a SystemExit whose message never contains the value: the
+    old int(raw, 16) put the whole nsec into the crash traceback, and so into the pod log, on every restart."""
+    try:
+        key = _nsec_bytes(raw) if raw.lower().startswith("nsec1") else bytes.fromhex(raw)
+        sk = int.from_bytes(key, "big")
+        if len(key) != 32 or not 0 < sk < _N:
+            raise ValueError
+    except ValueError:
+        raise SystemExit(f"promise-watcher-rh: {NSEC_FILE} holds no valid key (64 hex or an nsec)") from None
+    return sk
+
+
 def my_pubkey():
     """The watcher's own pubkey, from its key (never printed)."""
     with open(NSEC_FILE) as f:
         raw = f.read().strip()
-    sk = int(raw, 16)
-    return _mul(_G, sk)[0].to_bytes(32, "big").hex()
+    return _mul(_G, secret_key(raw))[0].to_bytes(32, "big").hex()
 
 
 def people_dropped(lines, org, warn=False):
