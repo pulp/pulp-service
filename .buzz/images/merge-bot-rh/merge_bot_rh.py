@@ -18,11 +18,13 @@ with a GitHub layer instead of Gitea, and without the inspector, rotations, pins
   merge-bot-rh once     one pass, then exit
   merge-bot-rh check N  decide pull request N and print the decision, change nothing
 """
+import base64
 import fnmatch
 import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -421,23 +423,83 @@ def merge(pr, d):
 
 
 # ---------- git (for modes and renames, which the files API does not give) ----------
+#
+# The state clone is a bare, blobless partial clone in WORK. The token never goes into a URL or a git argument: a URL
+# with the token in it becomes the promisor remote's name in WORK/config (on disk, and one new section per token), and
+# arguments show in the process list. It goes to git through the environment (GIT_CONFIG_COUNT), read fresh from the
+# mounted secret on every call, so a rotated token is used at once, also by git's own lazy fetches of missing blobs.
+
+GIT_URL = f"https://github.com/{REPO}.git"
+GIT_TIMEOUT_S = int(os.environ.get("GIT_TIMEOUT_S", "300"))
+GIT_STDERR_MAX = 1500  # the tail of stderr, where git puts the fatal line
+
+
+def redact(text, secret=None):
+    """Text safe to log: the token (when given) and anything shaped like a credential are masked."""
+    text = text or ""
+    if secret:
+        text = text.replace(secret, "***")
+        text = text.replace(base64.b64encode(f"x-access-token:{secret}".encode()).decode(), "***")
+    text = re.sub(r"(?i)(authorization:\s*\w+\s+)\S+", r"\1***", text)
+    return re.sub(r"(https?://)[^/@\s]+@", r"\1***@", text)
+
+
+def git_env(tok):
+    """The header is sent up front. A token in the URL is not: git offers it only after a 401, which a public
+    repository never sends, so the old fetches ran anonymously and under GitHub's anonymous limits."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    if tok:
+        basic = base64.b64encode(f"x-access-token:{tok}".encode()).decode()
+        env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                    "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}"})
+    return env
+
+
+class GitFailed(Exception):
+    """A git command failed; its message is the command and its stderr, already redacted."""
+
+
+def run_git(*args, cwd=True):
+    tok = token()
+    cmd = ["git", "-C", WORK, *args] if cwd else ["git", *args]
+    try:
+        return subprocess.run(cmd, check=True, capture_output=True, text=True, env=git_env(tok),
+                              timeout=GIT_TIMEOUT_S).stdout
+    except subprocess.CalledProcessError as e:
+        err = " | ".join(line for line in (e.stderr or "").strip().splitlines() if line.strip())
+        err = err if len(err) <= GIT_STDERR_MAX else "..." + err[-GIT_STDERR_MAX:]
+        raise GitFailed(redact(f"`{' '.join(cmd)}` exited {e.returncode}: {err}", tok)) from None
+    except subprocess.TimeoutExpired:
+        raise GitFailed(redact(f"`{' '.join(cmd)}` timed out after {GIT_TIMEOUT_S} s", tok)) from None
+
 
 def git(*args):
-    return subprocess.run(["git", "-C", WORK, *args], check=True, capture_output=True, text=True).stdout
+    return run_git(*args)
+
+
+def _read_files(pr):
+    if not os.path.isdir(os.path.join(WORK, "objects")):
+        os.makedirs(WORK, exist_ok=True)
+        run_git("init", "--bare", "-q", WORK, cwd=False)
+    n = pr["number"]
+    run_git("fetch", "-q", "--filter=blob:none", GIT_URL,
+            f"+refs/heads/{BASE}:refs/remotes/main", f"+refs/pull/{n}/head:refs/pr/{n}")
+    if git("rev-parse", f"refs/pr/{n}").strip() != pr["head"]:
+        raise RuntimeError("the head moved while fetching")
+    base = git("merge-base", "refs/remotes/main", f"refs/pr/{n}").strip()
+    return parse_raw(git("diff", "--raw", "-z", "-M", "--no-abbrev", base, f"refs/pr/{n}"))
 
 
 def changed_files(pr):
-    if not os.path.isdir(os.path.join(WORK, "objects")):
-        os.makedirs(WORK, exist_ok=True)
-        subprocess.run(["git", "init", "--bare", "-q", WORK], check=True)
-    url = f"https://x-access-token:{token()}@github.com/{REPO}.git"
-    subprocess.run(["git", "-C", WORK, "fetch", "-q", "--filter=blob:none", url,
-                    f"+refs/heads/{BASE}:refs/remotes/main", f"+refs/pull/{pr['number']}/head:refs/pr/{pr['number']}"],
-                   check=True, capture_output=True)
-    if git("rev-parse", f"refs/pr/{pr['number']}").strip() != pr["head"]:
-        raise RuntimeError("the head moved while fetching")
-    base = git("merge-base", "refs/remotes/main", f"refs/pr/{pr['number']}").strip()
-    return parse_raw(git("diff", "--raw", "-z", "-M", "--no-abbrev", base, f"refs/pr/{pr['number']}"))
+    """The pull request's files from the state clone. A git failure there may be the clone itself (a stale lock, a
+    broken pack, a bad config left by an earlier pass), which no later pass would fix, so it is logged, the clone is
+    wiped and made again, and the read is tried once more. A second failure goes to the caller, for the next pass."""
+    try:
+        return _read_files(pr)
+    except GitFailed as e:
+        log(f"#{pr['number']}: git failed: {e}; wiping {WORK} and cloning again")
+    shutil.rmtree(WORK, ignore_errors=True)
+    return _read_files(pr)
 
 
 # ---------- Buzz ----------
@@ -490,8 +552,8 @@ def decide_one(pr, org, channels, types, events, act, only):
         return events
     try:
         files = changed_files(pr)
-    except (subprocess.CalledProcessError, RuntimeError) as e:
-        log(f"#{pr['number']}: could not read its files ({e.__class__.__name__}); next pass")
+    except (GitFailed, RuntimeError) as e:
+        log(f"#{pr['number']}: could not read its files ({e.__class__.__name__}: {e}); next pass")
         return events
     if not all(on_buzz_path(p) for f in files for p in filter(None, (f["path"], f.get("old_path")))):
         return events

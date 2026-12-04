@@ -215,6 +215,113 @@ class RawDiff(unittest.TestCase):
         self.assertEqual(got[2]["old_path"], ".buzz/old")
 
 
+class StateClone(unittest.TestCase):
+    """The state clone heals itself: a git failure is logged with its stderr (never the token), the clone is wiped and
+    made again, and the read is tried once more, only once."""
+    TOKEN = "ghp_" + "S3cretTokenValue" * 2
+    PR = {"number": 7, "head": SHA}
+
+    def setUp(self):
+        import subprocess
+        import tempfile
+        self.sp = subprocess
+        self.work = os.path.join(tempfile.mkdtemp(), "clone")
+        self.logged, self.cmds, self.envs, self.fail_fetches = [], [], [], 0
+        for x in [mock.patch.object(m, "WORK", self.work), mock.patch.object(m, "token", return_value=self.TOKEN),
+                  mock.patch.object(m, "log", side_effect=lambda *a: self.logged.append(" ".join(map(str, a))))]:
+            x.start()
+            self.addCleanup(x.stop)
+
+    def fake_run(self, cmd, **kw):
+        self.cmds.append(cmd)
+        self.envs.append(kw.get("env") or {})
+        if cmd[1] == "init":
+            os.makedirs(os.path.join(self.work, "objects"))
+        elif "fetch" in cmd and self.fail_fetches:
+            self.fail_fetches -= 1
+            raise self.sp.CalledProcessError(128, cmd, "", "fatal: Unable to create '%s/shallow.lock': File exists. "
+                                             "remote https://x-access-token:%s@github.com/x said Authorization: Bearer %s"
+                                             % (self.work, self.TOKEN, self.TOKEN))
+        out = {"rev-parse": SHA + "\n", "merge-base": "b" * 40 + "\n",
+               "diff": ":100644 100644 " + "1" * 40 + " " + "2" * 40 + " M\0.buzz/a.md\0"}
+        return self.sp.CompletedProcess(cmd, 0, next((v for k, v in out.items() if k in cmd), ""), "")
+
+    def read(self):
+        with mock.patch.object(m.subprocess, "run", side_effect=self.fake_run):
+            return m.changed_files(self.PR)
+
+    def fetches(self):
+        return [c for c in self.cmds if "fetch" in c]
+
+    def test_a_healthy_clone_reads_once_and_keeps_the_token_out_of_urls_and_arguments(self):
+        self.assertEqual([f["path"] for f in self.read()], [".buzz/a.md"])
+        self.assertEqual(len(self.fetches()), 1)
+        self.assertNotIn(self.TOKEN, " ".join(" ".join(c) for c in self.cmds))
+        self.assertIn("https://github.com/pulp/pulp-service.git", self.fetches()[0])
+        env = self.envs[-1]
+        self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
+        self.assertEqual(env["GIT_CONFIG_KEY_0"], "http.https://github.com/.extraheader")
+        self.assertTrue(env["GIT_CONFIG_VALUE_0"].startswith("Authorization: Basic "))
+        self.assertEqual(self.logged, [])
+
+    def test_a_failed_read_wipes_the_clone_and_retries_once(self):
+        os.makedirs(os.path.join(self.work, "objects"))
+        stale = os.path.join(self.work, "shallow.lock")
+        open(stale, "w").close()
+        self.fail_fetches = 1
+        self.assertEqual([f["path"] for f in self.read()], [".buzz/a.md"])
+        self.assertFalse(os.path.exists(stale), "the clone was not wiped")
+        self.assertEqual(len(self.fetches()), 2)
+        self.assertEqual(sum(1 for c in self.cmds if c[1] == "init"), 1, "the clone was not made again")
+        self.assertEqual(len(self.logged), 1)
+        self.assertIn("shallow.lock': File exists", self.logged[0])
+        self.assertIn("git -C", self.logged[0])
+        self.assertIn("wiping", self.logged[0])
+
+    def test_a_second_failure_goes_to_the_next_pass_without_a_third_try(self):
+        self.fail_fetches = 5
+        with self.assertRaises(m.GitFailed) as e:
+            self.read()
+        self.assertEqual(len(self.fetches()), 2)
+        self.assertEqual(self.fail_fetches, 3)
+        self.assertIn("File exists", str(e.exception))
+        self.assertNotIn(self.TOKEN, str(e.exception))
+
+    def test_the_token_never_reaches_the_log(self):
+        self.fail_fetches = 2
+        out = io.StringIO()
+        pr = dict(self.PR, author="bmbouter", base="main", head_repo="pulp/pulp-service", draft=False)
+        with mock.patch.object(m, "api_paths", return_value=[".buzz/a.md"]), \
+             mock.patch.object(m, "log", side_effect=lambda *a: self.logged.append(" ".join(map(str, a)))), \
+             mock.patch("sys.stdout", out):
+            self.assertIsNone(self.read_one(pr))
+        text = "\n".join(self.logged) + out.getvalue()
+        self.assertEqual(len(self.logged), 2)
+        self.assertIn("could not read its files (GitFailed", self.logged[1])
+        self.assertIn("File exists", self.logged[1])
+        self.assertNotIn(self.TOKEN, text)
+        self.assertNotIn(m.base64.b64encode(f"x-access-token:{self.TOKEN}".encode()).decode(), text)
+        self.assertIn("https://***@github.com", text)
+
+    def read_one(self, pr):
+        with mock.patch.object(m.subprocess, "run", side_effect=self.fake_run):
+            return m.decide_one(pr, ORG, [CH], {}, None, True, None)
+
+    def test_a_hung_git_is_a_failure_too(self):
+        def hang(cmd, **kw):
+            if "fetch" in cmd:
+                raise self.sp.TimeoutExpired(cmd, kw.get("timeout"))
+            return self.fake_run(cmd, **kw)
+        with mock.patch.object(m.subprocess, "run", side_effect=hang), self.assertRaises(m.GitFailed) as e:
+            m.changed_files(self.PR)
+        self.assertIn("timed out", str(e.exception))
+
+    def test_redact(self):
+        b = m.base64.b64encode(b"x-access-token:tok123").decode()
+        self.assertEqual(m.redact(f"tok123 https://u:p@github.com Authorization: Basic {b}", "tok123"),
+                         "*** https://***@github.com Authorization: Basic ***")
+
+
 class _Resp:
     def __init__(self, data, headers=None):
         self.data, self.headers = data, headers or {}
