@@ -39,6 +39,29 @@ func TestRecordsToJSONFeedsHTMLReport(t *testing.T) {
 	}
 }
 
+func TestTrafficQueryExcludesConsoleNoise(t *testing.T) {
+	// 301 responses on console.redhat.com come from requests redirected through
+	// another proxy, and 4xx responses are client errors from the same proxy
+	// path, so neither must contribute to the report. The query is remote SPL
+	// with no local evaluator, so the filter is verified stage by stage: exactly
+	// one stage may mention statuscode and it must be this negation in full,
+	// which also rejects a bypass such as "or true".
+	const want = `| where !(reqhost matches "*console*redhat.com" and (num(statuscode) = 301 or (num(statuscode) >= 400 and num(statuscode) < 500)))`
+	found := 0
+	for i, stage := range strings.Split(trafficQuery, "\n") {
+		if !strings.Contains(stage, "statuscode") {
+			continue
+		}
+		found++
+		if stage != want {
+			t.Errorf("unexpected statuscode stage at line %d: %s", i+1, stage)
+		}
+	}
+	if found != 1 {
+		t.Fatalf("want exactly one statuscode filter stage, found %d:\n%s", found, trafficQuery)
+	}
+}
+
 func TestPromptDataTruncatesButKeepsTotals(t *testing.T) {
 	rows := make([]map[string]string, trafficPromptRows+5)
 	for i := range rows {

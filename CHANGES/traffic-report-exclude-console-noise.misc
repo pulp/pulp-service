@@ -1,0 +1,1 @@
+The Akamai traffic report agent (agent-akamai-report) no longer counts 301 or 4xx responses on console.redhat.com: the 301s are redirects for requests arriving through another proxy and the 4xx responses are its client errors, so both distorted the console totals.

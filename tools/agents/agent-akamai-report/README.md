@@ -63,7 +63,7 @@ podman run --env-file .env agent-akamai-report
 
 ## What It Does
 
-1. Queries Sumo Logic for Akamai access logs from the last 7 days (see `trafficQuery` in `traffic.go`)
+1. Queries Sumo Logic for Akamai access logs from the last 7 days (see `trafficQuery` in `traffic.go`); 301 and 4xx responses on `console.redhat.com` are excluded because they are proxy redirects and client errors, not package traffic
 2. Aggregates traffic by `reqhost`, `base_path` (first three path segments) and `path_type`, sorted by request count (all groups; the LLM receives the top 100 plus overall totals)
 3. Saves the results to `traffic.json` in the output directory (keys `reqHost`, `base_path`, `path_type`, `count`, unchanged from the Splunk-based reports, plus `warnings` when Sumo Logic returned any)
 4. Generates an interactive HTML report with sorting, filtering, and dark mode
