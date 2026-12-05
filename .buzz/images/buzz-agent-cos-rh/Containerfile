@@ -15,7 +15,7 @@
 # (patches/agent-base-heartbeat.diff), tzdata, the mcp.json fix (no /dev/fd) and
 # the empty-channels fix, so cos-rh's heartbeat arms. Bump the tag and digest
 # below deliberately (same rule as the base).
-FROM ghcr.io/pulp/buzz-agent-base:v0.2.6@sha256:bca4578044321036ecb8083f710a1f45937a5e5f9a902e63eeafb6d755fac46c
+FROM ghcr.io/pulp/buzz-agent-base:v0.2.7@sha256:df6aaf130e349dc196b3375b8336a684c61f25d11f21591bcd513e5109800631
 USER root
 # Tools onto PATH; config into /opt/agent. Root owned so the running agent (an
 # arbitrary OpenShift UID in group 0) cannot rewrite its own approver list.
