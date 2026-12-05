@@ -33,7 +33,7 @@ spec:
       terminationGracePeriodSeconds: 300
       containers:
       - name: agent
-        image: ghcr.io/pulp/buzz-agent-cos-rh@sha256:5159680b3ffcba25aecb8c2dc22df6f5107e6af94d6632d8ea3721ca76cc7cdb  # v0.2.0 (86017e64), registry digest
+        image: ghcr.io/pulp/buzz-agent-cos-rh@sha256:8dca7ccfe6e220a7b101fcefc94d8508fc82e1db8d1d73dfd9edb1de6dc8bbc7  # v0.2.1 (19b45f3f), registry digest
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
@@ -44,7 +44,7 @@ spec:
         - name: AGENT_SLUG
           value: cos-rh
         - name: AGENT_REVISION
-          value: v0.2.0
+          value: v0.2.1
         - name: AGENT_DEFINITION_REPO
           value: https://github.com/pulp/pulp-service.git
         - name: AGENT_DEFINITION_REF
