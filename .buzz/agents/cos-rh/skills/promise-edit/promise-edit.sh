@@ -31,10 +31,11 @@ start)
   echo "ok: $branch cut from origin/main $(git rev-parse --short origin/main)"
   ;;
 push)
-  branch="$1"; extra="${2:-}"
-  force=""
+  branch="$1"
+  force=""; allow_reopen=""
   for a in "$@"; do
     [ "$a" = "--force" ] && force="--force-with-lease"
+    [ "$a" = "--allow-reopen" ] && allow_reopen=1
   done
   git fetch origin main
   git checkout "$branch"
@@ -65,7 +66,7 @@ push)
     # SIGPIPEs git log and inverts the answer.
     hits="$(git log origin/main --format=%H -S"$line" -- "$FILE")"
     if [ -n "$hits" ]; then
-      if [ "$extra" = "--allow-reopen" ]; then
+      if [ "$allow_reopen" = 1 ]; then
         echo "note: re-adding a line from main's history (--allow-reopen): $line"
       else
         echo "REFUSED: this line existed on main before, likely a closed promise:" >&2
@@ -80,7 +81,7 @@ push)
   echo "ok: pushed $branch at $(git rev-parse --short HEAD), base $(git rev-parse --short origin/main)"
   ;;
 *)
-  echo "usage: promise-edit.sh start <branch> | push <branch> [--allow-reopen]" >&2
+  echo "usage: promise-edit.sh start <branch> | push <branch> [--allow-reopen] [--force]" >&2
   exit 1
   ;;
 esac
