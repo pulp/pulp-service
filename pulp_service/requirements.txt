@@ -10,7 +10,7 @@ requests
 kessel-sdk[auth]
 sentry-sdk
 app-common-python
-uvloop==0.21.0
+uvloop==0.23.0
 jsonschema
 memray
 pyinstrument
