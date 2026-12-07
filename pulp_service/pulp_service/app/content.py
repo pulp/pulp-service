@@ -165,3 +165,16 @@ app._middlewares = FrozenList(
         *app.middlewares,
     ]
 )
+
+
+async def healthz(_request):
+    """
+    Content app liveness/readiness endpoint (Clowder convention).
+
+    Returns 200 from a serving aiohttp worker without touching the database,
+    the cache, or object storage, so DB latency can never fail or slow it.
+    """
+    return web.Response(text="OK")
+
+
+app.add_routes([web.get("/healthz", healthz)])
