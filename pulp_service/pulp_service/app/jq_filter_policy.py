@@ -38,11 +38,12 @@ Grammar (``expr`` is the start symbol)::
     cmp     := term ( ( '==' | '!=' ) term )?
     term    := 'if' expr 'then' expr 'else' expr 'end'
              | '(' expr ')'
-             | '[' ( expr ( ',' expr )* )? ']'
-             | path
+             | '[' ( scalar ( ',' scalar )* )? ']'
+             | path | '.'
              | STRING | NUMBER | 'true' | 'false' | 'null'
              | 'tostring'
-    path    := '.' ( IDENT ( '.' IDENT )* )?
+    scalar  := path | STRING | NUMBER | 'true' | 'false' | 'null'
+    path    := SEGMENT+
 """
 
 import re
@@ -132,11 +133,25 @@ def evaluate_unrestricted_filter(source, header_json):
         raise PolicyEvaluationError(_("The filter could not be evaluated.")) from exc
 
 
-def is_allowed_filter(source):
-    """Return whether ``source`` is valid under this policy."""
+def is_allowed_filter(source, check_compiles=False):
+    """
+    Return whether ``source`` is valid under this policy.
+
+    Args:
+        source (str): the filter to check.
+        check_compiles (bool): also require jq to parse the filter. The grammar is stricter
+            than jq, but the two are not identical, so write-time validation compiles as well
+            and never stores a filter that would deny every request.
+    """
     try:
         validate_filter(source)
     except PolicyError:
+        return False
+    if not check_compiles:
+        return True
+    try:
+        jq.compile(f"{JQ_PRELUDE} {source}", args=JQ_ARGS)
+    except Exception:
         return False
     return True
 
@@ -188,9 +203,9 @@ def _tokenize(source):
             index += 2
             continue
 
-        if char in "[](),|.":
-            tokens.append((char, None))
-            index += 1
+        if char == "." or char in "[](),|":
+            token, index = _scan_punctuation(source, index)
+            tokens.append(token)
             continue
 
         if char == '"':
@@ -213,6 +228,22 @@ def _tokenize(source):
         raise PolicyError(_("Unexpected character %(char)r in jq filter.") % {"char": char})
 
     return tokens
+
+
+def _scan_punctuation(source, index):
+    """
+    Scan a path segment or a single punctuation character at ``index``.
+
+    A segment is emitted as one token together with its leading dot, so whitespace cannot split
+    ``.identity`` into ``.`` and ``identity``: ``. identity`` is a jq syntax error while
+    ``.identity`` is a path.
+    """
+    if source[index] == ".":
+        match = _IDENT_RE.match(source, index + 1)
+        if match:
+            return ("SEGMENT", match.group()), match.end()
+        return (".", None), index + 1
+    return (source[index], None), index + 1
 
 
 def _scan_string(source, index):
@@ -322,8 +353,10 @@ class _Parser:
             self._parenthesised()
         elif kind == "[":
             self._array()
-        elif kind == ".":
+        elif kind == "SEGMENT":
             self._path()
+        elif kind == ".":
+            self._advance()
         elif kind == "IDENT":
             self._literal_identifier(value)
         elif kind in ("STRING", "NUMBER"):
@@ -351,32 +384,36 @@ class _Parser:
         self._expect(")")
 
     def _array(self):
+        # Elements are restricted to scalars (a keyed path or a literal). Allowing a bare '.'
+        # or a nested array would let '[.,.,.]' chains multiply the output: 14 stages of
+        # '[.,.,.] | ... | tostring' already produce 28 MB from a 122-character filter, and a
+        # longer filter inside the length cap exhausts the content app's memory.
         self._advance()
         if self._peek()[0] != "]":
-            self._expression()
+            self._scalar()
             while self._peek()[0] == ",":
                 self._advance()
-                self._expression()
+                self._scalar()
         self._expect("]")
 
-    def _path(self):
-        self._expect(".")
+    def _scalar(self):
         kind, value = self._peek()
-        if kind != "IDENT":
-            # A bare '.' is the identity filter, which is allowed.
-            return
-        self._expect_path_segment(value)
-        while self._peek()[0] == ".":
+        if kind == "SEGMENT":
+            self._path()
+        elif kind in ("STRING", "NUMBER") or (kind == "IDENT" and value in LITERAL_IDENTIFIERS):
             self._advance()
-            kind, value = self._peek()
-            if kind != "IDENT":
-                raise PolicyError(_("Expected an object key after '.' in jq filter."))
-            self._expect_path_segment(value)
+        else:
+            raise PolicyError(_("Array elements must be object paths or literals in jq filters."))
+
+    def _path(self):
+        self._expect_path_segment(self._peek()[1])
+        while self._peek()[0] == "SEGMENT":
+            self._expect_path_segment(self._peek()[1])
 
     def _expect_path_segment(self, value):
         if value in KEYWORDS:
             raise PolicyError(_("Reserved word %(word)r cannot be used as an object key.") % {"word": value})
-        self._expect("IDENT")
+        self._expect("SEGMENT")
 
     def _expect_identifier(self, expected):
         kind, value = self._advance()

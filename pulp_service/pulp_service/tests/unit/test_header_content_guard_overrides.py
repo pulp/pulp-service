@@ -7,6 +7,7 @@ These assert the *installed* method, not the module function, so a change to
 
 import json
 from base64 import b64encode
+from unittest import mock
 from unittest.mock import MagicMock
 from uuid import uuid4
 
@@ -121,12 +122,20 @@ class TestPermitBehaviour:
             guard.permit(_request({"x-rh-identity": _b64(b"\xff\xfe\xfd")}))
 
     def test_deeply_nested_json_is_denied(self):
-        # json.loads raises RecursionError on extreme nesting; that must deny, not 500.
-        nested = ("[" * 400) + ("]" * 400)
+        # Inject the decoder failure: asserting only "denied" would also pass when the header
+        # happens to decode and a later TypeError denies, proving nothing about RecursionError.
         guard = _guard(jq_filter=".identity.org_id", header_value="12345")
 
-        with pytest.raises(PermissionError, match="Access denied"):
-            guard.permit(_request({"x-rh-identity": _b64(nested.encode())}))
+        with (
+            mock.patch(
+                "pulp_service.app.header_content_guard_overrides.json.loads",
+                side_effect=RecursionError("maximum recursion depth exceeded"),
+            ) as loads,
+            pytest.raises(PermissionError, match="Access denied"),
+        ):
+            guard.permit(_request({"x-rh-identity": _identity_header()}))
+
+        loads.assert_called_once()
 
 
 class TestInsecureSettingIsAnEscapeHatch:

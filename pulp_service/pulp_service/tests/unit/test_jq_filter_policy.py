@@ -15,11 +15,10 @@ import jq
 import pytest
 
 from pulp_service.app.jq_filter_policy import (
-    JQ_ARGS,
-    JQ_PRELUDE,
     PolicyError,
     PolicyEvaluationError,
     evaluate_policy_filter,
+    evaluate_unrestricted_filter,
     is_allowed_filter,
     validate_filter,
 )
@@ -68,7 +67,6 @@ ALLOWED_EXTRA_FILTERS = [
     '"a\tb"',
     "[.identity.org_id]",
     "[.identity.org_id, .identity.type]",
-    '[[.identity.org_id], [.identity.type]] == [["20463883"], ["User"]]',
     '.identity.org_id == "20463883"',
     '.identity.org_id != "20463883"',
     '.identity.org_id // "fallback"',
@@ -111,6 +109,14 @@ HOSTILE_FILTERS = [
     pytest.param('"a\\x41"', id="invalid-escape"),
     pytest.param('"\\u004"', id="short-unicode-escape"),
     pytest.param('"\\uZZZZ"', id="non-hex-unicode-escape"),
+    pytest.param("|".join(["[.,.,.]"] * 18) + " | tostring", id="amplification-18-stages"),
+    pytest.param("|".join(["[.,.]"] * 30) + " | tostring", id="amplification-30-stages"),
+    pytest.param("[.]", id="array-of-identity"),
+    pytest.param("[[.identity.org_id]]", id="nested-array"),
+    pytest.param("[.identity | .org_id]", id="pipe-inside-array"),
+    pytest.param("(. identity)", id="space-after-dot"),
+    pytest.param(".identity. org_id", id="space-after-inner-dot"),
+    pytest.param(". identity", id="space-before-key"),
     pytest.param("ascii", id="ascii"),
     pytest.param("length", id="length"),
     pytest.param("keys", id="keys"),
@@ -166,11 +172,11 @@ class TestCorpus:
 
 
 class TestEnvironmentShadowing:
-    def test_env_is_empty(self):
-        # The grammar already makes ``env`` unreachable; the prelude is defence in depth for
-        # any future widening of the language.
-        assert jq.compile(f"{JQ_PRELUDE} env", args=JQ_ARGS).input_value({}).first() == {}
-        assert jq.compile(f"{JQ_PRELUDE} $ENV", args=JQ_ARGS).input_value({}).first() == {}
+    def test_unrestricted_evaluator_shadows_env(self):
+        # Exercise the production evaluator, not a hand-built prelude, so the assertion still
+        # holds if evaluate_unrestricted_filter stops using JQ_PRELUDE.
+        assert evaluate_unrestricted_filter("env", {}) == {}
+        assert evaluate_unrestricted_filter("$ENV", {}) == {}
 
 
 class TestEvaluation:

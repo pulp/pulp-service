@@ -77,7 +77,15 @@ def _evaluate_filter(guard, header_decoded_content):
             # The deprecated setting is an operator escape hatch: validate_jq_filter() accepts
             # any filter while it is on, so evaluate any filter here too. Restricting this
             # path would deny requests the operator explicitly allowed.
-            return evaluate_unrestricted_filter(guard.jq_filter, header_json)
+            try:
+                return evaluate_unrestricted_filter(guard.jq_filter, header_json)
+            except PolicyEvaluationError as exc:
+                _logger.debug(
+                    "Access not allowed - jq filter could not be evaluated. Guard %s (%s).",
+                    guard.name,
+                    guard.pulp_id,
+                )
+                raise PermissionError(_("Access denied.")) from exc
 
         if JSON_PATH_RE.fullmatch(guard.jq_filter):
             return _resolve_dotted_path(guard.jq_filter, header_json)
@@ -171,7 +179,7 @@ def validate_jq_filter(self, value):  # noqa: ARG001 - bound as a serializer met
     """
     if (
         value is not None
-        and not is_allowed_filter(value)
+        and not is_allowed_filter(value, check_compiles=True)
         and not settings.ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT
     ):
         JQ_PATH_VALIDATOR(value)
