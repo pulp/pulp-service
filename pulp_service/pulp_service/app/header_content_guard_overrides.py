@@ -32,6 +32,7 @@ from pulp_service.app.jq_filter_policy import (
     PolicyError,
     PolicyEvaluationError,
     evaluate_policy_filter,
+    evaluate_unrestricted_filter,
     is_allowed_filter,
 )
 from pulp_service.exceptions import AuthenticationError
@@ -48,7 +49,7 @@ CONSTANT_STRING_JQ_FILTER_RE = re.compile(r'"[^"\\\x00-\x1f]*"')
 JSON_PATH_RE = re.compile(r"(?:\.\w+)+", flags=re.ASCII)
 
 # Upstream's serializer restriction, reused so a rejected filter reports the same error.
-JQ_PATH_VALIDATOR = RegexValidator(r"(?:\.\w+)+", re.ASCII)
+JQ_PATH_VALIDATOR = RegexValidator(r"(?:\.\w+)+", flags=re.ASCII)
 
 
 def constant_string_jq_filter_value(value):
@@ -63,10 +64,20 @@ def _resolve_dotted_path(source, header_json):
     return reduce(lambda node, key: node[key], path, header_json)
 
 
+def _insecure_jq_enabled():
+    return settings.ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT
+
+
 def _evaluate_filter(guard, header_decoded_content):
     """Apply ``guard.jq_filter`` to the decoded header, or fail closed."""
     try:
         header_json = json.loads(header_decoded_content)
+
+        if _insecure_jq_enabled():
+            # The deprecated setting is an operator escape hatch: validate_jq_filter() accepts
+            # any filter while it is on, so evaluate any filter here too. Restricting this
+            # path would deny requests the operator explicitly allowed.
+            return evaluate_unrestricted_filter(guard.jq_filter, header_json)
 
         if JSON_PATH_RE.fullmatch(guard.jq_filter):
             return _resolve_dotted_path(guard.jq_filter, header_json)
@@ -76,13 +87,15 @@ def _evaluate_filter(guard, header_decoded_content):
             return constant_value
 
         return _evaluate_policy_filter(guard, header_json)
-    except (TypeError, KeyError, ValueError, StopIteration) as exc:
+    except (TypeError, KeyError, ValueError, StopIteration, RecursionError) as exc:
         _logger.debug("Access not allowed - Invalid JSON or Path not found.")
         raise PermissionError(_("Access denied.")) from exc
 
 
 def _evaluate_policy_filter(guard, header_json):
     try:
+        if _insecure_jq_enabled():  # pragma: no cover - handled by _evaluate_filter
+            return evaluate_unrestricted_filter(guard.jq_filter, header_json)
         return evaluate_policy_filter(guard.jq_filter, header_json)
     except PolicyEvaluationError as exc:
         _logger.debug(
@@ -138,7 +151,11 @@ def permit(self, request):
     if self.jq_filter:
         header_value = _evaluate_filter(self, header_decoded_content)
     else:
-        header_value = header_decoded_content.decode("utf8")
+        try:
+            header_value = header_decoded_content.decode("utf8")
+        except UnicodeDecodeError as exc:
+            _logger.debug("Access not allowed - Header content is not UTF-8 encoded.")
+            raise PermissionError(_("Access denied.")) from exc
 
     if header_value != self.header_value:
         _logger.debug("Access not allowed - Wrong header value.")

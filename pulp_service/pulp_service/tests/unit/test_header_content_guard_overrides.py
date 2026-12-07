@@ -113,6 +113,46 @@ class TestPermitBehaviour:
                 _request({"x-rh-identity": _b64(b"not json")})
             )
 
+    def test_non_utf8_without_filter_is_denied(self):
+        # decode("utf8") outside a handler would otherwise surface a 500.
+        guard = _guard(jq_filter=None, header_value="plain")
+
+        with pytest.raises(PermissionError, match="Access denied"):
+            guard.permit(_request({"x-rh-identity": _b64(b"\xff\xfe\xfd")}))
+
+    def test_deeply_nested_json_is_denied(self):
+        # json.loads raises RecursionError on extreme nesting; that must deny, not 500.
+        nested = ("[" * 400) + ("]" * 400)
+        guard = _guard(jq_filter=".identity.org_id", header_value="12345")
+
+        with pytest.raises(PermissionError, match="Access denied"):
+            guard.permit(_request({"x-rh-identity": _b64(nested.encode())}))
+
+
+class TestInsecureSettingIsAnEscapeHatch:
+    """The deprecated setting must behave like upstream in both the serializer and permit()."""
+
+    OUTSIDE_GRAMMAR = ".. | .identity.org_id?"
+
+    @override_settings(ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT=True)
+    def test_serializer_accepts_any_filter(self):
+        assert HeaderContentGuardSerializer().validate_jq_filter("env") == "env"
+
+    @override_settings(ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT=True)
+    def test_permit_evaluates_filters_outside_the_grammar(self):
+        # Regression: the serializer accepted this filter while permit() rejected it, so an
+        # operator turning the setting on would still get 403s.
+        guard = _guard(jq_filter=self.OUTSIDE_GRAMMAR, header_value="12345")
+
+        guard.permit(_request({"x-rh-identity": _identity_header()}))
+
+    @override_settings(ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT=False)
+    def test_setting_off_rejects_the_same_filter(self):
+        guard = _guard(jq_filter=self.OUTSIDE_GRAMMAR, header_value="12345")
+
+        with pytest.raises(PermissionError, match="ContentGuard misconfigured"):
+            guard.permit(_request({"x-rh-identity": _identity_header()}))
+
 
 class TestSerializerBehaviour:
     @pytest.mark.parametrize(

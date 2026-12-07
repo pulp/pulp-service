@@ -46,6 +46,7 @@ Grammar (``expr`` is the start symbol)::
 """
 
 import re
+import string
 from gettext import gettext as _
 
 import jq
@@ -108,6 +109,26 @@ def evaluate_policy_filter(source, header_json):
         raise PolicyEvaluationError(_("The filter produced no value.")) from exc
     except Exception as exc:
         # jq's error type varies across jq/py-jq versions, so deny on anything it raises.
+        raise PolicyEvaluationError(_("The filter could not be evaluated.")) from exc
+
+
+def evaluate_unrestricted_filter(source, header_json):
+    """
+    Evaluate ``source`` as pulpcore did before CVE-2026-123084, for the deprecated setting.
+
+    ``ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT`` is
+    an operator escape hatch: while it is on, the serializer accepts any filter, so the content
+    app has to accept any filter too. Routing those through :func:`evaluate_policy_filter`
+    would reject them and deny requests the operator explicitly allowed.
+
+    Raises:
+        PolicyEvaluationError: jq could not evaluate the filter.
+    """
+    try:
+        return jq.compile(f"{JQ_PRELUDE} {source}", args=JQ_ARGS).input_value(header_json).first()
+    except StopIteration as exc:
+        raise PolicyEvaluationError(_("The filter produced no value.")) from exc
+    except Exception as exc:
         raise PolicyEvaluationError(_("The filter could not be evaluated.")) from exc
 
 
@@ -209,6 +230,14 @@ def _scan_string(source, index):
                 raise PolicyError(_("String interpolation is not allowed in jq filters."))
             if escape not in _STRING_ESCAPES:
                 raise PolicyError(_("Unsupported escape sequence in jq filter string."))
+            if escape == "u":
+                # A \u escape needs exactly four hex digits; accepting anything else stores a
+                # filter the API accepts but jq cannot compile.
+                digits = source[index + 2 : index + 6]
+                if len(digits) != 4 or any(char not in string.hexdigits for char in digits):
+                    raise PolicyError(_("Invalid \\u escape in jq filter string."))
+                index += 6
+                continue
             index += 2
             continue
 
