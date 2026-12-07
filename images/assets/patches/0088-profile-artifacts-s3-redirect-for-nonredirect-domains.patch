@@ -1,0 +1,32 @@
+--- a/pulpcore/app/viewsets/task.py
++++ b/pulpcore/app/viewsets/task.py
+@@ -289,7 +289,28 @@
+         data = {}
+ 
+         for pa in ProfileArtifact.objects.select_related("artifact").filter(task=task):
+-            data[pa.name] = get_artifact_url(pa.artifact)
++            artifact = pa.artifact
++            artifact_domain = artifact.pulp_domain
++            if artifact_domain.storage_class in (
++                "storages.backends.s3boto3.S3Boto3Storage",
++                "storages.backends.s3.S3Storage",
++            ):
++                # Profile artifacts are an admin-only diagnostic. When the artifact's
++                # domain uses S3 storage, return a presigned S3 URL directly, regardless
++                # of the domain's redirect_to_object_storage setting. A non-redirect
++                # domain has no ArtifactDistribution, so get_artifact_url() would call
++                # ArtifactDistribution.objects.get() and raise
++                # ArtifactDistribution.DoesNotExist, turning this endpoint into an HTTP
++                # 500 for every profiled task in that domain.
++                artifact_file = artifact.file
++                data[pa.name] = artifact_file.storage.url(
++                    artifact_file.name,
++                    parameters={
++                        "ResponseContentDisposition": f"attachment;filename={artifact.pk}"
++                    },
++                )
++            else:
++                data[pa.name] = get_artifact_url(artifact)
+ 
+         return Response({"urls": data})
+ 

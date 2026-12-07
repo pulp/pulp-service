@@ -39,6 +39,13 @@ The separate `oci-storage-backup-setup` repository is unaffected.
 
 ## Patches
 
+### 0088 - profile_artifacts S3 redirect for non-redirect domains
+
+- **Package:** pulpcore
+- **Files:** `pulpcore/app/viewsets/task.py`
+- **Description:** The `profile_artifacts` task action builds each URL with `get_artifact_url(pa.artifact)`. For a domain with `redirect_to_object_storage=False`, `get_artifact_url` serves via the content app and calls `ArtifactDistribution.objects.get()` (domain-scoped). pulpcore only auto-creates that distribution (post_migrate `_populate_artifact_serving_distribution`) when the **global** `REDIRECT_TO_OBJECT_STORAGE` setting is False, and only in the default domain — so a **per-domain** `redirect_to_object_storage=False` override (e.g. `lightwell`, `tmp-centralized-auth`) has no ArtifactDistribution, and every profiled task's `profile_artifacts` returns HTTP 500 (`ArtifactDistribution.DoesNotExist`). Observed in prod: the PULP-2863 config on lightwell's `java-validated-landing` profiled ~21 tasks, all 500 on retrieval. Fix: in `profile_artifacts`, when the artifact's domain uses S3 storage (`S3Boto3Storage`/`S3Storage`), return a presigned S3 URL directly (`artifact_file.storage.url(...)`, the same call as `get_artifact_url`'s S3 branch) regardless of `redirect_to_object_storage`; fall back to `get_artifact_url` for other backends. `profile_artifacts` is admin-only (`core.view_task_profile_artifacts`), so a short-lived presigned URL for a diagnostic does not undermine the domain's end-user content-serving policy. Behavior is unchanged for redirect=True domains (they already presign) and FileSystem domains (still via `get_artifact_url`).
+- **Upstream:** [pulp/pulpcore#8420](https://github.com/pulp/pulpcore/issues/8420) — `get_artifact_url()` 500s for a domain with `redirect_to_object_storage=False` and no `ArtifactDistribution` (the auto-creation handler keys off the global setting only, so per-domain overrides are uncovered). This patch fixes only the `profile_artifacts` caller; drop it once a pulpcore release with a general fix is pinned.
+
 ### 0087 - Enable task profiling from profiling configs
 
 - **Package:** pulpcore
