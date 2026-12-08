@@ -20,6 +20,7 @@ from rest_framework.serializers import ValidationError
 
 from pulp_service.app.models import FeatureContentGuard
 from pulp_service.app.serializers import FeatureContentGuardSerializer
+from pulp_service.tests.unit.jq_filter_corpus import HOSTILE_FILTERS
 
 IDENTITY = {
     "identity": {
@@ -33,17 +34,9 @@ IDENTITY = {
 DOTTED = ".identity.account_number"
 POLICY = '(.identity | [.org_id, .account_number]) == ["12345", "54321"] | tostring'
 
-HOSTILE_FILTERS = [
-    pytest.param("env", id="env"),
-    pytest.param("$ENV", id="dollar-env"),
-    pytest.param("def f: f; f", id="infinite-recursion"),
-    pytest.param("range(1000000)", id="range"),
-    pytest.param('error("boom")', id="error"),
-    pytest.param("halt_error(1)", id="halt-error"),
-    pytest.param("input", id="input"),
-    pytest.param("1/0", id="division"),
-    pytest.param('"\\(.identity.org_id)"', id="string-interpolation"),
-]
+# The shared corpus, so this guard cannot drift from HeaderContentGuard's coverage. The
+# empty filter is not a filter at all and is handled separately below.
+GUARD_HOSTILE_FILTERS = [f for f in HOSTILE_FILTERS if f.values[0]]
 
 
 def _b64(raw):
@@ -86,12 +79,16 @@ class TestRuntime:
         assert check_subscription.call_args.args[0] == "54321"
 
     def test_policy_filter_still_works(self):
-        _permit(_guard(jq_filter=POLICY))
+        check_subscription = _permit(_guard(jq_filter=POLICY))
+
+        assert check_subscription.call_args.args[0] == "true"
 
     def test_constant_literal_filter(self):
-        _permit(_guard(jq_filter='""'))
+        check_subscription = _permit(_guard(jq_filter='""'))
 
-    @pytest.mark.parametrize("jq_filter", HOSTILE_FILTERS)
+        assert check_subscription.call_args.args[0] == ""
+
+    @pytest.mark.parametrize("jq_filter", GUARD_HOSTILE_FILTERS)
     def test_hostile_filter_is_rejected(self, jq_filter):
         # Rejected as misconfigured without ever reaching jq.
         guard = _guard(jq_filter=jq_filter)
@@ -140,21 +137,55 @@ class TestRuntime:
         ):
             guard.permit(_request({"x-rh-identity": _header()}))
 
+    OUTSIDE_GRAMMAR = ".. | .identity.account_number?"
+
     @override_settings(ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT=True)
     def test_insecure_setting_is_an_escape_hatch(self):
-        # The flag is the operator's way to run any filter; both guard types must honour it.
-        _permit(_guard(jq_filter=".identity.account_number | tostring"))
+        # Uses a filter the policy rejects, so it only passes because the flag is on.
+        check_subscription = _permit(_guard(jq_filter=self.OUTSIDE_GRAMMAR))
+
+        assert check_subscription.call_args.args[0] == "54321"
+
+    def test_same_filter_is_rejected_with_the_flag_off(self):
+        guard = _guard(jq_filter=self.OUTSIDE_GRAMMAR)
+
+        with pytest.raises(PermissionError, match="ContentGuard misconfigured"):
+            _permit(guard)
+
+    def test_missing_filter_is_misconfigured(self):
+        # Stage has one legacy guard in this state; it must report a misconfiguration rather
+        # than a plain denial, and must not reach jq with None.
+        guard = _guard(jq_filter=None)
+
+        with pytest.raises(PermissionError, match="ContentGuard misconfigured"):
+            _permit(guard)
+
+    def test_lone_surrogate_account_id_is_denied(self):
+        # json.loads accepts an escaped lone surrogate, which cannot be UTF-8 encoded, so the
+        # feature cache key raised and escaped permit() as a 500. check_subscription is
+        # deliberately NOT mocked here: the encode happens before any cache lookup, so the real
+        # function is what must convert it to a denial.
+        guard = _guard()
+        header = _header({"identity": {"account_number": "\ud800"}})
+
+        with pytest.raises(PermissionError, match="Access denied"):
+            guard.permit(_request({"x-rh-identity": header}))
 
 
 class TestSerializer:
-    @pytest.mark.parametrize("jq_filter", [None, DOTTED, POLICY, '""'])
+    @pytest.mark.parametrize("jq_filter", [DOTTED, POLICY, '""'])
     def test_accepts_filters_the_runtime_accepts(self, jq_filter):
         assert FeatureContentGuardSerializer().validate_jq_filter(jq_filter) == jq_filter
 
-    @pytest.mark.parametrize("jq_filter", HOSTILE_FILTERS)
+    @pytest.mark.parametrize("jq_filter", GUARD_HOSTILE_FILTERS)
     def test_rejects_filters_outside_the_policy(self, jq_filter):
         with pytest.raises(ValidationError):
             FeatureContentGuardSerializer().validate_jq_filter(jq_filter)
+
+    def test_null_filter_is_rejected(self):
+        # A feature guard without a filter could only ever deny, so the API refuses it.
+        with pytest.raises(ValidationError):
+            FeatureContentGuardSerializer().validate_jq_filter(None)
 
     def test_empty_string_is_rejected_like_header_guards(self):
         with pytest.raises(ValidationError):
