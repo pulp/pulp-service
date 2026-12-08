@@ -61,6 +61,16 @@ class TestNpmWhoamiUsername:
         request = _make_request(raw_identity="not-base64-json")
         assert npm_whoami_username(request) is None
 
-    @pytest.mark.parametrize("identity", [{}, {"identity": {}}, {"identity": {"user": {}}}])
+    @pytest.mark.parametrize(
+        "identity",
+        [
+            {},
+            {"identity": {}},
+            {"identity": {"user": {}}},
+            {"identity": {"org_id": "1979710", "user": {"username": ""}}},
+            {"identity": {"org_id": "1979710", "user": {"username": "   "}}},
+            {"identity": {"type": "Registry", "auth_type": "registry-auth", "registry": {}}},
+        ],
+    )
     def test_reports_nothing_for_an_incomplete_identity(self, identity):
         assert npm_whoami_username(_make_request(identity)) is None

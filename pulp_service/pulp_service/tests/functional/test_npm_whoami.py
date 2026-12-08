@@ -51,12 +51,7 @@ def _x509_identity_header(subject_dn):
 
 
 @pytest.fixture
-def npm_whoami_url(
-    anonymous_user,
-    create_service_domain,
-    npm_bindings,
-    gen_object_with_cleanup,
-):
+def npm_whoami_url(anonymous_user, add_to_cleanup, create_service_domain, npm_bindings, monitor_task):
     """Create an npm distribution in its own domain and return the URL clients probe."""
     owner_header = _identity_header(ORG_ID, "whoami-owner")
 
@@ -64,16 +59,21 @@ def npm_whoami_url(
         """Create a distribution; ``public=True`` uses a domain without a default guard."""
         domain = create_service_domain(f"public-{uuid4()}" if public else None, identity_header=owner_header)
         api_client = npm_bindings.DistributionsNpmApi.api_client
+        # Create as the owner identity, then poll the task as the admin: the task poller uses its
+        # own client, which is anonymous inside the ``anonymous_user`` context.
         with anonymous_user:
             api_client.default_headers["x-rh-identity"] = owner_header
             try:
-                distribution = gen_object_with_cleanup(
-                    npm_bindings.DistributionsNpmApi,
+                response = npm_bindings.DistributionsNpmApi.create(
                     {"name": str(uuid4()), "base_path": str(uuid4())},
                     pulp_domain=domain.name,
                 )
             finally:
                 api_client.default_headers.pop("x-rh-identity", None)
+
+        distribution_href = monitor_task(response.task).created_resources[0]
+        add_to_cleanup(npm_bindings.DistributionsNpmApi, distribution_href)
+        distribution = npm_bindings.DistributionsNpmApi.read(distribution_href)
 
         return urljoin(distribution.base_url, "-/whoami")
 

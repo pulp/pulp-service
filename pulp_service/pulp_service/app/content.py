@@ -117,10 +117,16 @@ async def add_true_client_ip_to_forwarded_for(request, handler):
 def _username_from_identity(identity, identity_filter):
     """Apply one compiled identity filter, returning the username it yields or ``None``."""
     try:
-        return identity_filter.input_value(identity).first()
+        value = identity_filter.input_value(identity).first()
     except Exception:
         # A filter that does not apply to this identity shape yields nothing.
         return None
+    if not isinstance(value, str):
+        return None
+    # The filters yield "<org_id>|<username>"; a value without a username is not an identity.
+    if not value.rsplit("|", 1)[-1].strip():
+        return None
+    return value
 
 
 def npm_whoami_username(request):
