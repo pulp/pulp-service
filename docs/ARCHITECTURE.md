@@ -382,7 +382,7 @@ Background tasks dispatched via pulpcore's RedisWorker (in `pulp_service/pulp_se
 - ⬆️ `PULP_REST_FRAMEWORK__DEFAULT_PERMISSION_CLASSES` - DRF permission classes (Python list literal of dotted module paths)
 - 🔧 `PULP_AUTHENTICATION_JSON_HEADER=HTTP_X_RH_IDENTITY` - Identity header name (plugin-specific)
 - 🔧 `PULP_AUTHENTICATION_JSON_HEADER_JQ_FILTER=.identity.user.username` - JQ filter for username (plugin-specific)
-- 🔌 `PULP_TOKEN_AUTH_DISABLED=true` - Disable container registry token auth (pulp-container setting)
+- 🔌 `PULP_TOKEN_AUTH_DISABLED=true` - Disable container registry token auth (pulp-container setting). `app/registry_overrides.py` then makes `/v2/` use `DEFAULT_AUTHENTICATION_CLASSES` and allows pushes by domain role (reads stay open)
 - ⬆️ `PULP_USE_X_FORWARDED_HOST=true` - Use X-Forwarded-Host for URL building
 - ⬆️ `PULP_SECURE_PROXY_SSL_HEADER=['HTTP_X_FORWARDED_PROTO', 'https']` - SSL proxy header (Python list literal: [header_name, value])
 
