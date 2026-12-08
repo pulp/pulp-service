@@ -52,6 +52,10 @@ REST_FRAMEWORK__DEFAULT_PERMISSION_CLASSES = (
 AUTHENTICATION_JSON_HEADER = "HTTP_X_RH_IDENTITY"
 AUTHENTICATION_JSON_HEADER_JQ_FILTER = ".identity.user.username"
 
+# The content app is authorised by the X-RH-IDENTITY header, not by DRF authentication, so the
+# npm /-/whoami endpoint reports the caller's identity through this resolver.
+NPM_WHOAMI_USERNAME_RESOLVER = "pulp_service.app.content.npm_whoami_username"
+
 ATTESTATION_VERIFICATION_KEYS = {"default": "/etc/pki/attestation/test-key.pem"}
 
 DOMAIN_ACCESS_POLICIES = {
