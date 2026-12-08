@@ -16,9 +16,15 @@ import (
 // Sumo field names are lowercase and reqpath has no leading slash. The keyword
 // scope ("packages" OR "console") only narrows the scan; the where clauses do
 // the actual filtering.
+//
+// Responses on console.redhat.com that are not package traffic are dropped:
+// 301s are redirects generated for requests that arrive through another proxy,
+// and 4xx responses are client errors from that same proxy path. Counting them
+// would otherwise inflate the console.redhat.com totals.
 const trafficQuery = `_index=rh_akamai ("packages" OR "console")
 | json auto
 | where reqhost matches "*packages*redhat.com" or reqhost matches "*console*redhat.com"
+| where !(reqhost matches "*console*redhat.com" and (num(statuscode) = 301 or (num(statuscode) >= 400 and num(statuscode) < 500)))
 | where reqpath matches "api/pulp*" or reqpath matches "api/pypi*" or reqpath matches "v2*" or reqpath matches "extensions/v2*" or reqpath matches "trusted-libraries*" or reqpath matches "lightwell*" or reqpath matches "pulp/container*"
 | parse regex field=reqpath "^(?<base_path>[^/]*(?:/[^/]*){0,2})"
 | if(reqpath matches "api/pulp-content*", "Content",
