@@ -6,6 +6,10 @@ injects after authenticating the caller, and DRF authentication never resolves t
 user, so the caller's identity is reported by ``pulp_service.app.content.npm_whoami_username``
 through pulp_npm's ``NPM_WHOAMI_USERNAME_RESOLVER`` setting (set in ``dev-container/settings.py``).
 
+A service domain with a name outside the ``public-`` prefix gets a default identity content guard,
+which the distribution inherits; a ``public-`` domain does not, so those distributions reach the
+resolver without a guard in front of it. Both cases are covered below.
+
 The tests skip themselves until the installed pulp_npm serves the endpoint from the content app.
 """
 
@@ -47,25 +51,31 @@ def _x509_identity_header(subject_dn):
 
 
 @pytest.fixture
-def npm_whoami_url(create_service_domain, npm_bindings, gen_object_with_cleanup, bindings_cfg, pulp_settings):
+def npm_whoami_url(
+    anonymous_user,
+    create_service_domain,
+    npm_bindings,
+    gen_object_with_cleanup,
+):
     """Create an npm distribution in its own domain and return the URL clients probe."""
     owner_header = _identity_header(ORG_ID, "whoami-owner")
 
-    def _create():
-        domain = create_service_domain(identity_header=owner_header)
+    def _create(public=False):
+        """Create a distribution; ``public=True`` uses a domain without a default guard."""
+        domain = create_service_domain(f"public-{uuid4()}" if public else None, identity_header=owner_header)
         api_client = npm_bindings.DistributionsNpmApi.api_client
-        api_client.default_headers["x-rh-identity"] = owner_header
-        try:
-            distribution = gen_object_with_cleanup(
-                npm_bindings.DistributionsNpmApi,
-                {"name": str(uuid4()), "base_path": str(uuid4())},
-                pulp_domain=domain.name,
-            )
-        finally:
-            api_client.default_headers.pop("x-rh-identity", None)
+        with anonymous_user:
+            api_client.default_headers["x-rh-identity"] = owner_header
+            try:
+                distribution = gen_object_with_cleanup(
+                    npm_bindings.DistributionsNpmApi,
+                    {"name": str(uuid4()), "base_path": str(uuid4())},
+                    pulp_domain=domain.name,
+                )
+            finally:
+                api_client.default_headers.pop("x-rh-identity", None)
 
-        prefix = pulp_settings.CONTENT_PATH_PREFIX.strip("/")
-        return urljoin(bindings_cfg.host, f"/{prefix}/{domain.name}/{distribution.base_path}/-/whoami")
+        return urljoin(distribution.base_url, "-/whoami")
 
     return _create
 
@@ -102,8 +112,8 @@ def test_reports_nothing_for_an_entitlement_certificate(npm_whoami_url):
 
 
 def test_reports_nothing_for_a_malformed_identity(npm_whoami_url):
-    """A header that is not a base64 encoded identity fails closed instead of erroring."""
-    response = requests.get(npm_whoami_url(), headers={"x-rh-identity": "not-base64"}, timeout=30)
+    """An identity the resolver cannot read fails closed instead of answering."""
+    response = requests.get(npm_whoami_url(public=True), headers={"x-rh-identity": "not-base64"}, timeout=30)
 
     assert response.status_code == 401, response.text
 
@@ -115,5 +125,7 @@ def test_does_not_share_an_answer_between_callers(npm_whoami_url):
     first = requests.get(url, headers={"x-rh-identity": _identity_header(ORG_ID, "first-user")}, timeout=30)
     second = requests.get(url, headers={"x-rh-identity": _identity_header(ORG_ID, "second-user")}, timeout=30)
 
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
     assert first.json() == {"username": f"{ORG_ID}|first-user"}
     assert second.json() == {"username": f"{ORG_ID}|second-user"}

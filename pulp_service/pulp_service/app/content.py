@@ -17,9 +17,9 @@ from pulp_service.app.authentication import (
 )
 
 # The identity shapes the content app accepts, taken from the authentication classes so the
-# mapping stays in one place. Each filter yields the username to report, or null.
+# mapping stays in one place and compiled once. Each filter yields the username to report, or null.
 _NPM_WHOAMI_IDENTITY_FILTERS = [
-    cls.jq_filter for cls in (RHTermsBasedRegistryAuthentication, TurnpikeTermsBasedRegistryAuthentication)
+    jq.compile(cls.jq_filter) for cls in (RHTermsBasedRegistryAuthentication, TurnpikeTermsBasedRegistryAuthentication)
 ]
 
 
@@ -115,9 +115,9 @@ async def add_true_client_ip_to_forwarded_for(request, handler):
 
 
 def _username_from_identity(identity, identity_filter):
-    """Apply one identity filter, returning the username it yields or ``None``."""
+    """Apply one compiled identity filter, returning the username it yields or ``None``."""
     try:
-        return jq.compile(identity_filter).input_value(identity).first()
+        return identity_filter.input_value(identity).first()
     except Exception:
         # A filter that does not apply to this identity shape yields nothing.
         return None
