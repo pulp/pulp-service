@@ -126,6 +126,7 @@ HOSTILE_FILTERS = [
     pytest.param("?// true", id="destructure-alternative"),
     pytest.param(".. | .org_id?", id="recursive-descent"),
     pytest.param("if true then 1 else 2 end | . + 1", id="arithmetic-after-if"),
+    pytest.param('"a\x00b"', id="nul-byte-in-string"),
     pytest.param('"a\nb"', id="newline-in-string"),
     pytest.param('"unterminated', id="unterminated-string"),
     pytest.param(".identity.org_id |", id="trailing-pipe"),

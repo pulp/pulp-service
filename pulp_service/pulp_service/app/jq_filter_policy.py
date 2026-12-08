@@ -48,6 +48,7 @@ Grammar (``expr`` is the start symbol)::
 
 import re
 import string
+from functools import lru_cache
 from gettext import gettext as _
 
 import jq
@@ -83,6 +84,18 @@ class PolicyEvaluationError(Exception):
     """The filter is allowed but jq could not evaluate it against this header."""
 
 
+@lru_cache(maxsize=256)
+def _compile(source):
+    """
+    Compile a filter once and reuse it.
+
+    Compiling costs about 1.1 ms while evaluating a compiled program costs about 0.008 ms, so
+    compiling per request would dominate the content app's guard cost. The cached object is an
+    immutable compiled program; each ``input_value`` call gets its own evaluation state.
+    """
+    return jq.compile(f"{JQ_PRELUDE} {source}", args=JQ_ARGS)
+
+
 def evaluate_policy_filter(source, header_json):
     """
     Evaluate ``source`` against ``header_json`` under the restricted policy.
@@ -101,7 +114,7 @@ def evaluate_policy_filter(source, header_json):
     validate_filter(source)
 
     try:
-        return jq.compile(f"{JQ_PRELUDE} {source}", args=JQ_ARGS).input_value(header_json).first()
+        return _compile(source).input_value(header_json).first()
     except StopIteration as exc:
         # The filter produced an empty stream: deny rather than leak an unhandled exception.
         raise PolicyEvaluationError(_("The filter produced no value.")) from exc
@@ -123,22 +136,22 @@ def evaluate_unrestricted_filter(source, header_json):
         PolicyEvaluationError: jq could not evaluate the filter.
     """
     try:
-        return jq.compile(f"{JQ_PRELUDE} {source}", args=JQ_ARGS).input_value(header_json).first()
+        return _compile(source).input_value(header_json).first()
     except StopIteration as exc:
         raise PolicyEvaluationError(_("The filter produced no value.")) from exc
     except Exception as exc:
         raise PolicyEvaluationError(_("The filter could not be evaluated.")) from exc
 
 
-def is_allowed_filter(source, check_compiles=False):
+def is_allowed_filter(source, check_compiles=True):
     """
     Return whether ``source`` is valid under this policy.
 
     Args:
         source (str): the filter to check.
-        check_compiles (bool): also require jq to parse the filter. The grammar is stricter
-            than jq, but the two are not identical, so write-time validation compiles as well
-            and never stores a filter that would deny every request.
+        check_compiles (bool): require jq to parse the filter too. The grammar is stricter
+            than jq but the two are not identical, so this defaults to on: a filter the grammar
+            accepts but jq rejects would deny every request forever once stored.
     """
     try:
         validate_filter(source)
@@ -147,7 +160,7 @@ def is_allowed_filter(source, check_compiles=False):
     if not check_compiles:
         return True
     try:
-        jq.compile(f"{JQ_PRELUDE} {source}", args=JQ_ARGS)
+        _compile(source)
     except Exception:
         return False
     return True
@@ -271,6 +284,11 @@ def _scan_string(source, index):
 
         if char == '"':
             return source[start + 1 : index], index + 1
+
+        if char in "\x00":
+            # jq embeds the filter in a C string, so a literal NUL truncates it and compilation
+            # fails. Other control characters do compile, so only NUL is rejected here.
+            raise PolicyError(_("A NUL byte is not allowed in jq filter strings."))
 
         if char in "\r\n":
             raise PolicyError(_("Line breaks are not allowed in jq filter strings."))

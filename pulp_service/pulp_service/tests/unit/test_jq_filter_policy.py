@@ -17,6 +17,7 @@ import pytest
 from pulp_service.app.jq_filter_policy import (
     PolicyError,
     PolicyEvaluationError,
+    _compile,
     evaluate_policy_filter,
     evaluate_unrestricted_filter,
     is_allowed_filter,
@@ -85,6 +86,25 @@ class TestEvaluation:
     def test_alternative_operator(self):
         assert evaluate_policy_filter('if (.identity.org_id // "") != "" then "ok" else "no" end', IDENTITY) == "ok"
         assert evaluate_policy_filter('if (.identity.missing // "") != "" then "ok" else "no" end', IDENTITY) == "no"
+
+
+class TestCompilation:
+    def test_program_is_compiled_once_per_filter(self):
+        # Compiling costs ~1.1 ms against ~0.008 ms to evaluate, so a cache miss per request
+        # would dominate the guard's cost in the content app.
+        source = ".identity.org_id"
+        _compile.cache_clear()
+        evaluate_policy_filter(source, IDENTITY)
+        first = _compile.cache_info().misses
+        for _ in range(5):
+            evaluate_policy_filter(source, IDENTITY)
+
+        assert first == 1
+        assert _compile.cache_info().hits == 5
+
+    def test_nul_byte_is_rejected(self):
+        # jq embeds the filter in a C string, so a literal NUL truncates it and cannot compile.
+        assert not is_allowed_filter('"a\x00b"')
 
 
 class TestValidator:
