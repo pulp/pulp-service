@@ -9,9 +9,10 @@ This module overrides ``ContainerRegistryApiMixin`` from ``PulpServicePluginAppC
 
 * authentication uses ``DEFAULT_AUTHENTICATION_CLASSES``, so ``/v2/`` resolves the same
   ``org_id|username`` user (and ``rh-org-<org_id>`` group) as ``/api/pulp/``;
+* every request needs an authenticated user, including reads; empty Basic credentials
+  (``Basic Og==``) are no longer treated as anonymous and get a 401 challenge;
 * writes are allowed for superusers and for users whose domain, namespace or distribution roles
-  grant push, evaluated by pulp_container's own ``PermissionChecker``;
-* reads are unchanged and stay open, matching ``RegistryPermission``.
+  grant push, evaluated by pulp_container's own ``PermissionChecker``.
 
 With token auth enabled the upstream behaviour is left untouched.
 """
@@ -22,8 +23,6 @@ from django.conf import settings
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.settings import api_settings
 
-from pulp_service.app.authentication import EmptyBasicCredentialsAuthentication
-
 _logger = logging.getLogger(__name__)
 
 
@@ -33,7 +32,7 @@ def _token_auth_disabled():
 
 class DomainRegistryPermission(BasePermission):
     """
-    Allow registry writes only when every requested scope is permitted.
+    Require an authenticated user, and allow writes only when every requested scope is permitted.
 
     A push to ``<domain>/<path>`` is checked with ``PermissionChecker.has_push_permissions``,
     which covers pushing to an existing distribution, creating one in an existing namespace and
@@ -44,13 +43,10 @@ class DomainRegistryPermission(BasePermission):
     message = "Access to the requested resource is not authorized."
 
     def has_permission(self, request, view):
-        if request.method in SAFE_METHODS:
-            return True
-
         user = request.user
         if not (user and user.is_authenticated):
             return False
-        if user.is_superuser:
+        if request.method in SAFE_METHODS or user.is_superuser:
             return True
 
         from pulp_container.app.authorization import PermissionChecker
@@ -84,7 +80,7 @@ _upstream = {}
 
 def _authentication_classes(self):
     if _token_auth_disabled():
-        return [EmptyBasicCredentialsAuthentication, *api_settings.DEFAULT_AUTHENTICATION_CLASSES]
+        return api_settings.DEFAULT_AUTHENTICATION_CLASSES
     return _upstream["authentication_classes"].fget(self)
 
 

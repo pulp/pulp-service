@@ -6,8 +6,6 @@ from urllib.parse import urlparse
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import AnonymousUser
-from rest_framework.authentication import BaseAuthentication
 
 from pulpcore.app.authentication import JSONHeaderRemoteAuthentication
 from pulpcore.plugin.models import Group
@@ -64,11 +62,6 @@ def _assign_user_to_org_group(user, org_id):
     user.groups.add(group)
 
 
-def basic_auth_challenge():
-    hostname = urlparse(settings.CONTENT_ORIGIN).hostname or "packages.redhat.com"
-    return f'Basic realm="{hostname}"'
-
-
 class OrgGroupAssignmentMixin:
     """
     Mixin that auto-assigns an authenticated user to their rh-org-<org_id> group.
@@ -87,25 +80,8 @@ class OrgGroupAssignmentMixin:
         return result
 
     def authenticate_header(self, request):
-        return basic_auth_challenge()
-
-
-class EmptyBasicCredentialsAuthentication(BaseAuthentication):
-    """
-    Treat ``Authorization: Basic Og==`` (empty username and password) as an anonymous client.
-
-    Container clients answer a Basic challenge with empty credentials when none are configured.
-    pulp_container's RegistryAuthentication accepts that as anonymous, and the registry override
-    keeps the behaviour so anonymous reads do not turn into 401s.
-    """
-
-    def authenticate(self, request):
-        if request.headers.get("Authorization") == "Basic Og==":
-            return (AnonymousUser(), None)
-        return None
-
-    def authenticate_header(self, request):
-        return basic_auth_challenge()
+        hostname = urlparse(settings.CONTENT_ORIGIN).hostname or "packages.redhat.com"
+        return f'Basic realm="{hostname}"'
 
 
 class RHServiceAccountCertAuthentication(OrgGroupAssignmentMixin, JSONHeaderRemoteAuthentication):

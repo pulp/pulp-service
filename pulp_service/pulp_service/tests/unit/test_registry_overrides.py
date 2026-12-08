@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 from django.contrib.auth import get_user_model
 from django.test import Client, override_settings
+from rest_framework.settings import api_settings
 
 from pulpcore.app.util import set_current_user, set_domain
 from pulpcore.plugin.models import Domain, Group
@@ -21,10 +22,7 @@ from pulp_container.app.registry_api import BlobUploads
 from pulp_container.app.token_verification import RegistryPermission, TokenAuthentication, TokenPermission
 
 from pulp_service.app import registry_overrides
-from pulp_service.app.authentication import (
-    EmptyBasicCredentialsAuthentication,
-    RHTermsBasedRegistryAuthentication,
-)
+from pulp_service.app.authentication import RHTermsBasedRegistryAuthentication
 from pulp_service.app.constants import ORG_GROUP_PREFIX
 from pulp_service.app.registry_overrides import DomainRegistryPermission
 
@@ -104,7 +102,7 @@ class TestOverrideInstalled:
     def test_authentication_uses_default_classes(self):
         classes = BlobUploads().authentication_classes
 
-        assert classes[0] is EmptyBasicCredentialsAuthentication
+        assert list(classes) == list(api_settings.DEFAULT_AUTHENTICATION_CLASSES)
         assert RHTermsBasedRegistryAuthentication in classes
 
     def test_override_is_idempotent(self):
@@ -196,13 +194,13 @@ class TestAuthentication:
         assert response.status_code == 401
         assert response["WWW-Authenticate"].startswith("Basic realm=")
 
-    def test_empty_basic_credentials_are_anonymous(self, domains):
+    def test_empty_basic_credentials_are_challenged(self, domains):
         own, _ = domains
 
         response = _start_upload(own, "app", authorization="Basic Og==")
 
-        assert response.status_code == 403
-        assert _error_code(response) == "DENIED"
+        assert response.status_code == 401
+        assert response["WWW-Authenticate"].startswith("Basic realm=")
 
     def test_identity_header_assigns_org_group(self, domains, org_id):
         own, _ = domains
@@ -213,17 +211,18 @@ class TestAuthentication:
         assert user.groups.filter(name=f"{ORG_GROUP_PREFIX}{org_id}").exists()
 
 
-class TestReadsUnchanged:
+class TestReads:
     @pytest.mark.parametrize("authorization", [None, "Basic Og=="])
-    def test_anonymous_read_is_not_rejected(self, domains, authorization):
+    def test_anonymous_read_is_challenged(self, domains, authorization):
         own, _ = domains
         headers = {"HTTP_AUTHORIZATION": authorization} if authorization else {}
 
         response = Client().get(f"/v2/{own.name}/missing/tags/list", **headers)
 
-        assert response.status_code == 404
+        assert response.status_code == 401
+        assert response["WWW-Authenticate"].startswith("Basic realm=")
 
-    def test_viewer_read_is_not_rejected(self, domains, org_id):
+    def test_authenticated_read_is_allowed(self, domains, org_id):
         own, _ = domains
         user = _user(org_id, "viewer")
         assign_role("service.domain_viewer", user, domain=own)
