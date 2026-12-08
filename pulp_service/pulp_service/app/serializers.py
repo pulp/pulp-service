@@ -75,6 +75,12 @@ class FeatureContentGuardSerializer(ContentGuardSerializer, GetOrCreateSerialize
     def validate_jq_filter(self, value):
         # Same policy as HeaderContentGuardSerializer: the content app evaluates this guard's
         # jq_filter, so the API must not accept a filter the content app would reject.
+        if value is None:
+            # FeatureContentGuard extracts an account id from the header, so a guard without a
+            # filter could only ever deny. Reject it here instead of storing a dead guard.
+            raise serializers.ValidationError(
+                _("This field is required: a feature guard needs a jq_filter to extract the account id.")
+            )
         return _validate_jq_filter(self, value)
 
     class Meta(ContentGuardSerializer.Meta):

@@ -47,13 +47,27 @@ class FeatureContentGuard(HeaderContentGuard, AutoAddObjPermsMixin):
 
         try:
             header_decoded_content = b64decode(header_content)
-        except (Base64DecodeError, ValueError) as exc:
-            # binascii.Error covers bad padding; ValueError covers non-ASCII input.
-            _logger.exception("Access not allowed - Header content is not Base64 encoded.")
+        except ValueError as exc:
+            # binascii.Error (bad padding) is a ValueError, as is non-ASCII input.
+            _logger.debug("Access not allowed - Header content is not Base64 encoded.")
             raise PermissionError(_("Access denied.")) from exc
 
         if settings.AUTHENTICATION_HEADER_DEBUG:
-            _logger.info("Authentication Header Debug enabled: %s", header_decoded_content)
+            try:
+                debug_value = json.loads(header_decoded_content)
+            except ValueError:
+                debug_value = header_decoded_content
+            _logger.info("Authentication Header Debug enabled: %s", debug_value)
+
+        if not self.jq_filter:
+            # This guard needs a filter to extract the account id from the header; without one
+            # it could only ever deny, so report it as a misconfiguration rather than a denial.
+            _logger.warning(
+                "FeatureContentGuard %s (%s) has no jq_filter and cannot extract an account id.",
+                self.name,
+                self.pulp_id,
+            )
+            raise PermissionError(_("ContentGuard misconfigured."))
 
         # Evaluated through the same restricted policy as HeaderContentGuard: jq_filter is user
         # supplied, so compiling it directly here would let a guard author run arbitrary jq in
