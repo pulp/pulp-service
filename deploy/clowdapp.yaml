@@ -2611,7 +2611,7 @@ parameters:
     value: "150m"
   - name: PULP_MIGRATE_DB_CPU_LIMIT
     description: Limit of CPU use by migrate-db pods
-    value: "300m"
+    value: "1500m"
   - name: PULP_MIGRATE_DB_MEMORY_REQUEST
     description: Amount of memory to request for migrate-db pods
     value: "512Mi"
