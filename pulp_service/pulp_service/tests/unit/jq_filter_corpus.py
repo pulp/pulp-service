@@ -34,6 +34,8 @@ DEPLOYED_FILTERS = [
     ".identity.x509.subject_dn",
     MULTI_CLAIM,
     'if (.identity.org_id // "") != "" then "ok" else "no" end',
+    'has("identity") | tostring',
+    '"hosted-pulp-identity"',
 ]
 
 # Allowed constructs that are not currently deployed but are part of the grammar.
@@ -61,6 +63,9 @@ ALLOWED_EXTRA_FILTERS = [
     ".if",
     ".then",
     '.identity.org_id // "fallback"',
+    'has("identity")',
+    'has("user.username")',
+    'has("a") | has("b")',
     '(.identity.org_id // "") != ""',
 ]
 
@@ -108,6 +113,9 @@ HOSTILE_FILTERS = [
     pytest.param("(. identity)", id="space-after-dot"),
     pytest.param(".identity. org_id", id="space-after-inner-dot"),
     pytest.param(". identity", id="space-before-key"),
+    pytest.param("has(.identity)", id="has-non-literal-argument"),
+    pytest.param("has(1)", id="has-number-argument"),
+    pytest.param('has("a", "b")', id="has-two-arguments"),
     pytest.param("ascii", id="ascii"),
     pytest.param("length", id="length"),
     pytest.param("keys", id="keys"),

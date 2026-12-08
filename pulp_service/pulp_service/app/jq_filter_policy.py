@@ -39,6 +39,7 @@ Grammar (``expr`` is the start symbol)::
     term    := 'if' expr 'then' expr 'else' expr 'end'
              | '(' expr ')'
              | '[' ( scalar ( ',' scalar )* )? ']'
+             | 'has' '(' STRING ')'
              | path | '.'
              | STRING | NUMBER | 'true' | 'false' | 'null'
              | 'tostring'
@@ -62,7 +63,10 @@ JQ_ARGS = {"JQ_BUILD_CONFIGURATION": "", "ARGS": {"positional": [], "named": {}}
 LITERAL_IDENTIFIERS = frozenset({"true", "false", "null"})
 
 # Identifiers allowed to appear as a term. Extending this is the only way to widen the language.
+# ``tostring`` takes no arguments; ``has`` takes exactly one string literal and is handled
+# separately. Extending either set is the only way to widen the language.
 ALLOWED_FUNCTION_IDENTIFIERS = frozenset({"tostring"})
+ALLOWED_PREDICATE_FUNCTION = "has"
 
 # Upper bound on filter length. The longest filter observed in the deployed corpus is well
 # under 200 characters; the cap keeps tokenizing linear in a bounded input.
@@ -372,12 +376,28 @@ class _Parser:
             self._path()
         elif kind == ".":
             self._advance()
+        elif kind == "IDENT" and value == ALLOWED_PREDICATE_FUNCTION:
+            self._has_predicate(value)
         elif kind == "IDENT":
             self._literal_identifier(value)
         elif kind in ("STRING", "NUMBER"):
             self._advance()
         else:
             raise PolicyError(_("Unsupported jq filter construct %(token)r.") % {"token": value or kind})
+
+    def _has_predicate(self, value):
+        """
+        Parse ``has("key")``.
+
+        A deployed guard on a public domain uses ``has("identity") | tostring`` to assert that
+        the identity document carries an ``identity`` key. It is bounded: one string literal
+        argument, no recursion, and jq only raises when the input is not an object, which the
+        evaluator turns into a denial.
+        """
+        self._advance()
+        self._expect("(")
+        self._expect("STRING")
+        self._expect(")")
 
     def _literal_identifier(self, value):
         if value not in LITERAL_IDENTIFIERS and value not in ALLOWED_FUNCTION_IDENTIFIERS:
