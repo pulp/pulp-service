@@ -38,6 +38,7 @@ from pulp_service.app.content_view_serializers import (  # noqa: F401
     ContentViewSerializer,
     ContentViewUpdateReferenceSerializer,
 )
+from pulp_service.app.header_content_guard_overrides import validate_jq_filter as _validate_jq_filter
 from pulp_service.app.models import (
     AndGateContentGuard,
     FeatureContentGuard,
@@ -70,6 +71,11 @@ class FeatureContentGuardSerializer(ContentGuardSerializer, GetOrCreateSerialize
         child=serializers.CharField(),
         help_text=_("The list of features required to access the content."),
     )
+
+    def validate_jq_filter(self, value):
+        # Same policy as HeaderContentGuardSerializer: the content app evaluates this guard's
+        # jq_filter, so the API must not accept a filter the content app would reject.
+        return _validate_jq_filter(self, value)
 
     class Meta(ContentGuardSerializer.Meta):
         model = FeatureContentGuard

@@ -68,8 +68,13 @@ def _insecure_jq_enabled():
     return settings.ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT
 
 
-def _evaluate_filter(guard, header_decoded_content):
-    """Apply ``guard.jq_filter`` to the decoded header, or fail closed."""
+def evaluate_guard_filter(guard, header_decoded_content):
+    """
+    Apply ``guard.jq_filter`` to the decoded header, or fail closed.
+
+    Shared by every guard type that evaluates a ``jq_filter``, so ``HeaderContentGuard`` and
+    ``FeatureContentGuard`` cannot drift apart in what they accept or how they fail.
+    """
     try:
         header_json = json.loads(header_decoded_content)
 
@@ -159,7 +164,7 @@ def permit(self, request):
         raise PermissionError(_("Access denied.")) from exc
 
     if self.jq_filter:
-        header_value = _evaluate_filter(self, header_decoded_content)
+        header_value = evaluate_guard_filter(self, header_decoded_content)
     else:
         try:
             header_value = header_decoded_content.decode("utf8")
