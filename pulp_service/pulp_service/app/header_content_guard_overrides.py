@@ -152,7 +152,9 @@ def permit(self, request):
 
     try:
         header_decoded_content = b64decode(header_content)
-    except Base64DecodeError as exc:
+    except (Base64DecodeError, ValueError) as exc:
+        # binascii.Error covers bad padding; ValueError covers non-ASCII input, which
+        # b64decode rejects before decoding. Both must deny rather than escape as a 500.
         _logger.debug("Access not allowed - Header content is not Base64 encoded.")
         raise PermissionError(_("Access denied.")) from exc
 

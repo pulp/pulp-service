@@ -114,6 +114,34 @@ class TestPermitBehaviour:
         with pytest.raises(PermissionError, match="Access denied"):
             _guard().permit(_request({"x-rh-identity": "e30"}))
 
+    @pytest.mark.parametrize(
+        "header",
+        [
+            pytest.param("é30=", id="non-ascii"),
+            pytest.param("é", id="non-ascii-single"),
+            pytest.param("e30=", id="valid"),
+        ],
+    )
+    def test_non_ascii_header_is_denied(self, header):
+        # b64decode raises ValueError (not binascii.Error) for non-ASCII input; that used to
+        # escape permit() as a 500. 'e30=' decodes to '{}' and is used as a control.
+        guard = _guard(jq_filter='""', header_value="")
+
+        if header == "e30=":
+            guard.permit(_request({"x-rh-identity": header}))
+        else:
+            with pytest.raises(PermissionError, match="Access denied"):
+                guard.permit(_request({"x-rh-identity": header}))
+
+    def test_non_standard_json_constants_still_parse(self):
+        # json.loads accepts NaN/Infinity, exactly as pulpcore does. Kept identical on purpose
+        # so the override never rejects a header the upstream code accepts; such a document
+        # cannot match a string header_value anyway.
+        header = _b64(b'{"identity": NaN}')
+
+        with pytest.raises(PermissionError, match="Access denied"):
+            _guard(jq_filter=".identity.org_id", header_value="12345").permit(_request({"x-rh-identity": header}))
+
     def test_invalid_json_is_denied(self):
         with pytest.raises(PermissionError, match="Access denied"):
             _guard(jq_filter=".identity.org_id", header_value="12345").permit(
@@ -251,6 +279,13 @@ class TestSerializerBehaviour:
     def test_rejects_filters_outside_policy(self, jq_filter):
         with pytest.raises(ValidationError):
             HeaderContentGuardSerializer().validate_jq_filter(jq_filter)
+
+    def test_empty_string_is_rejected_like_upstream(self):
+        # pulpcore's own validator also rejects ""; a filter is cleared with null, which the
+        # field accepts (allow_null=True), so no reachable state is lost.
+        with pytest.raises(ValidationError):
+            HeaderContentGuardSerializer().validate_jq_filter("")
+        assert HeaderContentGuardSerializer().validate_jq_filter(None) is None
 
     @override_settings(ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT=True)
     def test_insecure_setting_bypasses_validation(self):
