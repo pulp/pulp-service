@@ -4,7 +4,6 @@ from base64 import b64decode
 from binascii import Error as Base64DecodeError
 from gettext import gettext as _
 
-import jq
 from django.conf import settings
 from django.contrib.postgres.fields import ArrayField, HStoreField
 from django.db import models
@@ -15,6 +14,7 @@ from pulpcore.plugin.util import get_domain_pk
 
 from pulp_service.app.content_view_models import ContentView, ContentViewSearchScope  # noqa: F401
 from pulp_service.app.features_service import check_subscription
+from pulp_service.app.header_content_guard_overrides import evaluate_guard_filter
 from pulp_service.app.kessel import check_permission
 from pulp_service.exceptions import AuthenticationError
 
@@ -47,22 +47,19 @@ class FeatureContentGuard(HeaderContentGuard, AutoAddObjPermsMixin):
 
         try:
             header_decoded_content = b64decode(header_content)
-        except Base64DecodeError as exc:
+        except (Base64DecodeError, ValueError) as exc:
+            # binascii.Error covers bad padding; ValueError covers non-ASCII input.
             _logger.exception("Access not allowed - Header content is not Base64 encoded.")
             raise PermissionError(_("Access denied.")) from exc
 
-        try:
-            header_value = json.loads(header_decoded_content)
-            json_path = jq.compile(self.jq_filter)
+        if settings.AUTHENTICATION_HEADER_DEBUG:
+            _logger.info("Authentication Header Debug enabled: %s", header_decoded_content)
 
-            if settings.AUTHENTICATION_HEADER_DEBUG:
-                _logger.info("Authentication Header Debug enabled: %s", header_value)
-
-            header_value = json_path.input_value(header_value).first()
-
-        except json.JSONDecodeError as exc:
-            _logger.exception("Access not allowed - Invalid JSON or Path not found.")
-            raise PermissionError(_("Access denied.")) from exc
+        # Evaluated through the same restricted policy as HeaderContentGuard: jq_filter is user
+        # supplied, so compiling it directly here would let a guard author run arbitrary jq in
+        # the content app regardless of the insecure-processing setting (CVE-2026-123084).
+        # evaluate_guard_filter() also denies on jq errors instead of letting them escape as 500s.
+        header_value = evaluate_guard_filter(self, header_decoded_content)
 
         account_allowed = self.check_feature(header_value)
 

@@ -1,0 +1,165 @@
+"""
+``FeatureContentGuard`` must evaluate ``jq_filter`` under the same restriction as
+``HeaderContentGuard``.
+
+The guard overrides ``permit()`` and previously called ``jq.compile()`` directly, with no
+settings gate and no serializer validation, so a guard author could run arbitrary jq in the
+content app regardless of ``ALLOW_INSECURE_...`` (CVE-2026-123084). These tests pin the shared
+policy for both the runtime and the API path.
+"""
+
+import json
+from base64 import b64encode
+from unittest import mock
+from unittest.mock import MagicMock
+from uuid import uuid4
+
+import pytest
+from django.test import override_settings
+from rest_framework.serializers import ValidationError
+
+from pulp_service.app.models import FeatureContentGuard
+from pulp_service.app.serializers import FeatureContentGuardSerializer
+
+IDENTITY = {
+    "identity": {
+        "org_id": "12345",
+        "account_number": "54321",
+        "type": "User",
+        "user": {"username": "jdoe"},
+    }
+}
+
+DOTTED = ".identity.account_number"
+POLICY = '(.identity | [.org_id, .account_number]) == ["12345", "54321"] | tostring'
+
+HOSTILE_FILTERS = [
+    pytest.param("env", id="env"),
+    pytest.param("$ENV", id="dollar-env"),
+    pytest.param("def f: f; f", id="infinite-recursion"),
+    pytest.param("range(1000000)", id="range"),
+    pytest.param('error("boom")', id="error"),
+    pytest.param("halt_error(1)", id="halt-error"),
+    pytest.param("input", id="input"),
+    pytest.param("1/0", id="division"),
+    pytest.param('"\\(.identity.org_id)"', id="string-interpolation"),
+]
+
+
+def _b64(raw):
+    return b64encode(raw).decode()
+
+
+def _header(identity=None):
+    return _b64(json.dumps(IDENTITY if identity is None else identity).encode())
+
+
+def _request(headers):
+    return MagicMock(headers=headers)
+
+
+def _guard(**overrides):
+    fields = {
+        "pulp_domain_id": uuid4(),
+        "name": "feature-guard",
+        "header_name": "x-rh-identity",
+        "header_value": "",
+        "jq_filter": DOTTED,
+        "features": ["some-feature"],
+    }
+    fields.update(overrides)
+    return FeatureContentGuard(**fields)
+
+
+def _permit(guard, identity=None):
+    """Call permit() with the Features Service stubbed to allow."""
+    with mock.patch("pulp_service.app.models.check_subscription", return_value=True) as check_subscription:
+        guard.permit(_request({"x-rh-identity": _header(identity)}))
+    return check_subscription
+
+
+class TestRuntime:
+    def test_dotted_path_extracts_the_account_id(self):
+        check_subscription = _permit(_guard())
+
+        check_subscription.assert_called_once()
+        assert check_subscription.call_args.args[0] == "54321"
+
+    def test_policy_filter_still_works(self):
+        _permit(_guard(jq_filter=POLICY))
+
+    def test_constant_literal_filter(self):
+        _permit(_guard(jq_filter='""'))
+
+    @pytest.mark.parametrize("jq_filter", HOSTILE_FILTERS)
+    def test_hostile_filter_is_rejected(self, jq_filter):
+        # Rejected as misconfigured without ever reaching jq.
+        guard = _guard(jq_filter=jq_filter)
+
+        with pytest.raises(PermissionError, match="ContentGuard misconfigured"):
+            _permit(guard)
+
+    def test_wrong_header_shape_denies_instead_of_raising(self):
+        # jq raises when indexing a string; that must deny, not surface a 500.
+        guard = _guard()
+
+        with (
+            mock.patch("pulp_service.app.models.check_subscription", return_value=True),
+            pytest.raises(PermissionError, match="Access denied"),
+        ):
+            guard.permit(_request({"x-rh-identity": _header({"identity": "not-an-object"})}))
+
+    def test_missing_identity_header_challenges(self):
+        from pulp_service.exceptions import AuthenticationError
+
+        with pytest.raises(AuthenticationError):
+            _guard().permit(_request({}))
+
+    def test_malformed_base64_is_denied(self):
+        with pytest.raises(PermissionError, match="Access denied"):
+            _guard().permit(_request({"x-rh-identity": "e30"}))
+
+    def test_non_ascii_header_is_denied(self):
+        # b64decode raises ValueError for non-ASCII input, which once escaped as a 500.
+        with pytest.raises(PermissionError, match="Access denied"):
+            _guard().permit(_request({"x-rh-identity": "é30="}))
+
+    @override_settings(ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT=True)
+    def test_no_result_filter_is_denied_not_raised(self):
+        # Only reachable through the operator escape hatch: every grammar-allowed filter
+        # produces a value. 'empty' yields none, so .first() raises StopIteration, which must
+        # become a denial rather than escape permit() as a 500.
+        with pytest.raises(PermissionError, match="Access denied"):
+            _permit(_guard(jq_filter="empty"))
+
+    def test_feature_denial_still_denies(self):
+        guard = _guard()
+        with (
+            mock.patch("pulp_service.app.models.check_subscription", return_value=False),
+            pytest.raises(PermissionError, match="Access denied"),
+        ):
+            guard.permit(_request({"x-rh-identity": _header()}))
+
+    @override_settings(ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT=True)
+    def test_insecure_setting_is_an_escape_hatch(self):
+        # The flag is the operator's way to run any filter; both guard types must honour it.
+        _permit(_guard(jq_filter=".identity.account_number | tostring"))
+
+
+class TestSerializer:
+    @pytest.mark.parametrize("jq_filter", [None, DOTTED, POLICY, '""'])
+    def test_accepts_filters_the_runtime_accepts(self, jq_filter):
+        assert FeatureContentGuardSerializer().validate_jq_filter(jq_filter) == jq_filter
+
+    @pytest.mark.parametrize("jq_filter", HOSTILE_FILTERS)
+    def test_rejects_filters_outside_the_policy(self, jq_filter):
+        with pytest.raises(ValidationError):
+            FeatureContentGuardSerializer().validate_jq_filter(jq_filter)
+
+    def test_empty_string_is_rejected_like_header_guards(self):
+        with pytest.raises(ValidationError):
+            FeatureContentGuardSerializer().validate_jq_filter("")
+
+    @override_settings(ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT=True)
+    def test_insecure_setting_bypasses_validation(self):
+        assert FeatureContentGuardSerializer().validate_jq_filter("env") == "env"
