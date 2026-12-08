@@ -6,6 +6,7 @@ These assert the *installed* method, not the module function, so a change to
 """
 
 import json
+import time
 from base64 import b64encode
 from unittest import mock
 from unittest.mock import MagicMock
@@ -20,6 +21,11 @@ from pulpcore.app.serializers import HeaderContentGuardSerializer
 
 from pulp_service.app import header_content_guard_overrides
 from pulp_service.exceptions import AuthenticationError
+from pulp_service.tests.unit.jq_filter_corpus import (
+    ALLOWED_EXTRA_FILTERS,
+    DEPLOYED_FILTERS,
+    HOSTILE_FILTERS,
+)
 
 IDENTITY = {"identity": {"org_id": "12345", "type": "User", "user": {"username": "jdoe"}}}
 
@@ -160,6 +166,76 @@ class TestInsecureSettingIsAnEscapeHatch:
         guard = _guard(jq_filter=self.OUTSIDE_GRAMMAR, header_value="12345")
 
         with pytest.raises(PermissionError, match="ContentGuard misconfigured"):
+            guard.permit(_request({"x-rh-identity": _identity_header()}))
+
+
+class TestCorpusThroughInstalledGuard:
+    """
+    The whole shared corpus, exercised through the installed override.
+
+    Without these, a filter could be accepted by ``is_allowed_filter`` while the guard rejects
+    it (or the reverse), and only the policy tests would notice.
+    """
+
+    @pytest.mark.parametrize("jq_filter", DEPLOYED_FILTERS + ALLOWED_EXTRA_FILTERS)
+    def test_serializer_accepts_every_allowed_filter(self, jq_filter):
+        assert HeaderContentGuardSerializer().validate_jq_filter(jq_filter) == jq_filter
+
+    @pytest.mark.parametrize("jq_filter", DEPLOYED_FILTERS + ALLOWED_EXTRA_FILTERS)
+    def test_permit_does_not_report_allowed_filters_as_misconfigured(self, jq_filter):
+        # An allowed filter may still fail to match this header, but it must never be reported
+        # as a misconfiguration: that would mean the guard and the policy disagree.
+        guard = _guard(jq_filter=jq_filter, header_value="never-matches")
+
+        with pytest.raises(PermissionError) as exc_info:
+            guard.permit(_request({"x-rh-identity": _identity_header()}))
+
+        assert "misconfigured" not in str(exc_info.value).lower()
+
+    @pytest.mark.parametrize("jq_filter", HOSTILE_FILTERS)
+    def test_serializer_rejects_every_hostile_filter(self, jq_filter):
+        with pytest.raises(ValidationError):
+            HeaderContentGuardSerializer().validate_jq_filter(jq_filter)
+
+    @pytest.mark.parametrize("jq_filter", [f for f in HOSTILE_FILTERS if f.values[0]])
+    def test_permit_rejects_every_hostile_filter(self, jq_filter):
+        # Denied as misconfigured without ever reaching jq, which is what makes the amplified
+        # filters harmless in the content app.
+        guard = _guard(jq_filter=jq_filter)
+
+        with pytest.raises(PermissionError, match="ContentGuard misconfigured"):
+            guard.permit(_request({"x-rh-identity": _identity_header()}))
+
+    def test_amplification_filter_is_rejected_quickly(self):
+        # [.,.,.] x18 is ~150 chars and would produce gigabytes if it reached jq.
+        omitted = "|".join(["[.,.,.]"] * 18) + " | tostring"
+        guard = _guard(jq_filter=omitted)
+
+        started = time.perf_counter()
+        with pytest.raises(PermissionError, match="ContentGuard misconfigured"):
+            guard.permit(_request({"x-rh-identity": _identity_header()}))
+        elapsed = time.perf_counter() - started
+
+        assert elapsed < 0.5, f"rejecting the amplified filter took {elapsed:.2f}s"
+
+
+class TestEscapeHatchErrors:
+    """With the deprecated setting on, jq failures must deny rather than raise."""
+
+    @override_settings(ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT=True)
+    def test_no_result_filter_is_denied_not_raised(self):
+        # 'empty' yields no value, so .first() raises StopIteration. That must become a denial;
+        # it previously escaped permit() as a 500 while the flag was on.
+        guard = _guard(jq_filter="empty", header_value="anything")
+
+        with pytest.raises(PermissionError, match="Access denied"):
+            guard.permit(_request({"x-rh-identity": _identity_header()}))
+
+    @override_settings(ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT=True)
+    def test_uncompilable_filter_is_denied_not_raised(self):
+        guard = _guard(jq_filter=".identity |", header_value="anything")
+
+        with pytest.raises(PermissionError, match="Access denied"):
             guard.permit(_request({"x-rh-identity": _identity_header()}))
 
 

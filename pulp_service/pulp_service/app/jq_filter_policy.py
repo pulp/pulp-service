@@ -63,9 +63,6 @@ LITERAL_IDENTIFIERS = frozenset({"true", "false", "null"})
 # Identifiers allowed to appear as a term. Extending this is the only way to widen the language.
 ALLOWED_FUNCTION_IDENTIFIERS = frozenset({"tostring"})
 
-# Keywords. Reserved words may not be used as object keys in a path.
-KEYWORDS = frozenset({"if", "then", "else", "end"})
-
 # Upper bound on filter length. The longest filter observed in the deployed corpus is well
 # under 200 characters; the cap keeps tokenizing linear in a bounded input.
 MAX_FILTER_LENGTH = 512
@@ -406,14 +403,13 @@ class _Parser:
             raise PolicyError(_("Array elements must be object paths or literals in jq filters."))
 
     def _path(self):
-        self._expect_path_segment(self._peek()[1])
-        while self._peek()[0] == "SEGMENT":
-            self._expect_path_segment(self._peek()[1])
-
-    def _expect_path_segment(self, value):
-        if value in KEYWORDS:
-            raise PolicyError(_("Reserved word %(word)r cannot be used as an object key.") % {"word": value})
+        # Any identifier is a valid key, including words that are keywords in other positions:
+        # jq accepts .if, .then and .end as field names, and so does pulpcore's dotted-path
+        # regex, so rejecting them would only make this grammar narrower than the code it
+        # replaces.
         self._expect("SEGMENT")
+        while self._peek()[0] == "SEGMENT":
+            self._expect("SEGMENT")
 
     def _expect_identifier(self, expected):
         kind, value = self._advance()
