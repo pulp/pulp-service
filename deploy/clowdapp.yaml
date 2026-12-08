@@ -583,6 +583,8 @@ objects:
             cpu: ${{PULP_CONTENT_CPU_LIMIT}}
             memory: ${{PULP_CONTENT_MEMORY_LIMIT}}
         env:
+          - name: PULP_NPM_WHOAMI_USERNAME_RESOLVER
+            value: "pulp_service.app.content.npm_whoami_username"
           - name: PULP_MAVEN_PATH_INDEX_CACHE_DIR
             value: "/var/lib/pulp/tmp/path-index-cache"
           - name: PULP_OTEL_ENABLED
