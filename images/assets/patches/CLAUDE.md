@@ -53,12 +53,15 @@ The separate `oci-storage-backup-setup` repository is unaffected.
 - **Description:** Makes the task-execution path honor pulp-service `TaskProfilingConfig` records (PULP-2863, the behavior PULP-2862 deliberately left out). In `_perform_task`, when a task has no `profile_options` set via the `X-Task-Diagnostics` header, it consults configs matching the task's `task_name` and one of its reserved repositories (matched by PRN against `reserved_resources_record`), samples each config's `probability`, and runs the union of the selected configs' profilers. The result is intersected with `settings.TASK_DIAGNOSTICS` by the existing code, so a profiler not enabled on the worker is skipped — identical to the header path, producing the same retrievable `profile_artifacts`. The `pulp_service` import is lazy and guarded, so a pulpcore without pulp_service (or a task with no matching/selected config) behaves exactly as before, with no added overhead.
 - **Upstream:** not submitted and not upstreamable as-is: the carry reads a pulp_service model, and pulpcore must not depend on pulp_service. Intentional service-only patch (a general pulpcore extension point would be the upstream path, out of scope for PULP-2863). Functional tests live in `pulp_service/pulp_service/tests/functional/test_task_profiling.py`.
 
-### 0086 - Allow constant string-literal jq filters in HeaderContentGuard
+### No patch: HeaderContentGuard jq handling
 
-- **Package:** pulpcore
-- **Files:** `pulpcore/app/models/publication.py`, `pulpcore/app/serializers/publication.py`
-- **Description:** pulpcore 3.124.0 (CVE-2026-123084) stopped running arbitrary jq in `HeaderContentGuard.permit()`. Unless `ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT` is enabled, a `jq_filter` must be a simple dotted path (`.a.b.c`), and anything else raises `PermissionError`. The per-domain identity guard that `signals._provision_domain_content_guards()` creates uses `jq_filter='""'`: a constant that ignores the header content, so the guard only asserts a valid `x-rh-identity` header is present. `""` is not a dotted path, so without this patch every domain's identity guard fails closed, both in the content app and in `PulpServiceAccessPolicy` content-guard checks. The migration tool `management_tools/apply-identity-content-guards.py` creates the same kind of guard with `jq_filter='"identity-present"'` and `header_value='identity-present'`. Fix: treat non-interpolated constant string-literal filters (a quoted string with no escapes, backslashes, or unescaped control characters) as constants (`header_value = literal content`) without invoking jq. The header must still be present, Base64 encoded and valid JSON, which matches the 3.123.x jq behavior. `HeaderContentGuardSerializer.validate_jq_filter()` accepts the same literals, so a full API update of a default identity guard doesn't fail with 400. Any other non-dotted filter is still rejected by both, so the CVE mitigation is preserved and the insecure flag stays disabled. Applies after 0078, which touches the same method.
-- **Upstream:** Candidate for a pulpcore change: treat constant string-literal filters as a built-in presence-only mode. Drop this patch once a pulpcore release supports that (or once the service guards stop using constant string-literal jq filters).
+HeaderContentGuard's jq behaviour is **not** a patch. pulpcore 3.124.0 (CVE-2026-123084)
+restricts `jq_filter` to dotted paths, and the filters already deployed cannot all be rewritten.
+`pulp_service.app.header_content_guard_overrides` replaces `HeaderContentGuard.permit` and
+`HeaderContentGuardSerializer.validate_jq_filter` from `PulpServicePluginAppConfig.ready()`, using
+`pulp_service.app.jq_filter_policy` to validate a small grammar before running the filter in jq
+with the environment shadowed. Keeping this out of the patch stack means no build-time hunk can
+drift from the pulpcore version, and the tokenizer, parser and tests are ordinary source.
 
 ### 0085 - Batch RepositoryContent inserts in add_content
 
