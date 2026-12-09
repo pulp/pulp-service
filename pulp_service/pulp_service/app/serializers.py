@@ -71,27 +71,19 @@ class FeatureContentGuardSerializer(ContentGuardSerializer, GetOrCreateSerialize
         child=serializers.CharField(),
         help_text=_("The list of features required to access the content."),
     )
-    # Stricter than HeaderContentGuard on purpose: this guard needs the filter to extract an
-    # account id. Declaring the field here makes DRF reject an omitted or blank value, which
-    # validate_jq_filter() alone cannot do - it is skipped for an omitted optional field, and
-    # the insecure-processing setting bypasses it for a blank one.
-    jq_filter = serializers.CharField(
-        help_text=_(
-            "A dotted path, constant string literal or restricted-grammar filter used to "
-            "extract the account id from the Base64 decoded JSON header."
-        ),
-        allow_null=False,
-        allow_blank=False,
-        required=True,
-    )
 
     def validate_jq_filter(self, value):
         # Same policy as HeaderContentGuardSerializer: the content app evaluates this guard's
         # jq_filter, so the API must not accept a filter the content app would reject.
         if not value:
-            # FeatureContentGuard extracts an account id from the header, so a guard without a
-            # filter could only ever deny. Reject it here instead of storing a dead guard; the
-            # policy module cannot do this because the insecure setting deliberately skips it.
+            # An explicit null or a blank filter can never work: the guard needs the filter to
+            # extract an account id, so permit() would deny every request. Reject the write
+            # instead of storing a dead guard. The policy module cannot do this, because the
+            # insecure setting deliberately skips it.
+            #
+            # An *omitted* filter is still accepted: making the field required would be an API
+            # contract change for clients that create feature guards without one, and permit()
+            # already reports that state as a misconfiguration rather than crashing.
             raise serializers.ValidationError(_("A feature guard needs a jq_filter to extract the account id."))
         return _validate_jq_filter(self, value)
 

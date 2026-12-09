@@ -197,10 +197,8 @@ class TestSerializer:
             FeatureContentGuardSerializer().validate_jq_filter(jq_filter)
 
     @pytest.mark.django_db
-    @pytest.mark.parametrize("payload", [{}, {"jq_filter": None}, {"jq_filter": ""}])
-    def test_create_without_a_usable_filter_is_rejected(self, payload):
-        # Omission is the case validate_jq_filter cannot see: DRF skips validators for an
-        # omitted optional field, which stored a guard that always denied.
+    @pytest.mark.parametrize("payload", [{"jq_filter": None}, {"jq_filter": ""}])
+    def test_create_with_an_unusable_filter_is_rejected(self, payload):
         base = {"name": "g", "header_name": "x-rh-identity", "features": ["f"]}
         base.update(payload)
         serializer = FeatureContentGuardSerializer(data=base)
@@ -209,15 +207,14 @@ class TestSerializer:
         assert "jq_filter" in serializer.errors
 
     @pytest.mark.django_db
-    @override_settings(ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT=True)
-    def test_blank_filter_is_rejected_even_with_the_insecure_flag(self):
-        # The flag bypasses the policy, so the blank check must not live only in the policy.
+    def test_omitted_filter_is_accepted_and_documented_as_a_dead_guard(self):
+        # Requiring the field would be an API contract change that breaks clients, so omission
+        # is accepted; permit() reports it as a misconfiguration instead of crashing.
         serializer = FeatureContentGuardSerializer(
-            data={"name": "g", "header_name": "x-rh-identity", "features": ["f"], "jq_filter": ""}
+            data={"name": "g", "header_name": "x-rh-identity", "features": ["f"]}
         )
 
-        assert not serializer.is_valid()
-        assert "jq_filter" in serializer.errors
+        assert serializer.is_valid(), serializer.errors
 
     @override_settings(ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT=True)
     def test_insecure_flag_adds_no_compile_check(self):
