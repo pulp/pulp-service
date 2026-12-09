@@ -554,14 +554,14 @@ objects:
           httpGet:
             path: /healthz
             port: web
-          initialDelaySeconds: 60
+          initialDelaySeconds: 15
           periodSeconds: 10
           timeoutSeconds: 2
           failureThreshold: 3
         livenessProbe:
           tcpSocket:
             port: web
-          initialDelaySeconds: 60
+          initialDelaySeconds: 15
           periodSeconds: 30
           timeoutSeconds: 2
           failureThreshold: 5
@@ -2569,13 +2569,13 @@ parameters:
     value: ".*"
   - name: PULP_API_REPLICAS
     description: Number of pulp api replicas
-    value: "1"
+    value: "2"
   - name: KEDA_PROMETHEUS_SERVER_ADDRESS
     description: Prometheus server address for KEDA ScaledObject triggers
     value: "http://app-sre-prometheus.app-sre-observability-per-cluster.svc.cluster.local:9090"
   - name: PULP_API_MIN_REPLICA_COUNT
     description: Minimal number of pulp api replicas
-    value: "1"
+    value: "2"
   - name: PULP_API_MAX_REPLICA_COUNT
     description: Maximum number of pulp api replicas
     value: "10"
@@ -2611,7 +2611,7 @@ parameters:
     value: "150m"
   - name: PULP_MIGRATE_DB_CPU_LIMIT
     description: Limit of CPU use by migrate-db pods
-    value: "300m"
+    value: "1500m"
   - name: PULP_MIGRATE_DB_MEMORY_REQUEST
     description: Amount of memory to request for migrate-db pods
     value: "512Mi"
