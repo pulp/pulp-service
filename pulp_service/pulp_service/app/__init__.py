@@ -18,9 +18,11 @@ class PulpServicePluginAppConfig(PulpPluginAppConfig):
         from . import signals  # noqa: F401
         from .header_content_guard_overrides import apply_header_content_guard_overrides
         from .pulpcore_access_policy_overrides import apply_pulpcore_access_policy_overrides
+        from .registry_overrides import apply_registry_overrides
 
         apply_pulpcore_access_policy_overrides()
         apply_header_content_guard_overrides()
+        apply_registry_overrides()
 
         post_migrate.connect(
             _populate_domain_view_access_policies,
