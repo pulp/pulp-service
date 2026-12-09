@@ -219,7 +219,7 @@ These are accessible throughout the request lifecycle and in async tasks.
 *Plugin-specific authentication - extends upstream Pulpcore auth classes*
 
 1. **RHServiceAccountCertAuthentication** - X.509 certificate authentication (plugin-specific)
-2. **RHTermsBasedRegistryAuthentication** - Terms-Based Registry credentials combining org_id with username (plugin-specific)
+2. **RHTermsBasedRegistryAuthentication** - Terms-Based Registry credentials combining org_id with username; also accepts `type: ServiceAccount` identities (service access tokens, jwt-auth service accounts) as `org_id|service_account.username` (plugin-specific)
 3. **TurnpikeTermsBasedRegistryAuthentication** - Turnpike registry-auth format (plugin-specific)
 4. **RHSamlAuthentication** - SAML authentication via X-RH-IDENTITY header (plugin-specific)
 5. **SessionAuthentication** - Django session-based auth (upstream DRF)

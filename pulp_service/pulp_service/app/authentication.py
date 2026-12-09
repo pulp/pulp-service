@@ -91,8 +91,15 @@ class RHServiceAccountCertAuthentication(OrgGroupAssignmentMixin, JSONHeaderRemo
 
 class RHTermsBasedRegistryAuthentication(OrgGroupAssignmentMixin, JSONHeaderRemoteAuthentication):
     header = "HTTP_X_RH_IDENTITY"
-    # Combines org_id with username - falls back to "|username" if org_id is missing
-    jq_filter = r'.identity | if .user.username then "\(.org_id // "")|\(.user.username)" else null end'
+    # Username is "org_id|username" (or "|username" if org_id is missing), taken from .user for
+    # user identities, or from .service_account for type "ServiceAccount" identities (service
+    # access tokens and jwt-auth service accounts). .user wins if both are present.
+    jq_filter = (
+        r'.identity | if .user.username then "\(.org_id // "")|\(.user.username)" '
+        r'elif .type == "ServiceAccount" and .service_account.username '
+        r'then "\(.org_id // "")|\(.service_account.username)" '
+        "else null end"
+    )
 
 
 class TurnpikeTermsBasedRegistryAuthentication(OrgGroupAssignmentMixin, JSONHeaderRemoteAuthentication):
