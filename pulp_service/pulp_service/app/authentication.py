@@ -96,7 +96,8 @@ class RHTermsBasedRegistryAuthentication(OrgGroupAssignmentMixin, JSONHeaderRemo
     # access tokens and jwt-auth service accounts). .user wins if both are present.
     jq_filter = (
         r'.identity | if .user.username then "\(.org_id // "")|\(.user.username)" '
-        r'elif .type == "ServiceAccount" and .service_account.username '
+        r'elif .type == "ServiceAccount" and (.service_account.username | type) == "string" '
+        r'and .service_account.username != "" '
         r'then "\(.org_id // "")|\(.service_account.username)" '
         "else null end"
     )

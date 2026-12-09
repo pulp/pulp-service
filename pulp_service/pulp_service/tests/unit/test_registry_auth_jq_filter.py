@@ -57,6 +57,16 @@ def username_for(identity):
             id="user-block-wins",
         ),
         pytest.param({"x509": {"subject_dn": "CN=foo"}}, None, id="x509"),
+        pytest.param(
+            {"type": "ServiceAccount", "org_id": "321", "service_account": {"username": ""}},
+            None,
+            id="service-account-blank-username",
+        ),
+        pytest.param(
+            {"type": "ServiceAccount", "org_id": "321", "service_account": {"username": 123}},
+            None,
+            id="service-account-non-string-username",
+        ),
     ],
 )
 def test_registry_auth_username(identity, expected):

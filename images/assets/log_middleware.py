@@ -46,6 +46,12 @@ class UserExtractionMiddleware:
                     # Turnpike registry-auth
                     elif "registry" in identity and "username" in identity["registry"]:
                         username = identity["registry"]["username"]
+                    # Service account (service access token or jwt-auth)
+                    elif (
+                        "service_account" in identity
+                        and "username" in identity["service_account"]
+                    ):
+                        username = identity["service_account"]["username"]
 
                     # Org ID
                     if "org_id" in identity:
