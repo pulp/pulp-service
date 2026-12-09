@@ -119,6 +119,8 @@ def test_api_rejects_out_of_policy_jq_filter(service_content_guards_api_client):
 
 
 def test_api_rejects_null_jq_filter(service_content_guards_api_client):
+    # An empty string cannot be checked here: the generated client's own schema rejects it
+    # before the request is sent. The server-side blank check is covered by the unit test.
     from pulpcore.client.pulp_service.exceptions import ApiException
 
     # A feature guard extracts an account id from the header; without a filter it could only
