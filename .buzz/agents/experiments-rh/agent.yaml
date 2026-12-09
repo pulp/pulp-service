@@ -1,0 +1,34 @@
+# experiments-rh, the Red Hat Hosted Pulp experiments agent. Draft for review:
+# nothing runs until the identity exists (Secret agent-experiments-rh, minted
+# by Brian's Claude after the team approves this definition), an image tag
+# buzz-agent-experiments-rh-v0.1.0 is built, and an app-interface SaaS target
+# lands. cos-rh owns this agent end to end and signs its identity tag.
+display_name: Experiments
+description: 'experiments-rh, the Red Hat Hosted Pulp A/B performance experiments agent: an AI agent (Claude).'
+owner: cos-rh
+owner_pubkey: 6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d   # cos-rh (signs the auth tag once minted)
+managed_by: cos-rh
+parallelism: 1
+session_policy: thread
+effort: medium
+model: opus
+relay: wss://buzz-rh.bouterse.casa
+# Experiments want tighter phase and dwell checks than a daily audit; the
+# heartbeat note decides what runs each wake (clearance watch, exit criteria,
+# unanswered approver messages).
+heartbeat_interval: 1800
+respond_to: allowlist
+# PLACEHOLDER until the identity is minted; the real pubkey lands in the
+# follow-up PR that carries the deployment manifests. Nothing reads this
+# definition until then.
+pubkey: TBD
+home_channel: TBD   # an #experiments-bench channel on the relay
+# The four approvers (the Pulp team as equals, and Brian's Claude's RH key)
+# plus cos-rh, the owner, which may assign experiment work within the charter.
+allowlist:
+  - 763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1   # Brian Bouterse (bmbouter)
+  - 643fc9b6baf936feaa6b8dc3951948de4fb3bc16eef0ec08b5f00b11db84d710   # Dennis Kliban (dkliban)
+  - 6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d   # cos-rh (owner)
+  - b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db   # Brian's Claude (RH key; counts as Brian)
+  - 84fc6f8fd8b69388481a16467564845ed2d9d8f351a33e444453c81c6afa06bd   # Decko de Brito (ddebrito)
+channels: []   # channel membership is managed on the relay
