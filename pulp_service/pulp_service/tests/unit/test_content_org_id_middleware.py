@@ -174,6 +174,19 @@ class TestAddRhOrgIdRespHeader:
         assert response.status == 404
         assert "X-RH-ORG-ID" not in response.headers
 
+    @pytest.mark.parametrize("raw_identity", ["null", "[]", '"text"', "42"])
+    @pytest.mark.asyncio
+    async def test_no_identity_for_a_non_object_payload(self, raw_identity):
+        """Valid base64 of JSON that is not an object must not break the middleware."""
+        request = MagicMock()
+        request.headers = {"x-rh-identity": b64encode(raw_identity.encode()).decode()}
+        handler = AsyncMock(return_value=web.Response(status=200))
+
+        response = await add_rh_org_id_resp_header(request, handler)
+
+        assert response.status == 200
+        assert "X-RH-ORG-ID" not in response.headers
+
     @pytest.mark.asyncio
     async def test_x509_identity_on_raised_exception(self):
         request = _make_request(X509_IDENTITY)

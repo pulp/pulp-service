@@ -170,6 +170,8 @@ def _set_org_id_header(request, response):
         identity = json.loads(b64decode(rh_identity_header))
     except Exception:
         return
+    if not isinstance(identity, dict):
+        return
 
     # non-entitlement certs (x509, SAML) have a different structure without identity.org_id
     if "identity" in identity and "org_id" in identity["identity"]:
