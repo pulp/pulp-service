@@ -175,6 +175,32 @@ def _teardown_service_domains(created, pulpcore_bindings, bindings_cfg, monitor_
         raise RuntimeError(f"create_service_domain cleanup failed for domains: {cleanup_errors}")
 
 
+def _post_create_domain(bindings_cfg, name=None, *, identity_header=None, auth=None, group_name=None):
+    """POST /api/pulp/create-domain/ and return the created domain (SimpleNamespace).
+
+    Shared by the function-scoped create_service_domain fixture and by scopes that
+    cannot use it (e.g. the module-scoped lightwell setup, which registers its own
+    teardown through _teardown_service_domains instead of the per-test cleanup).
+    """
+    name = name or str(uuid.uuid4())
+    headers = {}
+    if identity_header is not None:
+        headers["x-rh-identity"] = identity_header.decode() if isinstance(identity_header, bytes) else identity_header
+    body = {"name": name}
+    if group_name:
+        body["group_name"] = group_name
+    resp = requests.post(
+        urljoin(bindings_cfg.host, "/api/pulp/create-domain/"),
+        headers=headers or None,
+        json=body,
+        auth=auth,
+        timeout=30,
+    )
+    assert resp.status_code == 201, f"create-domain failed: {resp.status_code} {resp.text}"
+    domain = resp.json()
+    return SimpleNamespace(name=domain["name"], pulp_href=domain["pulp_href"])
+
+
 @pytest.fixture
 def create_service_domain(pulpcore_bindings, bindings_cfg, template_domain_s3, monitor_task):  # noqa: ARG001
     """Create a domain via the self-service ``POST /api/pulp/create-domain/`` endpoint.
@@ -191,26 +217,11 @@ def create_service_domain(pulpcore_bindings, bindings_cfg, template_domain_s3, m
     created = []
 
     def _create(name=None, *, identity_header=None, auth=None, group_name=None):
-        name = name or str(uuid.uuid4())
-        headers = {}
-        if identity_header is not None:
-            headers["x-rh-identity"] = (
-                identity_header.decode() if isinstance(identity_header, bytes) else identity_header
-            )
-        body = {"name": name}
-        if group_name:
-            body["group_name"] = group_name
-        resp = requests.post(
-            urljoin(bindings_cfg.host, "/api/pulp/create-domain/"),
-            headers=headers or None,
-            json=body,
-            auth=auth,
-            timeout=30,
+        domain = _post_create_domain(
+            bindings_cfg, name, identity_header=identity_header, auth=auth, group_name=group_name
         )
-        assert resp.status_code == 201, f"create-domain failed: {resp.status_code} {resp.text}"
-        domain = resp.json()
-        created.append((domain["pulp_href"], domain["name"]))
-        return SimpleNamespace(name=domain["name"], pulp_href=domain["pulp_href"])
+        created.append((domain.pulp_href, domain.name))
+        return domain
 
     yield _create
 

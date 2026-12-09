@@ -15,14 +15,23 @@ and these tests create the lightwell domain per-run, the configure_lightwell_dom
 assigns the same two roles explicitly (mirroring the migration).
 
 These follow the pattern used in test_group_based_permissions.py (group setup via gen_group
-/ UsersApi / GroupsUsersApi) and test_content_guard_permission.py (the "lightwell"
-domain/PyPI fixtures).
+/ UsersApi / GroupsUsersApi) and test_content_guard_permission.py (the guarded PyPI
+distribution fixture).
 
-NOTE: like test_content_guard_permission.py, this is keyed off the literal domain name
-"lightwell" (see pulp_service.app.authorization.LIGHTWELL_DOMAIN_NAME), so the domain created
-here can't use a random per-test suffix. These tests assume they run against an ephemeral
-Pulp instance where no "lightwell" domain already exists, and are not run concurrently with
-other tests that also create a "lightwell" domain.
+The lightwell domain is built ONCE per module (not per test): every test in this file
+asserts read/permission behavior against a long-lived domain, exactly like a real
+deployment, and nothing a test writes survives it (per-test users and group memberships
+are still created and cleaned per test by gen_readonly_group_member). This collapses the
+per-test domain create/teardown rounds -- in CI that churn dominated this module's wall
+clock, each build costing tens of seconds of server-side tasks under load.
+
+NOTE: like test_lightwell_content_listing_permission.py, this is keyed off the literal
+domain name "lightwell" (see pulp_service.app.authorization.LIGHTWELL_DOMAIN_NAME), so
+the domain created here can't use a random per-test suffix. These tests assume they run
+against an ephemeral Pulp instance where no "lightwell" domain already exists, are not run
+concurrently with other tests that also create a "lightwell" domain (the listing tests run
+in the same serial module sequence), and the module teardown deletes the domain so the
+next module starts clean.
 """
 
 import json
@@ -33,6 +42,8 @@ from uuid import uuid4
 import pytest
 import requests
 from django.conf import settings
+
+from pulp_service.tests.functional.conftest import _post_create_domain, _teardown_service_domains
 
 # An org with no role on the test domain and no lightwell-network
 # feature entitlement; only used to own the test domain/repo/distribution.
@@ -61,37 +72,43 @@ def _combined_username(org_id, username):
     return f"{org_id}|{username}"
 
 
-@pytest.fixture
-def lightwell_readonly_group(gen_group):
-    """The hardcoded read-only group, created with its real (hardcoded) name."""
+@pytest.fixture(scope="module")
+def lightwell_readonly_group(pulpcore_bindings):
+    """The hardcoded read-only group, created once per module with its real (hardcoded)
+    name; module-scoped so it outlives the per-test members created in the tests."""
     policy = getattr(settings, "DOMAIN_ACCESS_POLICIES", {}).get("lightwell", {})
     group = policy.get("readonly_group")
-    return gen_group(name=group)
+    created = pulpcore_bindings.GroupsApi.create({"name": group})
+    yield created
+    pulpcore_bindings.GroupsApi.delete(created.pulp_href)
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def configure_lightwell_domain(
     anonymous_user,
-    gen_object_with_cleanup,
-    add_to_cleanup,
     pulpcore_bindings,
     file_bindings,
     python_bindings,
     service_content_guards_api_client,
     bindings_cfg,
-    create_service_domain,
+    monitor_task,
     lightwell_readonly_group,
 ):
     """
     Creates the "lightwell" domain (owned by DOMAIN_OWNER_ORG_ID, no relation to the
-    read-only group), with a File repository and a PyPI-distributed Python repository.
+    read-only group) once per module, with a File repository, a PyPI-distributed Python
+    repository behind a lightwell-network feature guard.
 
     Under RBAC the read-only group grants access via RBAC roles rather than a
     legacy permission special case: this fixture assigns the group the same roles
     migration 0019 grants it on the lightwell domain -- object-level core.domain_viewer
     (so the domain is visible in listings) and domain-scoped service.domain_viewer (so
     members can read content inside the domain). Real deployments get these at migrate
-    time; here the domain is created per-test, so the fixture assigns them explicitly.
+    time; here the domain is created per-module, so the fixture assigns them explicitly.
+
+    The domain and its fixture-owned objects are torn down at the end of the module
+    through _teardown_service_domains (same machinery as the per-test
+    create_service_domain cleanup), so the next module starts clean.
 
     Returns (repos_url, pypi_url, owner_header).
     """
@@ -99,22 +116,13 @@ def configure_lightwell_domain(
 
     with anonymous_user:
         # Under RBAC non-admins create domains via the self-service endpoint, not DomainsApi.
-        domain = create_service_domain(LIGHTWELL_DOMAIN_NAME, identity_header=owner_header)
-
-        # monitor_task (used by gen_object_with_cleanup for the async PyPI distribution create
-        # below) reads via pulpcore_bindings.TasksApi, which shares this client and needs the
-        # identity header while inside anonymous_user (basic auth is stripped there).
-        pulpcore_bindings.DomainsApi.api_client.default_headers["x-rh-identity"] = owner_header
+        domain = _post_create_domain(bindings_cfg, LIGHTWELL_DOMAIN_NAME, identity_header=owner_header)
 
         file_bindings.RepositoriesFileApi.api_client.default_headers["x-rh-identity"] = owner_header
-        gen_object_with_cleanup(
-            file_bindings.RepositoriesFileApi, {"name": str(uuid4())}, pulp_domain=LIGHTWELL_DOMAIN_NAME
-        )
+        file_bindings.RepositoriesFileApi.create({"name": str(uuid4())}, pulp_domain=LIGHTWELL_DOMAIN_NAME)
 
         python_bindings.RepositoriesPythonApi.api_client.default_headers["x-rh-identity"] = owner_header
-        repo = gen_object_with_cleanup(
-            python_bindings.RepositoriesPythonApi, {"name": str(uuid4())}, pulp_domain=LIGHTWELL_DOMAIN_NAME
-        )
+        repo = python_bindings.RepositoriesPythonApi.create({"name": str(uuid4())}, pulp_domain=LIGHTWELL_DOMAIN_NAME)
 
         from pulpcore.client.pulp_service import ServiceFeatureContentGuard
 
@@ -128,12 +136,10 @@ def configure_lightwell_domain(
             ),
             pulp_domain=LIGHTWELL_DOMAIN_NAME,
         )
-        add_to_cleanup(service_content_guards_api_client, guard.pulp_href)
 
         python_bindings.DistributionsPypiApi.api_client.default_headers["x-rh-identity"] = owner_header
         pypi_base_path = str(uuid4())
-        gen_object_with_cleanup(
-            python_bindings.DistributionsPypiApi,
+        distro_response = python_bindings.DistributionsPypiApi.create(
             {
                 "name": str(uuid4()),
                 "base_path": pypi_base_path,
@@ -143,12 +149,16 @@ def configure_lightwell_domain(
             pulp_domain=LIGHTWELL_DOMAIN_NAME,
         )
 
+    # monitor_task reads via pulpcore_bindings.TasksApi; do this AFTER the
+    # anonymous_user block restores basic auth, or the task poll 401s.
+    monitor_task(distro_response.task)
+
     # Assign the read-only group the same two roles migration 0019 grants it on the lightwell
     # domain: object-level core.domain_viewer (so the domain shows up in listings) and
     # domain-scoped service.domain_viewer (so members can read content inside the domain).
-    # Done as admin, so drop the owner identity header the async creates above left on the
-    # shared pulpcore client. The unused key of each pair must be an explicit None (the API
-    # rejects it being omitted), matching pulpcore's own gen_user role helpers.
+    # Done as admin, so drop the owner identity header the anonymous-block creates above
+    # left on the shared pulpcore client. The unused key of each pair must be an explicit
+    # None (the API rejects it being omitted), matching pulpcore's own gen_user role helpers.
     pulpcore_bindings.DomainsApi.api_client.default_headers.pop("x-rh-identity", None)
     pulpcore_bindings.GroupsRolesApi.create(
         lightwell_readonly_group.pulp_href,
@@ -169,6 +179,8 @@ def configure_lightwell_domain(
     python_bindings.RepositoriesPythonApi.api_client.default_headers.pop("x-rh-identity", None)
     python_bindings.DistributionsPypiApi.api_client.default_headers.pop("x-rh-identity", None)
     service_content_guards_api_client.api_client.default_headers.pop("x-rh-identity", None)
+
+    _teardown_service_domains([(domain.pulp_href, domain.name)], pulpcore_bindings, bindings_cfg, monitor_task)
 
 
 @pytest.fixture

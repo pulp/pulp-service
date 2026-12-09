@@ -6,15 +6,22 @@ lightwell domain. When the authenticated user's org has the lightwell-network fe
 (/api/v3/content/...) even without an RBAC role on the domain or Lightwell-ReadOnly group
 membership.
 
-These follow the pattern used in test_content_guard_permission.py: they exercise the real
+These follow the pattern used by test_content_guard_permission.py: they exercise the real
 Features Service (no mocking) using known staging accounts. Org LIGHTWELL_ENTITLED_ORG_ID
 has the lightwell-network feature; org LIGHTWELL_NOT_ENTITLED_ORG_ID does not.
+
+The lightwell domain is built ONCE per module (not per test). Every test here asserts
+read/permission behavior against a long-lived domain, exactly like a real deployment;
+nothing a test writes survives it. This collapses the per-test domain create/teardown
+rounds -- in CI that churn dominated this module's wall clock.
 
 NOTE: like test_lightwell_readonly_group_permission.py, this is keyed off the literal
 domain name "lightwell" (see pulp_service.app.authorization.LIGHTWELL_DOMAIN_NAME), so the
 domain created here can't use a random per-test suffix. These tests assume they run against
-an ephemeral Pulp instance where no "lightwell" domain already exists, and are not run
-concurrently with other tests that also create a "lightwell" domain.
+an ephemeral Pulp instance where no "lightwell" domain already exists, are not run
+concurrently with other tests that also create a "lightwell" domain (the readonly tests run
+in the same serial module sequence), and the module teardown deletes the domain so the
+next module starts clean.
 """
 
 import json
@@ -25,6 +32,7 @@ from uuid import uuid4
 import pytest
 import requests
 
+from pulp_service.tests.functional.conftest import _post_create_domain, _teardown_service_domains
 from pulp_service.tests.functional.constants import (
     LIGHTWELL_ENTITLED_ORG_ID,
     LIGHTWELL_NOT_ENTITLED_ORG_ID,
@@ -53,17 +61,19 @@ def _identity_header(org_id, username):
     return b64encode(json.dumps(identity).encode()).decode()
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def configure_lightwell_domain(
     anonymous_user,
-    gen_object_with_cleanup,
     pulpcore_bindings,
     file_bindings,
     bindings_cfg,
-    create_service_domain,
+    monitor_task,
 ):
     """
-    Creates the "lightwell" domain (owned by DOMAIN_OWNER_ORG_ID), with a File repository.
+    Creates the "lightwell" domain (owned by DOMAIN_OWNER_ORG_ID) once per module, with
+    a File repository. The domain is torn down at the end of the module through
+    _teardown_service_domains (same machinery as the per-test create_service_domain
+    cleanup), so the next module starts clean.
 
     Returns (content_url, repos_url, owner_header).
     """
@@ -71,12 +81,10 @@ def configure_lightwell_domain(
 
     with anonymous_user:
         # Under RBAC non-admins create domains via the self-service endpoint, not DomainsApi.
-        create_service_domain(LIGHTWELL_DOMAIN_NAME, identity_header=owner_header)
+        domain = _post_create_domain(bindings_cfg, LIGHTWELL_DOMAIN_NAME, identity_header=owner_header)
 
         file_bindings.RepositoriesFileApi.api_client.default_headers["x-rh-identity"] = owner_header
-        gen_object_with_cleanup(
-            file_bindings.RepositoriesFileApi, {"name": str(uuid4())}, pulp_domain=LIGHTWELL_DOMAIN_NAME
-        )
+        file_bindings.RepositoriesFileApi.create({"name": str(uuid4())}, pulp_domain=LIGHTWELL_DOMAIN_NAME)
 
     content_url = urljoin(bindings_cfg.host, f"/api/pulp/{LIGHTWELL_DOMAIN_NAME}/api/v3/content/file/files/")
     repos_url = urljoin(bindings_cfg.host, f"/api/pulp/{LIGHTWELL_DOMAIN_NAME}/api/v3/repositories/file/file/")
@@ -85,6 +93,8 @@ def configure_lightwell_domain(
 
     pulpcore_bindings.DomainsApi.api_client.default_headers.pop("x-rh-identity", None)
     file_bindings.RepositoriesFileApi.api_client.default_headers.pop("x-rh-identity", None)
+
+    _teardown_service_domains([(domain.pulp_href, domain.name)], pulpcore_bindings, bindings_cfg, monitor_task)
 
 
 def test_entitled_org_can_list_content(configure_lightwell_domain):
@@ -176,9 +186,13 @@ def test_entitled_org_post_denied_on_content_endpoint(configure_lightwell_domain
     assert response.status_code == 403
 
 
-@pytest.fixture
-def lightwell_readonly_group(gen_group):
-    return gen_group(name=LIGHTWELL_READONLY_GROUP_NAME)
+@pytest.fixture(scope="module")
+def lightwell_readonly_group(pulpcore_bindings):
+    """Created once per module so it outlives the per-test members; deleted at module
+    teardown (after the domain teardown, via fixture finalization order)."""
+    created = pulpcore_bindings.GroupsApi.create({"name": LIGHTWELL_READONLY_GROUP_NAME})
+    yield created
+    pulpcore_bindings.GroupsApi.delete(created.pulp_href)
 
 
 @pytest.fixture
