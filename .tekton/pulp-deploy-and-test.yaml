@@ -539,7 +539,18 @@ spec:
 
               # Generate an RSA-4096 test keypair for attestation verification tests.
               # Run inside the pulp-api container which has the cryptography library.
-              oc_wrapper exec -c pulp-api deployment/pulp-api -- python3 -c "
+              # With multiple pulp-api replicas, "exec deployment/pulp-api" may route
+              # each command to a different pod, so the keys could be generated in one
+              # pod and read (or not found) in another. Resolve a single pod first and
+              # run every command in it.
+              POD=$(oc_wrapper get pod -l pod=pulp-api -o jsonpath='{range .items[?(@.status.phase=="Running")]}{.metadata.name}{"\n"}{end}' | head -n 1)
+              if [ -z "$POD" ]; then
+                echo "No running pulp-api pod found" >&2
+                exit 1
+              fi
+              echo "Using pulp-api pod $POD"
+
+              oc_wrapper exec -c pulp-api pod/$POD -- python3 -c "
               from cryptography.hazmat.primitives.asymmetric import rsa
               from cryptography.hazmat.primitives import serialization
               key = rsa.generate_private_key(65537, 4096)
@@ -548,8 +559,8 @@ spec:
               "
 
               # Copy the generated keys out of the container
-              oc_wrapper exec -c pulp-api deployment/pulp-api -- cat /tmp/test-key.pem > /tmp/test-key.pem
-              oc_wrapper exec -c pulp-api deployment/pulp-api -- cat /tmp/test-key-private.pem > /tmp/test-key-private.pem
+              oc_wrapper exec -c pulp-api pod/$POD -- cat /tmp/test-key.pem > /tmp/test-key.pem
+              oc_wrapper exec -c pulp-api pod/$POD -- cat /tmp/test-key-private.pem > /tmp/test-key-private.pem
 
               oc_wrapper create configmap attestation-test-keys \
                 --from-file=test-key.pem=/tmp/test-key.pem \
@@ -590,13 +601,36 @@ spec:
 
               # Update the deployment to mount the volume with the bindings and install them
               # Also mount the attestation test keys and override the verification key setting
+              # The podAffinity co-locates all pulp-api replicas on one node: the bindings
+              # and python-path PVCs are ReadWriteOnce (an EBS/gp3 volume can only be
+              # attached to a single node), so replicas scheduled on different nodes would
+              # stay Pending with Multi-Attach errors. The required affinity bootstraps
+              # fine because the pods carry the "pod: pulp-api" label themselves: when no
+              # such pod exists yet (right after the Recreate strategy removes the old
+              # pods), the scheduler allows a pod that matches its own affinity terms to
+              # be scheduled anywhere, and the remaining replicas then follow it to the
+              # same node (same pattern used by the bindings Jobs in build-bindings).
               oc_wrapper patch deployment pulp-api --type=strategic -p "$(cat<<EOF
               {
                 "spec": {
                   "strategy": { "rollingUpdate": null, "type": "Recreate" },
-                  "template": { 
+                  "template": {
                     "spec": {
-                      "volumes": [  
+                      "affinity": {
+                        "podAffinity": {
+                          "requiredDuringSchedulingIgnoredDuringExecution": [
+                            {
+                              "labelSelector": {
+                                "matchLabels": {
+                                  "pod": "pulp-api"
+                                }
+                              },
+                              "topologyKey": "kubernetes.io/hostname"
+                            }
+                          ]
+                        }
+                      },
+                      "volumes": [
                         { "name": "bindings", "persistentVolumeClaim": { "claimName": "$BINDINGS_PVC"}},
                         { "name": "python-path", "persistentVolumeClaim": { "claimName": "python-path"}},
                         { "name": "attestation-test-keys", "configMap": { "name": "attestation-test-keys"}}
@@ -774,11 +808,9 @@ spec:
               ### END Adapted from ./.github/workflows/scripts/utils.sh
 
               debug_and_fail() {
-                oc_wrapper logs $(oc_wrapper get pod | grep -oE "pulp-content\S*")
-                oc_wrapper logs $(oc_wrapper get pod | grep -oE "pulp-api\S*")
-                for pod in $(oc_wrapper get pod | grep -oE "pulp-worker\S*"); do
-                  oc_wrapper logs "$pod"
-                done
+                oc_wrapper logs --timestamps -c pulp-api --prefix --tail=10000 -l pod=pulp-api
+                oc_wrapper logs --timestamps -c pulp-content --prefix --tail=10000 -l pod=pulp-content
+                oc_wrapper logs --timestamps -c pulp-worker --prefix --tail=10000 -l pod=pulp-worker
                 echo "CURL OUTPUT"
                 curl https://env-${NS}.apps.crc-eph.r9lp.p1.openshiftapps.com/api/pulp-content/default/
                 echo "ROUTES"
@@ -795,9 +827,13 @@ spec:
               curl -o unittest_requirements.txt https://raw.githubusercontent.com/pulp/pulp_rpm/${PULP_RPM_VERSION}/unittest_requirements.txt
 
               ### Adapted from ./.github/workflows/scripts/script.sh
-              cat unittest_requirements.txt | cmd_stdin_prefix bash -c "cat > /tmp/unittest_requirements.txt"
-              cat functest_requirements.txt | cmd_stdin_prefix bash -c "cat > /tmp/functest_requirements.txt"
-              cmd_prefix bash -c "HOME=/tmp/home pip3 install -r /tmp/unittest_requirements.txt -r /tmp/functest_requirements.txt"
+              # Write the requirements files to the shared python-path PVC (/tmp/home), not
+              # pod-local /tmp: with multiple pulp-api replicas, every "oc exec
+              # deployment/pulp-api" may land on a different pod, so a file written to /tmp
+              # by one exec may not exist in the pod picked by the next exec.
+              cat unittest_requirements.txt | cmd_stdin_prefix bash -c "cat > /tmp/home/unittest_requirements.txt"
+              cat functest_requirements.txt | cmd_stdin_prefix bash -c "cat > /tmp/home/functest_requirements.txt"
+              cmd_prefix bash -c "HOME=/tmp/home pip3 install -r /tmp/home/unittest_requirements.txt -r /tmp/home/functest_requirements.txt"
               # Because we pass the path to pytest -o cache_dir=/tmp/home/.cache/pytest_cache, pulpcore-manager must be in the same dir
               cmd_prefix bash -c "ln -s /usr/local/lib/pulp/bin/pulpcore-manager /tmp/home/.local/bin/pulpcore-manager || /bin/true"
               echo "CURL OUTPUT"
@@ -1005,6 +1041,17 @@ spec:
               fi
               echo "Namespace is $NS"
 
+              # Pin a single pulp-api pod and run every exec in it: with multiple
+              # pulp-api replicas, "exec deployment/pulp-api" may route each command
+              # to a different pod, and /tmp/.netrc could be written in one pod and
+              # read (or not found) in another.
+              POD=$(oc_wrapper get pod -l pod=pulp-api -o jsonpath='{range .items[?(@.status.phase=="Running")]}{.metadata.name}{"\n"}{end}' | head -n 1)
+              if [ -z "$POD" ]; then
+                echo "No running pulp-api pod found" >&2
+                exit 1
+              fi
+              echo "Using pulp-api pod $POD"
+
               CUR_DATE=$(date +%Y%m%d)
               POSTN=$(cat /workspace/postN)
               SHORT_COMMIT_SHA=$(cat /workspace/commit_sha)
@@ -1017,7 +1064,7 @@ spec:
 
               # Write .netrc into the pod for uploads (credentials via stdin, not shell args)
               printf 'machine packages.redhat.com\nlogin %s\npassword %s\n' "$PULP_USER" "$PULP_PASSWORD" | \
-                oc_wrapper exec -i -c pulp-api deployment/pulp-api -- bash -c 'cat > /tmp/.netrc && chmod 600 /tmp/.netrc'
+                oc_wrapper exec -i -c pulp-api pod/$POD -- bash -c 'cat > /tmp/.netrc && chmod 600 /tmp/.netrc'
 
               # Phase 1: Upload each schema synchronously and collect content hrefs
               # /upload/ is synchronous — returns content href directly, no task polling needed
@@ -1028,7 +1075,7 @@ spec:
                 FILENAME="api-${PACKAGE//_/-}.json"
                 echo "Uploading $FILENAME as $RELATIVE_PATH ..."
 
-                CONTENT_HREF=$(oc_wrapper exec -c pulp-api deployment/pulp-api -- bash -c \
+                CONTENT_HREF=$(oc_wrapper exec -c pulp-api pod/$POD -- bash -c \
                   "curl -sf -XPOST --netrc-file /tmp/.netrc \
                     -F 'file=@/data/${FILENAME}' \
                     -F 'relative_path=${RELATIVE_PATH}' \

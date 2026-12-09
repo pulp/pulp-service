@@ -2569,13 +2569,13 @@ parameters:
     value: ".*"
   - name: PULP_API_REPLICAS
     description: Number of pulp api replicas
-    value: "1"
+    value: "2"
   - name: KEDA_PROMETHEUS_SERVER_ADDRESS
     description: Prometheus server address for KEDA ScaledObject triggers
     value: "http://app-sre-prometheus.app-sre-observability-per-cluster.svc.cluster.local:9090"
   - name: PULP_API_MIN_REPLICA_COUNT
     description: Minimal number of pulp api replicas
-    value: "1"
+    value: "2"
   - name: PULP_API_MAX_REPLICA_COUNT
     description: Maximum number of pulp api replicas
     value: "10"
