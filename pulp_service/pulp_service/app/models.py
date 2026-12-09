@@ -55,7 +55,9 @@ class FeatureContentGuard(HeaderContentGuard, AutoAddObjPermsMixin):
         if settings.AUTHENTICATION_HEADER_DEBUG:
             try:
                 debug_value = json.loads(header_decoded_content)
-            except ValueError:
+            except (ValueError, RecursionError):
+                # RecursionError is not a ValueError: deeply nested JSON used to escape here as
+                # a 500 before evaluate_guard_filter() could deny it.
                 debug_value = header_decoded_content
             _logger.info("Authentication Header Debug enabled: %s", debug_value)
 
