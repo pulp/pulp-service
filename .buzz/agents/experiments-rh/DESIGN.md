@@ -65,9 +65,13 @@ in when needed, but the agent carries the whole lifecycle on its own.
 ## Experiment lifecycle
 
 The state artifact is a YAML file per experiment, `docs/experiments/<EXP>.yaml`
-in this repo (public: structured state and links only, never secrets or
-conversation content). One Jira epic mirrors it for tracking. Initially one
-experiment at a time; the schema supports N.
+in this repo (public: structured state and links only, never secrets,
+conversation content, customer domain names, or tenant or org ids; a canary
+domain is referred to by a label, and the label to domain mapping stays in the
+thread). One Jira epic per experiment mirrors it for tracking: creating the
+epic and commenting or transitioning it needs no extra yes, since the plan the
+team approved already named the epic. Initially one experiment at a time; the
+schema supports N.
 
 Phases, each with entry and exit criteria:
 
@@ -75,30 +79,38 @@ Phases, each with entry and exit criteria:
    (`docs/test_plans/NNNN-*.md`, following 0004) with a pre-registered decision
    rule: primary metric, thresholds, required samples per variant, rollout
    schedule, dwell times, rollback triggers. Exit: a yes in the thread to the
-   plan, candidate code merged behind the experiment flag, env vars added
-   (enabled off), deployed to stage.
+   plan; the candidate code exists on its own image tag, never in the shared
+   patch series; the env vars are added (enabled off); that image is deployed
+   to stage only.
 2. Stage soak. Enabled at the plan's stage probability. Exit criteria checked
    from log data: sample counts met, dwell met covering a traffic mix, error
    rate delta within threshold, no new error types in B.
 3. Stage evaluation. The agent posts the evidence pack and a mechanical
    verdict against the pre-registered rule. Exit: the plan's stage gate fires
-   (the rule passes) or the agent escalates. The rule, once pre-registered,
-   cannot be edited after data collection starts; if it must change, that is a
-   new proposal and the window restarts.
-4. Prod progressive rollout. The plan's schedule, for example 5, 20, 50 then a
-   ship decision. Each step: verify exit criteria of the previous step, change
-   the probability (today an app-interface parameter change plus a content
-   worker restart, so at most one step per day), verify the new probability
-   from the per event p_candidate field, reset the sample window, dwell.
-   The runtime dial below removes the restart cost.
+   (the rule passes) or the agent escalates. When the gate fires, the cleared
+   revision may merge into the shared patch series: that merge is the first
+   time experiment code leaves its own image tag, and a yes to plan covered it
+   by naming this gate. The rule, once pre-registered, cannot be edited after
+   data collection starts; if it must change, that is a new proposal and the
+   window restarts.
+4. Prod progressive rollout. Precondition: the runtime dial exists (build item
+   1); no prod step runs while a change still costs an app-interface merge plus
+   a worker restart, because a step that cannot be reversed in minutes is not
+   safe to walk up on its own. Before the dial the pipeline stops at stage
+   evaluation. With it: the plan's schedule, for example 5, 20, 50 then a ship
+   decision. Each step: verify exit criteria of the previous step, raise the
+   dial to the step's value, verify the new probability from the per event
+   p_candidate field, reset the sample window, dwell.
 5. Decision. Go with B means a code PR making B the default and retiring the
    experiment. Stay with A means disabling it. In both cases the evidence pack
    and verdict are posted first and the outcome recorded in the state file.
 6. Revision. See below. A revision re-enters at stage soak, not at the current
    prod percentage.
-7. Rollback, available at any time. Pre-drafted for every prod step (today:
-   an app-interface MR ready to merge; with the dial: the agent drops the
-   probability itself, within minutes).
+7. Rollback, available at any time. With the dial (a precondition for any prod
+   step): the agent drops the probability to 0 itself, within minutes, then
+   posts what happened. Before any prod step exists, rollback of a stage
+   experiment is disabling the env var by MR: the agent posts the pre-drafted
+   MR and mentions every approver.
 
 ## The evidence pack
 
@@ -167,9 +179,10 @@ an image carries the experiment work with them.
 
 Failure mode 1, my work gets promoted without me realizing:
 
-- Experiment code stays out of the shared patch series until stage evaluation
-  clears it. While under test it exists as a separate image tag, deployed to
-  stage only, so no routine stage to prod promotion can carry it.
+- Experiment code stays out of the shared patch series until the stage gate
+  fires; merging at the gate is a plan named step. Until then it exists as a
+  separate image tag, deployed to stage only, so no routine stage to prod
+  promotion can carry it.
 - The activation switch is the env var alone, defaulted off and set per
   environment. An image bump by itself can never turn an experiment on.
 - Hard pairing in code: the experiment refuses to run unless the configured
@@ -179,8 +192,8 @@ Failure mode 1, my work gets promoted without me realizing:
   small code change.)
 - The agent watches every heartbeat what stage and prod actually run: image
   SHA and experiment settings per environment, compared against the clearance
-  record in the state file. Any mismatch raises an alarm in the thread the
-  same day.
+  record in the state file. Any mismatch raises an alarm in its home channel
+  the same day, and a prod mismatch also goes to RH #staff.
 
 Failure mode 2, something reaches prod before stage testing finished:
 
@@ -220,8 +233,10 @@ evidence packs is always allowed. Within the plan's named steps the agent acts
 alone. Outside the plan, or on any escalation trigger, it asks in the thread.
 It never writes to a database (GABI is SELECT only), never restarts or scales
 workers, never holds long lived cluster or AWS credentials (per person DM
-tokens only, the same flow PulpBot uses), never puts secrets or conversation
-content in this public repo, never edits a pre-registered rule after data
+tokens only, the same flow PulpBot uses), never puts secrets, conversation
+content, customer domain names or tenant or org ids in this public repo, never
+merges into the shared patch series before the stage gate, never edits a
+pre-registered rule after data
 collection starts, never suppresses a variant's data, and never decides a
 go/no-go outside the pre-registered rule without a human.
 
@@ -237,7 +252,10 @@ After the team approves this PR:
    access and Vault are human territory).
 4. cos-rh lands the deployment manifests (model on the auditor and PulpBot
    ones: deployment, service, PVC, network policy) with the real pubkey and
-   image digest.
+   image digest, together with a working backup of the state volume. Long
+   running resumable focus lives on that PVC, so a proven restore is a launch
+   condition, not a follow-up: the first benchmark runs only after a backup
+   has been restored once on purpose.
 5. First benchmark in #experiments-bench, then its first real assignment,
    which is the PULP-2505 evaluation on stage whenever the team wants it.
 
