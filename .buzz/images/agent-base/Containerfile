@@ -10,6 +10,22 @@ USER root
 RUN apk add --no-cache nodejs npm git bash jq curl ca-certificates python3 py3-yaml tzdata \
  && npm install -g @agentclientprotocol/claude-agent-acp@0.84.0 \
  && npm cache clean --force
+# gitlab.cee.redhat.com and other Red Hat internal hosts serve a chain under Red Hat IT's
+# Internal Root CA, which Alpine's trust store lacks. Every agent gets it here, once, so new
+# agent images need no copy of their own. The file is byte for byte Red Hat's published
+# https://certs.corp.redhat.com/certs/Current-IT-Root-CAs.pem (a public certificate,
+# SHA-256 fingerprint 46:78:DB:09:42:D0:B9:E7:32:12:25:07:BD:6C:DC:08:D1:28:AB:83:2D:A2:74:AD:7D:46:F8:C3:57:6B:C9:25,
+# the same root PulpBot's image bakes). That host is reachable only inside Red Hat, so CI
+# cannot fetch it: the file is committed and the build fails unless its sha256 matches the
+# pin below. Bump the pin deliberately, after comparing against the published file.
+COPY rh-internal-root-ca.crt /usr/local/share/ca-certificates/rh-internal-root-ca.crt
+RUN echo "e9713aed04b4ef3003edd10fc9c4f8ab875436e4a44195f0cbafcdf95e9bad2c  /usr/local/share/ca-certificates/rh-internal-root-ca.crt" | sha256sum -c - \
+ && chmod 0644 /usr/local/share/ca-certificates/rh-internal-root-ca.crt \
+ && update-ca-certificates 2>/dev/null \
+ && grep -qF "$(sed -n '5p' /usr/local/share/ca-certificates/rh-internal-root-ca.crt)" /etc/ssl/certs/ca-certificates.crt
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+    NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/rh-internal-root-ca.crt
 COPY agent-entrypoint /usr/local/bin/agent-entrypoint
 COPY definition-env /usr/local/bin/definition-env
 COPY agent-stop-hold /usr/local/bin/agent-stop-hold
