@@ -70,17 +70,20 @@ def check_permission(org_id, user_id, permission):
 
     Raises on any transport/config error; the caller decides how to fail.
     """
-    workspace_id = _default_workspace_id(org_id)
-    request = CheckRequest(
-        object=workspace_resource(workspace_id),
-        relation=permission,
-        subject=principal_subject(user_id, "redhat"),
-    )
+    # This function owns the error log for the whole call: it knows which step failed and the workspace.
+    workspace_id = None
     try:
+        workspace_id = _default_workspace_id(org_id)
+        request = CheckRequest(
+            object=workspace_resource(workspace_id),
+            relation=permission,
+            subject=principal_subject(user_id, "redhat"),
+        )
         response = _stub().Check(request, timeout=_TIMEOUT)
     except Exception as exc:
         _logger.warning(
-            "Kessel Check failed for %s org_id=%r user_id=%r workspace_id=%s: %s: %s",
+            "%s failed for %s org_id=%r user_id=%r workspace_id=%s: %s: %s",
+            "RBAC workspace lookup" if workspace_id is None else "Kessel Check",
             permission,
             org_id,
             user_id,

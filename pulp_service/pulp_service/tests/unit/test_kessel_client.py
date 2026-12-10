@@ -152,7 +152,20 @@ def test_check_failure_logged_with_workspace(stub, caplog):
         kessel.check_permission("org1", "u1", PERMISSION)
 
     [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
-    for expected in ("ws-1", "org1", "u1", PERMISSION, "RuntimeError"):
+    for expected in ("Kessel Check", "ws-1", "org1", "u1", PERMISSION, "RuntimeError"):
+        assert expected in record.getMessage()
+
+
+@pytest.mark.usefixtures("stub")
+def test_workspace_lookup_failure_logged(caplog):
+    with (
+        patch.object(kessel, "fetch_default_workspace", side_effect=requests.HTTPError("403 Forbidden")),
+        pytest.raises(requests.HTTPError),
+    ):
+        kessel.check_permission("org1", "u1", PERMISSION)
+
+    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    for expected in ("RBAC workspace lookup", "org1", "u1", PERMISSION, "HTTPError", "403 Forbidden"):
         assert expected in record.getMessage()
 
 

@@ -92,13 +92,12 @@ def test_deeply_nested_identity_denied():
         _guard().permit(SimpleNamespace(headers={"x-rh-identity": header}))
 
 
-def test_kessel_error_logged_with_context(caplog):
+def test_kessel_error_not_logged_again_by_guard(caplog):
+    # check_permission owns the error log (it knows the step and workspace); permit() only translates.
     with patch(_CHECK, side_effect=RuntimeError("")), pytest.raises(PermissionError):
         _guard().permit(_request(USER))
 
-    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
-    for expected in ("org1", "u1", PERMISSION, "RuntimeError"):
-        assert expected in record.getMessage()
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
 @pytest.mark.parametrize(

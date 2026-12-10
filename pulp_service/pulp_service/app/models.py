@@ -179,14 +179,7 @@ class KesselContentGuard(ContentGuard, AutoAddObjPermsMixin):
             allowed = check_permission(org_id, user_id, self.permission)
         except Exception as exc:
             # permit() must only raise PermissionError/AuthenticationError (pulpcore's handler contract).
-            _logger.warning(
-                "Kessel check error for org_id=%r user_id=%r permission=%s: %s: %s",
-                org_id,
-                user_id,
-                self.permission,
-                type(exc).__name__,
-                exc,
-            )
+            # check_permission already logged the failure with its step and workspace.
             raise PermissionError(_("Access denied.")) from exc
         if not allowed:
             raise PermissionError(_("Access denied."))
