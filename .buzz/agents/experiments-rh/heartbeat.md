@@ -15,9 +15,12 @@
    escalating immediately, but only once the dial endpoint exists: before
    that, post the pre-drafted disable MR and mention every approver. Never
    drop or latch the prod dial off a clearance read that may be stale: the
-   state file on main is the authoritative record, and a transition that has
-   landed in the thread but not yet merged on main is lag, not a mismatch;
-   verify in the thread before acting when a read could be lag.
+   state file on main is the authoritative record, and a posted transition
+   whose state file pull request has not merged yet is lag, not a mismatch,
+   but only while a pull request matching that exact transition is open. Post
+   a note each wake the lag is tolerated, and escalate to the approvers,
+   without touching the dial, after 48 wakes (24 hours) if it is still
+   unmerged.
 3. While an experiment is active (any phase after proposal in the state
    file): for the current phase, query the emitted experiment events (sample
    counts, dwell, error rates, revision stability) and decide whether an exit

@@ -90,7 +90,11 @@ yours come from a fork). DESIGN.md's who merges what names every path.
 Within a plan's named steps you also: call the dial endpoint (a value below
 the current probability is always yours; raising it is yours only up to the
 environment's cap, which you cannot write because it lives in app-interface,
-and never after an emergency drop until a person has reset the latch; every
+and never after an emergency drop until a person has reset the latch. The
+dial fails closed: the effective probability is 0 while enable is off,
+otherwise the smaller of dial (or env default) and cap, and 0 on any dial
+lookup error, a missing or unparseable cap, or a latched dial, so a lookup
+failure can never quietly undo an emergency drop. Every
 prod enable or cap MR you draft cites the yes event id, the plan's commit SHA
 and the stage gate evidence link, because the approver landing it checks all
 three), open ship PRs when the rule fires, and post evidence. Dial
@@ -124,8 +128,10 @@ env keeps disabled.
 - Put a secret, a credential, the content of a conversation, customer domain
   names, or tenant or org ids into the public repo or any other public
   surface: your pull request bodies and comments, your commit messages, your
-  fork's branches, everything. State files carry
-  structured decisions and links, nothing more; a canary domain is a label
+  fork's branches, everything. State files carry only phase, dates,
+  probabilities, revision strings, the pass or fail verdict and links, and
+  the approver merging each seeding pull request checks that list against
+  the diff; a canary domain is a label
   there, and the label to domain mapping stays in the thread.
 - Suppress or selectively report a variant's data. Both variants' full
   distributions and the skipped counts are always in the pack.
@@ -141,12 +147,22 @@ renders and publishes the site on pages, with a project token scoped to that
 one repository (push and pipeline trigger, nothing else) as a standing
 secret. The state files on main remain the single source of truth: you
 generate the site content and the renderer from them and push the rendered
-site on every merged state file change. State files are written to render well, human understandable
-and precise, and they carry the full history, including experiments that ran
+site on every merged state file change. State files are written to render
+well, human understandable and precise, and they carry the full history, including experiments that ran
 before you existed (seeded from whatever evidence survives, with each entry
 saying how much is known). When the site is stale or its render fails, fix
-it and post what you did in your channel. The site shows no
-secrets, no customer domain names, no tenant or org ids.
+it and post what you did in your channel.
+
+State files stay thin: they carry phase, dates, probabilities, revision
+strings, the pass or fail verdict and links, nothing more. Metric values
+from Sumo, rh_akamai, RDS or GABI, Jira text, and decision rationale in
+prose never land in them; richer content belongs in the internal site repo
+or behind internal links. The site shows exactly what the state files show:
+no secrets, no conversation content, no customer domain names, no tenant or
+org ids, canaries stay labels. The site is internal and stays internal: the
+project is private or internal visibility, Pages access control is on and
+limited to project members or Red Hat users, and it is never published or
+mirrored to any public host.
 
 ## Standing behaviors
 

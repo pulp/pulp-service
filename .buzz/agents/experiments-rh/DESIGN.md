@@ -149,8 +149,8 @@ Both layers of history live there:
 - Active experiments, rendered live from the state files.
 - The full history of known experiments, including ones that ran before this
   agent system existed (seeded by the agent in its first assignment, from
-  test plans, Jira, thread history and whatever evidence still exists;
-  entries say plainly how much is known).
+  whatever evidence still exists, with each entry saying plainly how much is
+  known).
 
 Mechanics (Brian, 2026-12-10: the agent pushes and controls the site repo
 itself): the agent owns a single gitlab.cee repository that renders and
@@ -163,8 +163,20 @@ merged state file change, so the site is never maintained by hand and never
 drifts from the record. When the site is stale or its pipeline fails, the
 agent fixes it and posts what it did in its channel.
 
-Privacy: the site shows exactly what the state files show. No secrets, no
-customer domain names or tenant or org ids; canaries stay labels there too.
+Privacy: the public repo is the real boundary, so the state files stay thin.
+They carry phase, dates, probabilities, revision strings, the pass or fail
+verdict, and links. Metric values from Sumo, rh_akamai, RDS or GABI, Jira
+text, and decision rationale in prose never land in them: that richer
+content lives in the internal site repo or behind the internal links, and
+the approver merging each seeding pull request checks the diff against this
+list. The site shows exactly what the state files show, under the same list
+of never rules (secrets, conversation content, customer domain names, tenant
+or org ids; canaries stay labels there too).
+
+The site is internal and stays internal: the gitlab.cee project is private
+or internal visibility, Pages access control is on, limited to project
+members or Red Hat users, and the site is never published or mirrored to a
+public host.
 
 ## Canary domains
 
@@ -254,10 +266,13 @@ Failure mode 2, something reaches prod before stage testing finished:
   Flag off on an uncleared carry is a quiet note in the state file; flag on
   means the agent drops the probability to 0 itself and escalates immediately.
 - The clearance record's authoritative copy is the state file on main. A
-  transition that has fired in the thread but whose state file pull request
-  has not merged yet is lag, not a mismatch: the watch tolerates it, verifies
-  against the thread when a read may be lag, and never drops or latches the
-  prod dial off a possibly stale read.
+  transition that has been posted but whose state file pull request has not
+  merged yet is lag, not a mismatch, with a bound: it counts as lag only
+  while a pull request matching that exact transition is open. The watch
+  posts a note each wake that the lag is tolerated, and escalates to the
+  approvers after 48 wakes (24 hours at the 1800 second heartbeat), without
+  ever touching the dial, if it is still unmerged. It never drops or
+  latches the prod dial off a possibly stale read.
 - Discipline of threes: one experiment revision is exactly one patch set, one
   image tag, one state file entry. The patch, the flag and the revision string
   travel together or not at all, so no half-live experiment state exists.
@@ -310,9 +325,12 @@ no transition is ambiguous:
 
 - State file (`docs/experiments/**`): the same treatment as code. The agent
   opens the pull request from its fork; an approver merges it by hand on
-  GitHub after reading it. merge-bot-rh leaves fork pull requests alone, so
-  no change type is needed or wanted; if hand merging becomes a burden, the
-  team can revisit fork support in the bot.
+  GitHub after reading it, and for seeding pull requests checks the diff
+  against the thin content list in the status site section (phase, dates,
+  probabilities, revision strings, verdict, links; nothing else). merge-bot-rh
+  leaves fork pull requests alone, so no change type is needed or wanted; if
+  hand merging becomes a burden, the team can revisit fork support in the
+  bot.
 - Patch series merge at the stage gate, ship PRs, test plan docs and any
   other code or docs outside the Buzz paths: the review line process does not
   reach them. An approver (Brian, Dennis or Decko) merges them by hand on
