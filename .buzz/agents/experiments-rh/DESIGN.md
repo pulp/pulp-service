@@ -152,14 +152,16 @@ Both layers of history live there:
   test plans, Jira, thread history and whatever evidence still exists;
   entries say plainly how much is known).
 
-Mechanics, chosen so the agent needs no GitLab credential: the state files on
-main are the single source of truth; the site repo on gitlab.cee pull mirrors
-this repository's main and its pipeline renders the state files into pages.
-Every merged state file change automatically becomes the new site, so the
-site is never maintained by hand and never drifts from the record. Render
-code changes are drafted by the agent and landed like any other GitLab
-change, by an approver. The agent posts in its channel when the site is stale
-(render failed, mirror lagged) rather than fixing it silently.
+Mechanics (Brian, 2026-12-10: the agent pushes and controls the site repo
+itself): the agent owns a single gitlab.cee repository that renders and
+publishes the site, holding a project token scoped to that one repository
+(push and pipeline trigger; no group rights, nothing else, never usable
+against app-interface or pulp-docs) as a standing secret. The state files on
+main remain the single source of truth: the site content and the renderer
+are generated from them, and the agent pushes the rendered result on every
+merged state file change, so the site is never maintained by hand and never
+drifts from the record. When the site is stale or its pipeline fails, the
+agent fixes it and posts what it did in its channel.
 
 Privacy: the site shows exactly what the state files show. No secrets, no
 customer domain names or tenant or org ids; canaries stay labels there too.
@@ -295,11 +297,11 @@ Failure mode 2, something reaches prod before stage testing finished:
    own Secret. Each is a yes in the thread before it is created.
 7. An experiment summary skill wrapping the per variant Sumo aggregate
    (agent buildable on day one with existing access).
-8. The status site plumbing (GitLab side, one time, human set up): a gitlab.cee
-   site repo with a pull mirror of this repository's main and a pages pipeline
-   rendering docs/experiments/**. The agent drafts the pipeline and renders
-   changes as diffs for an approver, and seeds the historical entry data in
-   the state files.
+8. The status site repo (GitLab side, one time, human set up): a gitlab.cee
+   repository owned by the team, pages publishing enabled, and a project
+   token scoped to it for the agent. The agent builds the renderer and pushes
+   the rendered site from the state files, and seeds the historical entry
+   data.
 
 ## Who merges what
 
@@ -350,6 +352,10 @@ agent's own word, this is the check that keeps unreviewed prod exposure out.
    exposure is accepted deliberately, written here so the yes is informed.
    The Sumo role is search only, and the GitHub token is fine grained,
    limited to the fork and to pull requests on pulp/pulp-service.
+3. The status site repo: a gitlab.cee repository with pages publishing
+   enabled, and its project token (push and pipeline trigger on that one
+   repository only) as a standing secret. Like the rest, it exists only
+   after this yes.
 
 ## Charter rails (summary)
 
