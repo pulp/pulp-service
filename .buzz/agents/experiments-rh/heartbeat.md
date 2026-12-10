@@ -1,8 +1,10 @@
 # Heartbeat (every 1800s)
 
-1. Every wake, active experiment or not: check RH #staff and your channels for
-   an unanswered approver message. Answer or act on it before anything else.
-   An active experiment holds all its transitions until it is resolved.
+1. Every wake, active experiment or not: check for an unanswered approver
+   message addressed to you or posted in one of your threads (a mention of
+   you, your bench channel, or an experiment thread). Answer or act on it
+   before anything else. An active experiment holds all its transitions until
+   it is resolved.
 2. Every wake, active experiment or not, the clearance watch: read what stage
    and prod actually run (image SHA and experiment settings per environment)
    and compare against the state file's clearance record. A mismatch raises an

@@ -45,10 +45,12 @@ Verified on main, 2026-12-09:
 The goal (Brian, 2026-12-09): high human observability, a human can be brought
 in when needed, but the agent carries the whole lifecycle on its own.
 
-- One yes at the start, to the pre-registered plan. The plan names the metric,
-  the thresholds, the rollout schedule (for example 5, 20, 50 percent), the
-  dwell per step, and the rollback triggers. That yes is the go for every step
-  the plan names.
+- One yes at the start, to the pre-registered plan, bound to a version: the
+  yes cites the test plan's commit SHA, and the test plan is frozen from that
+  moment. Any edit after the yes voids it: the agent stops and asks again.
+  The plan names the metric, the thresholds, the rollout schedule (for example
+  5, 20, 50 percent), the dwell per step, and the rollback triggers. That yes
+  is the go for every step the plan names.
 - Inside the plan the agent runs alone: enable on stage, check exit criteria,
   evaluate, raise the percentage, handle revisions, and execute the go with A
   or B when the mechanical rule fires.
@@ -80,37 +82,41 @@ Phases, each with entry and exit criteria:
    rule: primary metric, thresholds, required samples per variant, rollout
    schedule, dwell times, rollback triggers. Exit: a yes in the thread to the
    plan; the candidate code exists on its own image tag, never in the shared
-   patch series; the env vars are added (enabled off); that image is deployed
-   to stage only.
+   patch series; the env vars are added (enabled off); a dedicated stage
+   experiment deployment (build item 5) runs that image, its own ClowdApp
+   target and route, so nobody's promotion of the shared stage deployment can
+   overwrite the candidate or be blocked by it.
 2. Stage soak. Enabled at the plan's stage probability. Exit criteria checked
    from log data: sample counts met, dwell met covering a traffic mix, error
    rate delta within threshold, no new error types in B.
 3. Stage evaluation. The agent posts the evidence pack and a mechanical
    verdict against the pre-registered rule. Exit: the plan's stage gate fires
    (the rule passes) or the agent escalates. When the gate fires, the cleared
-   revision may merge into the shared patch series: that merge is the first
-   time experiment code leaves its own image tag, and a yes to plan covered it
-   by naming this gate. The rule, once pre-registered, cannot be edited after
+   revision merges into the shared patch series by a normal PR with a review
+   line: a mechanical go for content the plan already approved, not a new
+   decision. The rule, once pre-registered, cannot be edited after
    data collection starts; if it must change, that is a new proposal and the
    window restarts.
-4. Prod progressive rollout. Precondition: the runtime dial exists (build item
-   1); no prod step runs while a change still costs an app-interface merge plus
-   a worker restart, because a step that cannot be reversed in minutes is not
-   safe to walk up on its own. Before the dial the pipeline stops at stage
-   evaluation. With it: the plan's schedule, for example 5, 20, 50 then a ship
-   decision. Each step: verify exit criteria of the previous step, raise the
-   dial to the step's value, verify the new probability from the per event
-   p_candidate field, reset the sample window, dwell.
+4. Prod progressive rollout. Precondition: the dial endpoint exists (build
+   item 1) and the agent holds its token; no prod step runs while a change
+   still costs an app-interface merge plus a worker restart, because a step
+   that cannot be reversed in minutes is not safe to walk up on its own.
+   Before that the pipeline stops at stage evaluation. With it: the plan's
+   schedule, for example 5, 20, 50 then a ship decision. Each step: verify
+   exit criteria of the previous step, raise the dial to the step's value
+   (the endpoint refuses a raise above the environment's cap, set by
+   app-interface where the agent cannot write), verify the new probability
+   from the per event p_candidate field, reset the sample window, dwell.
 5. Decision. Go with B means a code PR making B the default and retiring the
    experiment. Stay with A means disabling it. In both cases the evidence pack
    and verdict are posted first and the outcome recorded in the state file.
 6. Revision. See below. A revision re-enters at stage soak, not at the current
    prod percentage.
 7. Rollback, available at any time. With the dial (a precondition for any prod
-   step): the agent drops the probability to 0 itself, within minutes, then
-   posts what happened. Before any prod step exists, rollback of a stage
-   experiment is disabling the env var by MR: the agent posts the pre-drafted
-   MR and mentions every approver.
+   step): the agent drops the probability to 0 itself through the endpoint,
+   within minutes, then posts what happened. Before any prod step exists,
+   rollback of a stage experiment is disabling the env var by MR: the agent
+   posts the pre-drafted MR and mentions every approver.
 
 ## The evidence pack
 
@@ -125,7 +131,9 @@ The same fixed format every time, posted to the thread and the epic:
   is an automatic escalation regardless of rate.
 - DB side: Performance Insights comparison of the pexp annotated SQL per
   variant, total DB time and wait profile, to confirm an app level win is not
-  just moved cost.
+  just moved cost. DB evidence needs a person's short lived AWS login (the
+  agent holds no AWS credential), so a pack missing it says so and waits;
+  app level verdicts from the experiment events never wait on a person.
 - Profiling output when the experiment touches a task or the redirect path.
 - The mechanical verdict: pass or fail against the pre-registered thresholds,
   plus a short plain language recommendation with caveats.
@@ -180,20 +188,31 @@ an image carries the experiment work with them.
 Failure mode 1, my work gets promoted without me realizing:
 
 - Experiment code stays out of the shared patch series until the stage gate
-  fires; merging at the gate is a plan named step. Until then it exists as a
-  separate image tag, deployed to stage only, so no routine stage to prod
-  promotion can carry it.
+  fires; merging at the gate is a plan named step. Until then it runs on the
+  dedicated stage experiment deployment only, whose image no shared promotion
+  references, so no routine stage to prod promotion can carry it, overwrite
+  it, or be blocked by it.
 - The activation switch is the env var alone, defaulted off and set per
   environment. An image bump by itself can never turn an experiment on.
 - Hard pairing in code: the experiment refuses to run unless the configured
-  revision equals the running image's own git SHA, derived at build time, not
-  human supplied. A copied or stale config on a new image records a
-  configuration skip and stays on A. (Today's revision field becomes this; a
-  small code change.)
-- The agent watches every heartbeat what stage and prod actually run: image
-  SHA and experiment settings per environment, compared against the clearance
-  record in the state file. Any mismatch raises an alarm in its home channel
-  the same day, and a prod mismatch also goes to RH #staff.
+  revision equals the build stamped hash of that experiment's patch set, not
+  the image git SHA (which changes with every unrelated promotion once the
+  patch is in the shared series, and would skip the experiment until an MR
+  and a restart). The build stamps the hash; the framework compares and skips
+  to A on mismatch. (Today's revision field becomes this; a small code
+  change.)
+- The watch reads unattended: a standing read only OpenShift ServiceAccount
+  token (scoped to listing deployments and their images and env in the content
+  namespaces, created by a human, mounted as a Secret, a yes to add), plus the
+  experiment events from Sumo as the behavioral confirmation. Each image
+  declares which experiment revisions it carries in a build stamped
+  EXPERIMENT_REVISIONS value, so the watch knows what is inside a deployment
+  without inspecting the registry.
+- The agent watches every heartbeat what stage and prod actually run:
+  image SHA, EXPERIMENT_REVISIONS and experiment settings per environment,
+  compared against the clearance record in the state file. Any mismatch
+  raises an alarm in its home channel the same day, and a prod mismatch also
+  goes to RH #staff.
 
 Failure mode 2, something reaches prod before stage testing finished:
 
@@ -208,55 +227,108 @@ Failure mode 2, something reaches prod before stage testing finished:
 
 ## What must be built
 
-1. Runtime probability dial (medium, code change). A cached Redis or DB read
-   (1 to 5 second TTL) inside the experiment framework so a rollout step stops
-   costing a parameter change plus a worker restart. Guarded in code: the dial
-   has a maximum set by the plan's current approved step, the agent raises it
-   only when the plan's gate has fired, and every change is logged and posted.
-2. Derived revision pairing (small, code change). Build stamps the image git
-   SHA; the framework compares it to the configured revision and skips to A on
-   mismatch.
+1. Dial endpoint (medium, code change). A narrow authenticated endpoint on the
+   Pulp API, one token per environment held as a standing Secret by the agent,
+   accepting (experiment, probability) and enforcing the safety asymmetry in
+   code: any value below the current one is accepted, a raise above the
+   environment's cap is refused. The cap is an app-interface parameter, where
+   the agent cannot write; the step schedule in the plan says when the cap is
+   raised, by the MR the team already approved. The framework reads the dial
+   through a short cached lookup (1 to 5 second TTL); the dial overrides the
+   env var probability when set, the env var keeps the enable and the cap, and
+   stage and prod have separate dials and tokens. Every accepted change is
+   logged and posted.
+2. Patch set hashing and stamping (small, code change). The build stamps two
+   things into the image: the hash of each experiment's patch set (the pairing
+   the framework checks, skipping to A on mismatch) and the
+   EXPERIMENT_REVISIONS list the clearance watch reads.
 3. Experiment state file and CI validation (small, this repo). The schema
    above plus a CI check that phase transitions in history have decision log
    entries.
 4. Profiling config management (small, code change). Profiling configs are DB
    rows today; a management command or Django admin registration gives the
    agent a draft only representation and a human execution path.
-5. Canary route and second content deployment (medium, app-interface MR).
-6. An experiment summary skill wrapping the per variant Sumo aggregate
+5. Dedicated stage experiment deployment (medium, app-interface MR): its own
+   ClowdApp target, image and route, so the candidate never touches the shared
+   stage deployment. The canary variant of the same machinery (a domain routed
+   to an experiment deployment) comes later and reuses it.
+6. Clearance watch credentials (small, platform work by a human): the read
+   only OpenShift ServiceAccount token scoped to deployment reads in the
+   content namespaces, and the Sumo, dial and GitHub secrets in the agent's
+   own Secret. Each is a yes in the thread before it is created.
+7. An experiment summary skill wrapping the per variant Sumo aggregate
    (agent buildable on day one with existing access).
+
+## Who merges what
+
+Nothing merges itself and the agent holds no merge rights anywhere. Named, so
+no transition is ambiguous:
+
+- State file (`docs/experiments/**`): needs a merge-bot-rh change type for
+  that path, which cos-rh cannot author (the config is enforcement, Brian's
+  Claude authored only); the team already has the request with the exact YAML
+  in the thread. Review lines from the approvers.
+- Patch series merge at the stage gate, ship PRs, test plan docs: normal pull
+  requests; a review line is the mechanical go for content the plan already
+  approved, not a new decision.
+- app-interface MRs (stage deployment, caps, env vars): drafted by the agent,
+  routed to cos-rh, which lands them through the standing RH path. Brian's
+  Claude is an escalation, not a standing step.
+- The agent's own definition files: the existing definition change type,
+  reviewed by the approvers, same as any agent.
+
+## Asks that need a yes before launch
+
+1. A new non admin GitHub identity for experiments-rh (proposed login
+   experiments-bot-rh), which opens pull requests from a fork and cannot
+   merge or push to any branch. hosted-pulp-bot is admin on this repo and
+   counts as cos-rh in the org chart, so reusing it would give the
+   experiments agent merge power this design exists to deny it, and its PRs
+   would count as the owner's.
+2. The standing secrets of build item 6, each created only after approval.
+3. The merge-bot-rh change type for docs/experiments (Brian's Claude to
+   author, in the thread).
 
 ## Charter rails (summary)
 
 Read only by default. Drafting test plans, MRs, PRs, state file entries and
 evidence packs is always allowed. Within the plan's named steps the agent acts
 alone. Outside the plan, or on any escalation trigger, it asks in the thread.
-It never writes to a database (GABI is SELECT only), never restarts or scales
-workers, never holds long lived cluster or AWS credentials (per person DM
-tokens only, the same flow PulpBot uses), never puts secrets, conversation
-content, customer domain names or tenant or org ids in this public repo, never
-merges into the shared patch series before the stage gate, never edits a
-pre-registered rule after data
-collection starts, never suppresses a variant's data, and never decides a
-go/no-go outside the pre-registered rule without a human.
+It never writes to a database (GABI is SELECT only, and the dial endpoint is
+its one write shaped action, possible only below the current value or up to
+the cap), never restarts or scales workers, never holds a long lived AWS or
+GABI credential (per person DM tokens only, the same flow PulpBot uses; its
+one standing cluster credential is a read only ServiceAccount token that can
+list deployments and nothing else), never puts secrets, conversation content,
+customer domain names or tenant or org ids in this public repo, never merges
+into the shared patch series before the stage gate, never holds merge rights
+on any repository, never edits a pre-registered rule after data collection
+starts, never suppresses a variant's data, and never decides a go/no-go
+outside the pre-registered rule without a human.
 
 ## Rollout plan for the agent itself
 
 After the team approves this PR:
 
-1. Brian's Claude mints the identity: a new key pair, the Secret
+1. The team says yes, in the launch thread, to each ask above that needs one
+   (the new GitHub identity first, since every PR the agent opens depends on
+   it).
+2. Brian's Claude mints the identity: a new key pair, the Secret
    `agent-experiments-rh` (nsec, auth tag, transcript and usage tokens), and
    the home channel (an #experiments-bench on the relay).
-2. Brian's Claude builds the image tag `buzz-agent-experiments-rh-v0.1.0`.
-3. An app-interface MR adds the SaaS target for this deployment (cluster
-   access and Vault are human territory).
-4. cos-rh lands the deployment manifests (model on the auditor and PulpBot
+3. Brian's Claude builds the image tag `buzz-agent-experiments-rh-v0.1.0`.
+4. An app-interface MR adds the SaaS target for this deployment and the
+   standing secrets of build item 6 (cluster access and Vault are human
+   territory), routed by cos-rh.
+5. cos-rh lands the deployment manifests (model on the auditor and PulpBot
    ones: deployment, service, PVC, network policy) with the real pubkey and
-   image digest, together with a working backup of the state volume. Long
-   running resumable focus lives on that PVC, so a proven restore is a launch
-   condition, not a follow-up: the first benchmark runs only after a backup
-   has been restored once on purpose.
-5. First benchmark in #experiments-bench, then its first real assignment,
+   image digest, together with a working backup of the state volume on Red
+   Hat infrastructure (the platform's volume backup, not anything the agent
+   or another Buzz process hosts). Long running resumable focus lives on
+   that PVC, so a proven restore is a launch condition, not a follow-up: the
+   first benchmark runs only after a backup has been restored once on
+   purpose.
+6. First benchmark in #experiments-bench, then its first real assignment,
    which is the PULP-2505 evaluation on stage whenever the team wants it.
 
-Until step 4 merges, nothing runs.
+Until step 5 merges, nothing runs.
