@@ -2,6 +2,7 @@ import ipaddress
 import json
 from base64 import b64decode
 
+import jq
 from aiohttp import web
 from django.conf import settings
 from frozenlist import FrozenList
@@ -9,6 +10,17 @@ from frozenlist import FrozenList
 from pulpcore.app.util import get_worker_name
 from pulpcore.metrics import init_otel_meter
 from pulpcore.plugin.content import app
+
+from pulp_service.app.authentication import (
+    RHTermsBasedRegistryAuthentication,
+    TurnpikeTermsBasedRegistryAuthentication,
+)
+
+# The identity shapes the content app accepts, taken from the authentication classes so the
+# mapping stays in one place and compiled once. Each filter yields the username to report, or null.
+_NPM_WHOAMI_IDENTITY_FILTERS = [
+    jq.compile(cls.jq_filter) for cls in (RHTermsBasedRegistryAuthentication, TurnpikeTermsBasedRegistryAuthentication)
+]
 
 
 def _is_valid_ip(ip_str):
@@ -102,6 +114,52 @@ async def add_true_client_ip_to_forwarded_for(request, handler):
     return await handler(request)
 
 
+def _username_from_identity(identity, identity_filter):
+    """Apply one compiled identity filter, returning the username it yields or ``None``."""
+    try:
+        value = identity_filter.input_value(identity).first()
+    except Exception:
+        # A filter that does not apply to this identity shape yields nothing.
+        return None
+    if not isinstance(value, str):
+        return None
+    # The filters yield "<org_id>|<username>"; a value without a username is not an identity.
+    if not value.rsplit("|", 1)[-1].strip():
+        return None
+    return value
+
+
+def npm_whoami_username(request):
+    """
+    Report the Red Hat identity of a content request, for the npm ``/-/whoami`` endpoint.
+
+    The content app is authorised by a content guard reading the ``X-RH-IDENTITY`` header that
+    nsgw injects after authenticating the caller; DRF authentication never sees that header, so
+    ``request["user"]`` is anonymous and pulp_npm's default resolver cannot name the caller.
+    This resolver reads the same header the guard trusts, using the username mapping of the
+    authentication classes, and reports it without touching the database.
+
+    Returns:
+        str or None: ``"<org_id>|<username>"``, or ``None`` when the request carries no usable
+            identity (missing, malformed, or an entitlement certificate, which has no username).
+    """
+    rh_identity_header = request.headers.get("x-rh-identity")
+    if not rh_identity_header:
+        return None
+
+    try:
+        identity = json.loads(b64decode(rh_identity_header))
+    except Exception:
+        return None
+
+    for identity_filter in _NPM_WHOAMI_IDENTITY_FILTERS:
+        username = _username_from_identity(identity, identity_filter)
+        if username:
+            return username
+
+    return None
+
+
 def _set_org_id_header(request, response):
     """Extract org_id from x-rh-identity and set it on the response header."""
     rh_identity_header = request.headers.get("x-rh-identity")
@@ -111,6 +169,8 @@ def _set_org_id_header(request, response):
     try:
         identity = json.loads(b64decode(rh_identity_header))
     except Exception:
+        return
+    if not isinstance(identity, dict):
         return
 
     # non-entitlement certs (x509, SAML) have a different structure without identity.org_id

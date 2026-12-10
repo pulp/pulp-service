@@ -1,0 +1,3 @@
+The npm ``/-/whoami`` endpoint is now answered by the content app, so clients that resolve
+their token identity against the distribution URL (Artifactory, ``npm whoami``, ``npm access``)
+no longer receive a 404 and abort.
