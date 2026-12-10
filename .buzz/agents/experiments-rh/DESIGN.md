@@ -202,25 +202,29 @@ Failure mode 1, my work gets promoted without me realizing:
   to A on mismatch. (Today's revision field becomes this; a small code
   change.)
 - The watch reads unattended: a standing read only OpenShift ServiceAccount
-  token (scoped to listing deployments and their images and env in the content
-  namespaces, created by a human, mounted as a Secret, a yes to add), plus the
-  experiment events from Sumo as the behavioral confirmation. Each image
-  declares which experiment revisions it carries in a build stamped
-  EXPERIMENT_REVISIONS value, so the watch knows what is inside a deployment
-  without inspecting the registry.
+  token, scoped per content namespace to listing deployments and their images
+  and env (created by a human, mounted as a Secret, a yes to add), plus the
+  experiment events from Sumo as the behavioral confirmation. The build
+  stamps each experiment patch set hash into the image, and app-interface
+  exposes it on the Deployment as an EXPERIMENT_REVISIONS env value, so the
+  token reads it from the spec and never inspects the registry.
 - The agent watches every heartbeat what stage and prod actually run:
-  image SHA, EXPERIMENT_REVISIONS and experiment settings per environment,
-  compared against the clearance record in the state file. Any mismatch
-  raises an alarm in its home channel the same day, and a prod mismatch also
-  goes to RH #staff.
+  image SHA, the EXPERIMENT_REVISIONS on the deployment and the experiment
+  settings, compared against the clearance record in the state file. Any
+  mismatch raises an alarm in its home channel the same day, and a prod
+  mismatch also goes to RH #staff.
 
 Failure mode 2, something reaches prod before stage testing finished:
 
-- The state file is the clearance record: which experiment revisions are
-  cleared for stage, which for prod, with links to the evidence.
-- A prod image carrying an uncleared revision trips the watch. Flag off means
-  inert code, flagged loudly. Flag on means the agent drops the probability to
-  0 itself and escalates immediately.
+- The clearance record has two levels, so routine promotions by others do not
+  alarm on inert code: a revision is carry cleared when the stage gate has
+  fired and it sits in the shared patch series with the flag off, and enable
+  cleared when the plan's schedule allows it to run in that environment. Any
+  image may carry a carry cleared revision silently; only the enable state is
+  gated and watched.
+- A prod deployment enabling something not enable cleared trips the watch.
+  Flag off on an uncleared carry is a quiet note in the state file; flag on
+  means the agent drops the probability to 0 itself and escalates immediately.
 - Discipline of threes: one experiment revision is exactly one patch set, one
   image tag, one state file entry. The patch, the flag and the revision string
   travel together or not at all, so no half-live experiment state exists.
@@ -233,11 +237,12 @@ Failure mode 2, something reaches prod before stage testing finished:
    code: any value below the current one is accepted, a raise above the
    environment's cap is refused. The cap is an app-interface parameter, where
    the agent cannot write; the step schedule in the plan says when the cap is
-   raised, by the MR the team already approved. The framework reads the dial
-   through a short cached lookup (1 to 5 second TTL); the dial overrides the
-   env var probability when set, the env var keeps the enable and the cap, and
-   stage and prod have separate dials and tokens. Every accepted change is
-   logged and posted.
+   raised, one step at a time, by the MR an approver lands. The framework
+   reads the dial through a short cached lookup (1 to 5 second TTL); the dial
+   overrides the env var probability when set, the env var keeps the enable
+   and the cap, and stage and prod have separate dials and tokens. After an
+   emergency drop to 0 the dial latches at 0 and accepts no raise until a
+   person resets it. Every accepted change is logged and posted.
 2. Patch set hashing and stamping (small, code change). The build stamps two
    things into the image: the hash of each experiment's patch set (the pairing
    the framework checks, skipping to A on mismatch) and the
@@ -268,24 +273,40 @@ no transition is ambiguous:
   that path, which cos-rh cannot author (the config is enforcement, Brian's
   Claude authored only); the team already has the request with the exact YAML
   in the thread. Review lines from the approvers.
-- Patch series merge at the stage gate, ship PRs, test plan docs: normal pull
-  requests; a review line is the mechanical go for content the plan already
-  approved, not a new decision.
+- Patch series merge at the stage gate, ship PRs, test plan docs and any
+  other code or docs outside the Buzz paths: the review line process does not
+  reach them. An approver (Brian, Dennis or Decko) merges them by hand on
+  GitHub after reading them; the plan's yes is what pre-approved the content,
+  not the merge act.
 - app-interface MRs (stage deployment, caps, env vars): drafted by the agent,
-  routed to cos-rh, which lands them through the standing RH path. Brian's
-  Claude is an escalation, not a standing step.
+  then opened and landed by an approver. cos-rh has no app-interface access
+  either (its charter routes those to Brian's Claude), so the path that
+  exists is: the agent posts the diff in the thread, an approver opens and
+  merges the MR. Stage rollback enables and every cap raise go through this
+  path, which is one reason each is pre-drafted.
 - The agent's own definition files: the existing definition change type,
-  reviewed by the approvers, same as any agent.
+  review lines from the approvers, same as any agent.
+
+Every prod enable or cap raise MR, whichever path it takes, must cite three
+things in its description: the yes event id in the thread, the plan's commit
+SHA that yes froze, and the link to the stage gate evidence. Whoever lands it
+checks all three against the thread before merging. Independent of the
+agent's own word, this is the check that keeps unreviewed prod exposure out.
 
 ## Asks that need a yes before launch
 
 1. A new non admin GitHub identity for experiments-rh (proposed login
    experiments-bot-rh), which opens pull requests from a fork and cannot
-   merge or push to any branch. hosted-pulp-bot is admin on this repo and
-   counts as cos-rh in the org chart, so reusing it would give the
-   experiments agent merge power this design exists to deny it, and its PRs
-   would count as the owner's.
+   merge or push to any branch, together with an org chart role and a
+   roster.yaml login mapping for it (hosted-pulp-bot already maps to the
+   pulpbot role; reusing it would also make the experiments agent's pull
+   requests count as another role's, besides giving them the merge power this
+   design exists to deny).
 2. The standing secrets of build item 6, each created only after approval.
+   Note what the watch token can see: Deployment specs can carry inline env
+   values, so a deployment reader in a namespace sees that namespace's
+   configuration. The token is scoped per namespace, one per content
+   namespace, exactly to bound that.
 3. The merge-bot-rh change type for docs/experiments (Brian's Claude to
    author, in the thread).
 
@@ -319,7 +340,8 @@ After the team approves this PR:
 3. Brian's Claude builds the image tag `buzz-agent-experiments-rh-v0.1.0`.
 4. An app-interface MR adds the SaaS target for this deployment and the
    standing secrets of build item 6 (cluster access and Vault are human
-   territory), routed by cos-rh.
+   territory), opened and landed by an approver from the agent's posted
+   diffs.
 5. cos-rh lands the deployment manifests (model on the auditor and PulpBot
    ones: deployment, service, PVC, network policy) with the real pubkey and
    image digest, together with a working backup of the state volume on Red
