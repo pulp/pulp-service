@@ -29,26 +29,26 @@ RUN dnf -y install dnf-plugins-core && \
 # glibc-langpack-en is needed to provide the en_US.UTF-8 locale, which Pulp
 # seems to need.
 #
-# The last 5 lines (before clean) are needed until python3-createrepo_c gets an
-# RPM upgrade to 0.16.2. Until then, we install & build it from PyPI.
-#
-# TODO: Investigate differences between `dnf builddep createrepo_c` vs the list
-# of dependencies below. For example, drpm-devel.
-RUN dnf -y install python${PYTHON_VERSION} python${PYTHON_VERSION}-cryptography python${PYTHON_VERSION}-devel python${PYTHON_VERSION}-pip && \
-    dnf -y install openssl openssl-devel && \
-    dnf -y install wget git && \
-    dnf -y install lsof procps-ng && \
-    dnf -y install python${PYTHON_VERSION}-psycopg2 && \
-    dnf -y install redhat-rpm-config gcc && \
-    dnf -y install glibc-langpack-en && \
-    dnf -y install python${PYTHON_VERSION}-setuptools && \
-    dnf -y install swig && \
+# Everything is installed in a single dnf transaction so the whole package set
+# is resolved together and repo metadata is parsed only once. ostree-libs/
+# ostree stay in a separate transaction to keep --allowerasing/--nobest scoped:
+# those flags are transaction-wide and exist because the UBI and CentOS Stream
+# ostree builds conflict; applied globally they would allow silent downgrades
+# and erasures for every package above.
+RUN dnf -y install \
+        python${PYTHON_VERSION} python${PYTHON_VERSION}-cryptography \
+        python${PYTHON_VERSION}-devel python${PYTHON_VERSION}-pip \
+        openssl openssl-devel \
+        wget git \
+        lsof procps-ng \
+        python${PYTHON_VERSION}-psycopg2 \
+        redhat-rpm-config gcc \
+        glibc-langpack-en \
+        python${PYTHON_VERSION}-setuptools \
+        swig \
+        patch jq zstd && \
     dnf -y install ostree-libs ostree --allowerasing --nobest && \
-    dnf -y install patch && \
-    dnf -y install jq && \
-    dnf -y install zstd
-
-RUN dnf clean all
+    dnf clean all
 
 RUN python${PYTHON_VERSION} -m venv --system-site-packages /usr/local/lib/pulp
 
