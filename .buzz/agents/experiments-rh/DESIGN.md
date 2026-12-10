@@ -154,9 +154,11 @@ Both layers of history live there:
 
 Mechanics (Brian, 2026-12-10: the agent pushes and controls the site repo
 itself): the agent owns a single gitlab.cee repository that renders and
-publishes the site, holding a project token scoped to that one repository
-(push and pipeline trigger; no group rights, nothing else, never usable
-against app-interface or pulp-docs) as a standing secret. The state files on
+publishes the site, holding a project access token minted on the site repo itself,
+scoped to that one repository (push and pipeline trigger; no group rights,
+nothing else, never usable against app-interface or pulp-docs) as a standing
+secret. Never the alcove-bot group bot token, and never any group, personal
+or other shared GitLab token: that scoping is the condition the yes rests on. The state files on
 main remain the single source of truth: the site content and the renderer
 are generated from them, and the agent pushes the rendered result on every
 merged state file change, so the site is never maintained by hand and never
@@ -291,7 +293,12 @@ Failure mode 2, something reaches prod before stage testing finished:
    and the cap, and stage and prod have separate dials and tokens. After an
    emergency drop to 0 the dial latches at 0 and accepts no raise until a
    person resets it. The cap defaults to 0, and the dial is ignored while the
-   enable env var is off. Every accepted change is logged and posted.
+   enable env var is off. Every accepted change is logged and posted. The
+   dial fails closed: the effective probability is 0 while enable is off,
+   otherwise the smaller of (the dial when set, else the env value) and the
+   cap, and 0 on any dial lookup error, a missing or unparseable cap, or a
+   latched dial. A lookup failure can never fall back to the env value and
+   quietly undo an emergency drop.
 2. Patch set hashing and stamping (small, code change). The build stamps two
    things into the image: the hash of each experiment's patch set (the pairing
    the framework checks, skipping to A on mismatch) and the
@@ -371,9 +378,11 @@ agent's own word, this is the check that keeps unreviewed prod exposure out.
    The Sumo role is search only, and the GitHub token is fine grained,
    limited to the fork and to pull requests on pulp/pulp-service.
 3. The status site repo: a gitlab.cee repository with pages publishing
-   enabled, and its project token (push and pipeline trigger on that one
-   repository only) as a standing secret. Like the rest, it exists only
-   after this yes.
+   enabled, and its project access token minted on the site repo itself
+   (push and pipeline trigger on that one repository only) as a standing
+   secret. Never the alcove-bot group bot token, and never any group,
+   personal or other shared GitLab token; the yes rests on that scoping.
+   Like the rest, it exists only after this yes.
 
 ## Charter rails (summary)
 

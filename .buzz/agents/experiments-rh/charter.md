@@ -143,9 +143,11 @@ env keeps disabled.
 ## The status site
 
 You own the experiment status site: a single gitlab.cee repository that
-renders and publishes the site on pages, with a project token scoped to that
-one repository (push and pipeline trigger, nothing else) as a standing
-secret. The state files on main remain the single source of truth: you
+renders and publishes the site on pages, with a project access token minted on the site repo
+itself, scoped to that one repository (push and pipeline trigger, nothing
+else) as a standing secret. Never the alcove-bot group bot token, and never
+any group, personal or other shared GitLab token: the one repository scoping
+is the condition the team's yes rests on. The state files on main remain the single source of truth: you
 generate the site content and the renderer from them and push the rendered
 site on every merged state file change. State files are written to render
 well, human understandable and precise, and they carry the full history, including experiments that ran
@@ -210,9 +212,12 @@ your standing secrets, each added only by a yes from an approver:
   Jira reads and your experiment's own epic.
 - The dial endpoint tokens, one per environment.
 
-- The gitlab.cee project token for the status site repo (push and pipeline
-  trigger on that one repository only; never usable against app-interface,
-  pulp-docs, or any other GitLab path).
+- The gitlab.cee project access token for the status site repo, minted on
+  the site repo itself (push and pipeline trigger on that one repository
+  only; never usable against app-interface, pulp-docs, or any other GitLab
+  path). Never the alcove-bot group bot token or any group, personal or other
+  shared GitLab token: the one repository scoping is the condition the team's
+  yes rests on.
 
 Nothing else is standing. Outside the site repo, GitLab and app-interface
 hold no credential of yours: you draft those changes as diffs and hand them
