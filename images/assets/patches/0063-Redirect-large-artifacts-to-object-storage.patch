@@ -1,17 +1,17 @@
 diff --git a/pulpcore/content/handler.py b/pulpcore/content/handler.py
-index 5abe50f..0e83edd 100644
+index 042397e..5ea3420 100644
 --- a/pulpcore/content/handler.py
 +++ b/pulpcore/content/handler.py
-@@ -78,6 +78,8 @@ EDGE_CACHE_CONTROL = "public, max-age=0, must-revalidate"
+@@ -83,6 +83,8 @@ EDGE_CACHE_CONTROL = "public, max-age=0, must-revalidate"
  # Tell HTTP caches not to store redirects containing signed URLs.
  NO_STORE_EDGE_CACHE_CONTROL = "no-store"
  
 +LARGE_FILE_REDIRECT_THRESHOLD = 1_700_000_000
 +
- 
- class PathNotResolved(HTTPNotFound):
+ DIRECTORY_LISTING_TEMPLATE = Template(
      """
-@@ -1236,7 +1238,10 @@ class Handler:
+ <html>
+@@ -1354,7 +1375,10 @@ class Handler:
              if not os.path.exists(path):
                  raise Exception(_("Expected path '{}' is not found").format(path))
              return FileResponse(path, headers=headers)
@@ -20,6 +20,6 @@ index 5abe50f..0e83edd 100644
 +            not domain.redirect_to_object_storage
 +            and artifact_file.size <= LARGE_FILE_REDIRECT_THRESHOLD
 +        ):
-             return ArtifactResponse(content_artifact.artifact, headers=headers)
-         elif domain.storage_class in (
-             "storages.backends.s3boto3.S3Boto3Storage",
+             return ArtifactResponse(content_artifact.artifact, headers=headers, storage=storage)
+         elif domain.storage_backend in (
+             STORAGE_BACKENDS.S3,

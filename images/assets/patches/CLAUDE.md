@@ -14,7 +14,7 @@ after `sudo -u pulp`; sudo can remove it even with `-E`.
 
 | Patch prefix     | GitHub repository                                          | PyPI package     | Current version tag |
 | ---------------- | ---------------------------------------------------------- | ---------------- | ------------------- |
-| `pulpcore/`      | [pulp/pulpcore](https://github.com/pulp/pulpcore)          | pulpcore         | 3.124.0             |
+| `pulpcore/`      | [pulp/pulpcore](https://github.com/pulp/pulpcore)          | pulpcore         | 3.126.0             |
 | `pulp_file/`     | [pulp/pulpcore](https://github.com/pulp/pulpcore)          | (bundled)        | 3.112.0             |
 | `pulp_container/`| [pulp/pulp_container](https://github.com/pulp/pulp_container) | pulp-container | 2.28.0              |
 | `pulp_python/`   | [pulp/pulp_python](https://github.com/pulp/pulp_python)    | pulp-python      | 3.38.0              |
@@ -104,12 +104,6 @@ drift from the pulpcore version, and the tokenizer, parser and tests are ordinar
 - **Files:** `pulpcore/app/models/publication.py`, `pulpcore/content/handler.py`
 - **Description:** Makes both `HeaderContentGuard` and `FeatureContentGuard` raise `AuthenticationError` (instead of `PermissionError`) when the `x-rh-identity` header is missing, preserves that result through composite content guards, and maps it to `401 Unauthorized` with a `WWW-Authenticate: Basic` challenge (realm derived from `CONTENT_ORIGIN`) in the content app. Ordinary authorization denials remain `403 Forbidden`. The patch also keeps guard-presence caching safe for both responses and unexpected guard exceptions.
 
-### 0077 - Directory membership timestamp experiment
-
-- **Package:** pulpcore
-- **Files:** `pulpcore/content/handler.py`
-- **Description:** Dispatches HTML directory membership date lookups through the service's disabled-by-default PULP-2505 experiment. B filters in SQL and fetches only content IDs and creation dates. Shared displayed names participate: both variants return dates by content ID, and the handler aggregates the newest date per displayed entry. See `docs/test_plans/0004-Directory_Membership_Dates.md`.
-
 ### 0022 — Adds authentication to the mvn deploy api
 
 - **Package:** pulp_maven
@@ -127,13 +121,6 @@ drift from the pulpcore version, and the tokenizer, parser and tests are ordinar
 - **Package:** pulpcore
 - **Files:** `pulpcore/app/models/content.py`
 - **Description:** Removes the `SELECT FOR UPDATE` timestamp-of-interest refresh query that caused deadlocks under high concurrency, replacing it with a no-op stub.
-
-### 0034 — Fix profile artifact being stored in default domain
-
-- **Package:** pulpcore
-- **Files:** `pulpcore/tasking/_util.py`
-- **Description:** Wraps diagnostic profile artifact creation in `with_domain(task.pulp_domain)` so the artifact is stored in the task's domain instead of the default domain.
-- **Upstream:** [pulp/pulpcore#8401](https://github.com/pulp/pulpcore/issues/8401) — profile/diagnostic artifacts are stored in the default domain instead of the task's domain. This carry fixes `pyinstrument` and `memray`; the upstream issue also covers the `memory` and `task_logs` artifacts, which this patch does not. Drop this patch once a pulpcore release with the fix is pinned.
 
 ### 0044 — Move content app heartbeat to a thread
 
@@ -220,4 +207,4 @@ drift from the pulpcore version, and the tokenizer, parser and tests are ordinar
 
 - **Package:** pulpcore
 - **Files:** `pulpcore/content/handler.py`
-- **Description:** `_match_and_stream()` runs three more unguarded `ContentArtifact` queries that patches 0069-0071 didn't cover: the pass-through publication lookup, and (for repository versions served without a publication) the `index.html` existence check and the final content-artifact lookup. Seen in production as `OperationalError: canceling statement due to conflict with recovery` from the content app (a `core_contentartifact` lookup by `relative_path` scoped to a repository version's content, e.g. for a Maven repo) when the read replica killed the query mid-flight during hot-standby recovery. Adds `Handler._retry_content_artifact_query()`, a reusable async wrapper around the same catch-reset-retry pattern as patches 0069/0070, and applies it at all three call sites. Rebased onto pulpcore 3.124.0, where the queries filter repository membership with `Exists(...)` and the `index.html` probe iterates a one-row `values_list`. The probe is wrapped in a local coroutine so each retry rebuilds the queryset.
+- **Description:** `_match_and_stream()` runs three more unguarded `ContentArtifact` queries that patches 0069-0071 didn't cover: the pass-through publication lookup, and (for repository versions served without a publication) the `index.html` existence check and the final content-artifact lookup. Seen in production as `OperationalError: canceling statement due to conflict with recovery` from the content app (a `core_contentartifact` lookup by `relative_path` scoped to a repository version's content, e.g. for a Maven repo) when the read replica killed the query mid-flight during hot-standby recovery. Adds `Handler._retry_content_artifact_query()`, a reusable async wrapper around the same catch-reset-retry pattern as patches 0069/0070, and applies it at all three call sites. Rebased onto pulpcore 3.126.0: the `index.html` existence probe and the final content-artifact lookup now branch on `isinstance(repo_version, RepositoryMembership)` (the new unversioned path index). The retry wrapper is applied to **both** branches — the versioned `ContentArtifact` queries that prod uses today, and the tech-preview `RepositoryContentArtifact` path-index reads (`.aexists()` probe and `.aget()` lookup) — so a replica-recovery conflict is retried whichever serving path is taken. Each probe is wrapped in a local coroutine/lambda so every retry rebuilds the queryset.
