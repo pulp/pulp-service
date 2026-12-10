@@ -5,15 +5,18 @@ Mirrors content-sources-backend: look up the org's default workspace via RBAC v2
 Kessel Inventory (v1beta2 ``Check``) whether ``redhat/<user_id>`` has ``permission`` on it.
 """
 
+import logging
 from functools import lru_cache
 
 from django.conf import settings
 from kessel.auth import OAuth2ClientCredentials, oauth2_auth_request
 from kessel.inventory.v1beta2 import ClientBuilder
-from kessel.inventory.v1beta2.allowed_pb2 import ALLOWED_TRUE
+from kessel.inventory.v1beta2.allowed_pb2 import ALLOWED_TRUE, Allowed
 from kessel.inventory.v1beta2.check_request_pb2 import CheckRequest
 from kessel.rbac.v2 import fetch_default_workspace, principal_subject, workspace_resource
 from requests.adapters import HTTPAdapter
+
+_logger = logging.getLogger(__name__)
 
 _TIMEOUT = 5  # seconds, for the token fetch, the RBAC lookup and the gRPC call
 
@@ -67,10 +70,38 @@ def check_permission(org_id, user_id, permission):
 
     Raises on any transport/config error; the caller decides how to fail.
     """
-    request = CheckRequest(
-        object=workspace_resource(_default_workspace_id(org_id)),
-        relation=permission,
-        subject=principal_subject(user_id, "redhat"),
+    # This function owns the error log for the whole call: it knows which step failed and the workspace.
+    workspace_id = None
+    try:
+        workspace_id = _default_workspace_id(org_id)
+        request = CheckRequest(
+            object=workspace_resource(workspace_id),
+            relation=permission,
+            subject=principal_subject(user_id, "redhat"),
+        )
+        response = _stub().Check(request, timeout=_TIMEOUT)
+    except Exception as exc:
+        _logger.warning(
+            "%s failed for %s org_id=%r user_id=%r workspace_id=%s: %s: %s",
+            "RBAC workspace lookup" if workspace_id is None else "Kessel Check",
+            permission,
+            org_id,
+            user_id,
+            workspace_id,
+            type(exc).__name__,
+            exc,
+        )
+        raise
+    allowed = response.allowed == ALLOWED_TRUE
+    answer = Allowed.Name(response.allowed) if response.allowed in Allowed.values() else response.allowed
+    _logger.log(
+        logging.DEBUG if allowed else logging.INFO,
+        "Kessel %s %s for org_id=%r user_id=%r workspace_id=%s (%s)",
+        "allowed" if allowed else "denied",
+        permission,
+        org_id,
+        user_id,
+        workspace_id,
+        answer,
     )
-    response = _stub().Check(request, timeout=_TIMEOUT)
-    return response.allowed == ALLOWED_TRUE
+    return allowed

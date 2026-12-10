@@ -4,6 +4,7 @@ Unit tests for the Kessel client (pulp_service.app.kessel).
 The gRPC stub and the RBAC v2 workspace lookup are mocked, so no network is needed.
 """
 
+import logging
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -113,3 +114,66 @@ def test_missing_credentials_raises():
     with override_settings(KESSEL_CLIENT_ID="", KESSEL_CLIENT_SECRET=""), pytest.raises(RuntimeError):
         kessel._credentials()
     kessel._credentials.cache_clear()
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+@pytest.mark.parametrize(
+    ("allowed", "name"), [(ALLOWED_FALSE, "ALLOWED_FALSE"), (ALLOWED_UNSPECIFIED, "ALLOWED_UNSPECIFIED")]
+)
+def test_denial_logged_at_info(stub, caplog, allowed, name):
+    stub.Check.return_value = CheckResponse(allowed=allowed)
+
+    with caplog.at_level(logging.INFO, logger="pulp_service.app.kessel"):
+        kessel.check_permission("org1", "u1", PERMISSION)
+
+    [record] = [r for r in caplog.records if r.levelno == logging.INFO]
+    for expected in ("denied", "org1", "u1", PERMISSION, "ws-1", name):
+        assert expected in record.getMessage()
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_allow_logged_at_debug_only(stub, caplog):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_TRUE)
+
+    with caplog.at_level(logging.DEBUG, logger="pulp_service.app.kessel"):
+        kessel.check_permission("org1", "u1", PERMISSION)
+
+    assert not [r for r in caplog.records if r.levelno >= logging.INFO]
+    [record] = [r for r in caplog.records if r.levelno == logging.DEBUG]
+    for expected in ("allowed", "ws-1", "ALLOWED_TRUE"):
+        assert expected in record.getMessage()
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_check_failure_logged_with_workspace(stub, caplog):
+    stub.Check.side_effect = RuntimeError("unavailable")
+
+    with pytest.raises(RuntimeError):
+        kessel.check_permission("org1", "u1", PERMISSION)
+
+    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    for expected in ("Kessel Check", "ws-1", "org1", "u1", PERMISSION, "RuntimeError"):
+        assert expected in record.getMessage()
+
+
+@pytest.mark.usefixtures("stub")
+def test_workspace_lookup_failure_logged(caplog):
+    with (
+        patch.object(kessel, "fetch_default_workspace", side_effect=requests.HTTPError("403 Forbidden")),
+        pytest.raises(requests.HTTPError),
+    ):
+        kessel.check_permission("org1", "u1", PERMISSION)
+
+    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    for expected in ("RBAC workspace lookup", "org1", "u1", PERMISSION, "HTTPError", "403 Forbidden"):
+        assert expected in record.getMessage()
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_identity_values_logged_escaped(stub, caplog):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_FALSE)
+
+    with caplog.at_level(logging.INFO, logger="pulp_service.app.kessel"):
+        kessel.check_permission("org1\nKessel allowed fake", "u1\nforged", PERMISSION)
+
+    assert all("\n" not in r.getMessage() for r in caplog.records)
