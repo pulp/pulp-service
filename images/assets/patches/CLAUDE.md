@@ -98,13 +98,6 @@ drift from the pulpcore version, and the tokenizer, parser and tests are ordinar
 - **Description:** A graceful worker shutdown (SIGTERM, e.g. during a rollout) sets `task_grace_timeout = None` so the worker waits forever for the in-flight task. The cancel path reused that same field as its kill deadline, so canceling the task only logged `Wait for canceled task to abort.` forever and never sent SIGUSR1. The task stayed `canceling`, and the worker couldn't exit but kept heartbeating, so it held the task's exclusive resource locks indefinitely and blocked every task queued on them (seen in prod: a straggler pod wedged on a canceled `upload_group` task with 122 tasks queued behind its repository lock). Fix: a separate per-task `cancel_kill_deadline` so a cancel aborts the task whatever the shutdown grace setting. Also, once a task is being aborted, the shutdown branch no longer overrides its state, so it stays `canceled` instead of becoming `failed`.
 - **Upstream:** pulp/pulpcore#8304. Drop this patch once a pulpcore release with that fix is pinned.
 
-### 0079 - Log Maven path index fallback reasons
-
-- **Package:** pulp_maven
-- **Files:** `pulp_maven/app/path_index/cache.py`, `pulp_maven/app/path_index/content.py`
-- **Description:** Adds observability for the Maven path-index optional content hook silently falling back to the default (DB-backed) serving path. Raises the "Path index view unavailable" log in `cache.py` from `debug` to `warning`, and adds INFO-level logs in `content.py` when the hook returns `None` because the descriptor is unavailable or the cached view is unavailable, including the `request_path` (and `repository_version` where known) so fallbacks can be correlated with requests.
-- **Upstream:** Diagnostics for the pulp_maven path index (PULP-2550 family); drop or fold upstream once the path index stabilizes.
-
 ### 0078 - Return an authentication challenge for missing identity headers
 
 - **Package:** pulpcore

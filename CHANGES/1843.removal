@@ -1,0 +1,1 @@
+Removed patch 0079 (Maven path-index fallback logging). The fallback diagnostics it added to pulp_maven's path-index content hook are no longer needed.
