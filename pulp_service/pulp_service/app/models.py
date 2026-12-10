@@ -156,7 +156,7 @@ def _principal_from_identity_header(request):
         _logger.info("Kessel guard: unparsable x-rh-identity (%s)", type(exc).__name__)
         raise PermissionError(_("Access denied.")) from exc
     if not (org_id and user_id):
-        _logger.info("Kessel guard: x-rh-identity missing org_id or user_id (type=%s)", identity.get("type"))
+        _logger.info("Kessel guard: x-rh-identity missing org_id or user_id (type=%r)", identity.get("type"))
         raise PermissionError(_("Access denied."))
     return str(org_id), str(user_id)
 
@@ -180,7 +180,7 @@ class KesselContentGuard(ContentGuard, AutoAddObjPermsMixin):
         except Exception as exc:
             # permit() must only raise PermissionError/AuthenticationError (pulpcore's handler contract).
             _logger.warning(
-                "Kessel check error for org_id=%s user_id=%s permission=%s: %s: %s",
+                "Kessel check error for org_id=%r user_id=%r permission=%s: %s: %s",
                 org_id,
                 user_id,
                 self.permission,

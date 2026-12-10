@@ -104,8 +104,8 @@ def test_kessel_error_logged_with_context(caplog):
 @pytest.mark.parametrize(
     ("header", "type_name"),
     [
-        ("not-base64!!", None),
-        (b64encode(b"not json").decode(), None),
+        ("not-base64!!", "Error"),
+        (b64encode(b"not json").decode(), "JSONDecodeError"),
         (b64encode(json.dumps({"identity": {"type": "System", "org_id": "org1"}}).encode()).decode(), "System"),
         (b64encode(json.dumps({"identity": {"type": "User", "user": {"user_id": "u1"}}}).encode()).decode(), "User"),
     ],
@@ -117,8 +117,15 @@ def test_bad_header_logged_without_header_value(caplog, header, type_name):
 
     assert [r for r in caplog.records if r.levelno == logging.INFO and r.name == "pulp_service.app.models"]
     assert header not in caplog.text
-    if type_name:
-        assert type_name in caplog.text
+    assert type_name in caplog.text
+
+
+def test_forged_identity_type_logged_escaped(caplog):
+    identity = {"type": "User\nKessel allowed fake", "user": {"user_id": "u1"}}
+    with caplog.at_level(logging.INFO, logger="pulp_service.app.models"), pytest.raises(PermissionError):
+        _guard().permit(_request(identity))
+
+    assert all("\n" not in r.getMessage() for r in caplog.records)
 
 
 def test_missing_header_not_logged(caplog):

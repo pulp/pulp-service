@@ -76,12 +76,24 @@ def check_permission(org_id, user_id, permission):
         relation=permission,
         subject=principal_subject(user_id, "redhat"),
     )
-    response = _stub().Check(request, timeout=_TIMEOUT)
+    try:
+        response = _stub().Check(request, timeout=_TIMEOUT)
+    except Exception as exc:
+        _logger.warning(
+            "Kessel Check failed for %s org_id=%r user_id=%r workspace_id=%s: %s: %s",
+            permission,
+            org_id,
+            user_id,
+            workspace_id,
+            type(exc).__name__,
+            exc,
+        )
+        raise
     allowed = response.allowed == ALLOWED_TRUE
     answer = Allowed.Name(response.allowed) if response.allowed in Allowed.values() else response.allowed
     _logger.log(
         logging.DEBUG if allowed else logging.INFO,
-        "Kessel %s %s for org_id=%s user_id=%s workspace_id=%s (%s)",
+        "Kessel %s %s for org_id=%r user_id=%r workspace_id=%s (%s)",
         "allowed" if allowed else "denied",
         permission,
         org_id,

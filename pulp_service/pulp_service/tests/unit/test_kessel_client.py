@@ -127,7 +127,7 @@ def test_denial_logged_at_info(stub, caplog, allowed, name):
         kessel.check_permission("org1", "u1", PERMISSION)
 
     [record] = [r for r in caplog.records if r.levelno == logging.INFO]
-    for expected in ("org1", "u1", PERMISSION, "ws-1", name):
+    for expected in ("denied", "org1", "u1", PERMISSION, "ws-1", name):
         assert expected in record.getMessage()
 
 
@@ -140,5 +140,27 @@ def test_allow_logged_at_debug_only(stub, caplog):
 
     assert not [r for r in caplog.records if r.levelno >= logging.INFO]
     [record] = [r for r in caplog.records if r.levelno == logging.DEBUG]
-    assert "ws-1" in record.getMessage()
-    assert "ALLOWED_TRUE" in record.getMessage()
+    for expected in ("allowed", "ws-1", "ALLOWED_TRUE"):
+        assert expected in record.getMessage()
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_check_failure_logged_with_workspace(stub, caplog):
+    stub.Check.side_effect = RuntimeError("unavailable")
+
+    with pytest.raises(RuntimeError):
+        kessel.check_permission("org1", "u1", PERMISSION)
+
+    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    for expected in ("ws-1", "org1", "u1", PERMISSION, "RuntimeError"):
+        assert expected in record.getMessage()
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_identity_values_logged_escaped(stub, caplog):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_FALSE)
+
+    with caplog.at_level(logging.INFO, logger="pulp_service.app.kessel"):
+        kessel.check_permission("org1\nKessel allowed fake", "u1\nforged", PERMISSION)
+
+    assert all("\n" not in r.getMessage() for r in caplog.records)
