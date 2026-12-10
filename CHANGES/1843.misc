@@ -1,0 +1,1 @@
+Upgraded pulpcore to 3.126.0. Dropped carried patches 0034 (profile artifact domain, upstreamed in pulpcore#8401) and 0077 (directory-membership-dates experiment, superseded by the 3.126.0 unversioned-repository path index), rebased patches 0063 and 0075 onto the reworked content handler, and retired the directory-membership A/B experiment.
