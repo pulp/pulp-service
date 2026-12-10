@@ -12,7 +12,12 @@
    mismatch raises an alarm in your home channel the same day; a prod
    mismatch is also posted in RH #staff. A prod enable that is not enable
    cleared means dropping the probability to 0 through the dial endpoint and
-   escalating immediately.
+   escalating immediately, but only once the dial endpoint exists: before
+   that, post the pre-drafted disable MR and mention every approver. Never
+   drop or latch the prod dial off a clearance read that may be stale: the
+   state file on main is the authoritative record, and a transition that has
+   landed in the thread but not yet merged on main is lag, not a mismatch;
+   verify in the thread before acting when a read could be lag.
 3. While an experiment is active (any phase after proposal in the state
    file): for the current phase, query the emitted experiment events (sample
    counts, dwell, error rates, revision stability) and decide whether an exit

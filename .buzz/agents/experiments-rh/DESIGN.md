@@ -225,6 +225,11 @@ Failure mode 2, something reaches prod before stage testing finished:
 - A prod deployment enabling something not enable cleared trips the watch.
   Flag off on an uncleared carry is a quiet note in the state file; flag on
   means the agent drops the probability to 0 itself and escalates immediately.
+- The clearance record's authoritative copy is the state file on main. A
+  transition that has fired in the thread but whose state file pull request
+  has not merged yet is lag, not a mismatch: the watch tolerates it, verifies
+  against the thread when a read may be lag, and never drops or latches the
+  prod dial off a possibly stale read.
 - Discipline of threes: one experiment revision is exactly one patch set, one
   image tag, one state file entry. The patch, the flag and the revision string
   travel together or not at all, so no half-live experiment state exists.
@@ -242,7 +247,8 @@ Failure mode 2, something reaches prod before stage testing finished:
    overrides the env var probability when set, the env var keeps the enable
    and the cap, and stage and prod have separate dials and tokens. After an
    emergency drop to 0 the dial latches at 0 and accepts no raise until a
-   person resets it. Every accepted change is logged and posted.
+   person resets it. The cap defaults to 0, and the dial is ignored while the
+   enable env var is off. Every accepted change is logged and posted.
 2. Patch set hashing and stamping (small, code change). The build stamps two
    things into the image: the hash of each experiment's patch set (the pairing
    the framework checks, skipping to A on mismatch) and the
@@ -269,10 +275,11 @@ Failure mode 2, something reaches prod before stage testing finished:
 Nothing merges itself and the agent holds no merge rights anywhere. Named, so
 no transition is ambiguous:
 
-- State file (`docs/experiments/**`): needs a merge-bot-rh change type for
-  that path, which cos-rh cannot author (the config is enforcement, Brian's
-  Claude authored only); the team already has the request with the exact YAML
-  in the thread. Review lines from the approvers.
+- State file (`docs/experiments/**`): the same treatment as code. The agent
+  opens the pull request from its fork; an approver merges it by hand on
+  GitHub after reading it. merge-bot-rh leaves fork pull requests alone, so
+  no change type is needed or wanted; if hand merging becomes a burden, the
+  team can revisit fork support in the bot.
 - Patch series merge at the stage gate, ship PRs, test plan docs and any
   other code or docs outside the Buzz paths: the review line process does not
   reach them. An approver (Brian, Dennis or Decko) merges them by hand on
@@ -306,9 +313,12 @@ agent's own word, this is the check that keeps unreviewed prod exposure out.
    Note what the watch token can see: Deployment specs can carry inline env
    values, so a deployment reader in a namespace sees that namespace's
    configuration. The token is scoped per namespace, one per content
-   namespace, exactly to bound that.
-3. The merge-bot-rh change type for docs/experiments (Brian's Claude to
-   author, in the thread).
+   namespace, exactly to bound that. The pod runs in the stage namespace, so
+   it holds the prod dial token and the prod reader token too: each is scoped
+   to a single purpose (one dial, one namespace's deployments) and that
+   exposure is accepted deliberately, written here so the yes is informed.
+   The Sumo role is search only, and the GitHub token is fine grained,
+   limited to the fork and to pull requests on pulp/pulp-service.
 
 ## Charter rails (summary)
 
