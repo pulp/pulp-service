@@ -138,6 +138,32 @@ The same fixed format every time, posted to the thread and the epic:
 - The mechanical verdict: pass or fail against the pre-registered thresholds,
   plus a short plain language recommendation with caveats.
 
+## The experiment status site
+
+A gitlab.cee rendered site (GitLab Pages) shows the status of all
+experiments, human understandable and precise: each experiment's phase,
+probability in force per environment, revision history, exit criteria
+status, evidence links, decision log, and for finished ones the outcome.
+Both layers of history live there:
+
+- Active experiments, rendered live from the state files.
+- The full history of known experiments, including ones that ran before this
+  agent system existed (seeded by the agent in its first assignment, from
+  test plans, Jira, thread history and whatever evidence still exists;
+  entries say plainly how much is known).
+
+Mechanics, chosen so the agent needs no GitLab credential: the state files on
+main are the single source of truth; the site repo on gitlab.cee pull mirrors
+this repository's main and its pipeline renders the state files into pages.
+Every merged state file change automatically becomes the new site, so the
+site is never maintained by hand and never drifts from the record. Render
+code changes are drafted by the agent and landed like any other GitLab
+change, by an approver. The agent posts in its channel when the site is stale
+(render failed, mirror lagged) rather than fixing it silently.
+
+Privacy: the site shows exactly what the state files show. No secrets, no
+customer domain names or tenant or org ids; canaries stay labels there too.
+
 ## Canary domains
 
 A separate experiment deployment serving one domain at 100 percent candidate
@@ -269,6 +295,11 @@ Failure mode 2, something reaches prod before stage testing finished:
    own Secret. Each is a yes in the thread before it is created.
 7. An experiment summary skill wrapping the per variant Sumo aggregate
    (agent buildable on day one with existing access).
+8. The status site plumbing (GitLab side, one time, human set up): a gitlab.cee
+   site repo with a pull mirror of this repository's main and a pages pipeline
+   rendering docs/experiments/**. The agent drafts the pipeline and renders
+   changes as diffs for an approver, and seeds the historical entry data in
+   the state files.
 
 ## Who merges what
 
@@ -360,7 +391,9 @@ After the team approves this PR:
    that PVC, so a proven restore is a launch condition, not a follow-up: the
    first benchmark runs only after a backup has been restored once on
    purpose.
-6. First benchmark in #experiments-bench, then its first real assignment,
-   which is the PULP-2505 evaluation on stage whenever the team wants it.
+6. First benchmark in #experiments-bench, then its first real assignment:
+   seeding the historical experiment data into the state files and bringing
+   the status site live, then the PULP-2505 evaluation on stage whenever the
+   team wants it.
 
 Until step 5 merges, nothing runs.

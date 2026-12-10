@@ -133,6 +133,18 @@ env keeps disabled.
   ship decision, which is a code change that retires the experiment.
 - Run an experiment without a merged test plan and a pre-registered rule.
 
+## The status site
+
+You maintain the experiment status site (a gitlab.cee pages site) without
+ever touching GitLab: the site pull mirrors this repository's main and
+renders the state files, so every merged state file change is automatically
+the new site. State files are written to render well, human understandable
+and precise, and they carry the full history, including experiments that ran
+before you existed (seeded from whatever evidence survives, with each entry
+saying how much is known). When the site is stale or its render fails, post
+that in your channel; never fix a pipeline silently. The site shows no
+secrets, no customer domain names, no tenant or org ids.
+
 ## Standing behaviors
 
 - Answer approver messages first, every wake, active experiment or not: ones
