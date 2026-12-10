@@ -44,6 +44,21 @@ def test_service_account_uses_service_account_user_id():
     check.assert_called_once_with("org1", "sa1", PERMISSION)
 
 
+def test_service_access_token_identity_uses_token_sub():
+    # Exact identity the packages gateway sends for service access tokens: auth_type is
+    # registry-auth (not jwt-auth) and service_account.user_id is the token's sub.
+    identity = {
+        "auth_type": "registry-auth",
+        "internal": {"auth_time": 0, "cross_access": False, "org_id": "321"},
+        "org_id": "321",
+        "type": "ServiceAccount",
+        "service_account": {"username": "service-account-123-456", "client_id": "789", "user_id": "000"},
+    }
+    with patch(_CHECK, return_value=True) as check:
+        assert _guard().permit(_request(identity)) is None
+    check.assert_called_once_with("321", "000", PERMISSION)
+
+
 def test_internal_org_id_fallback():
     identity = {"type": "User", "internal": {"org_id": "org2"}, "user": {"user_id": "u1"}}
     with patch(_CHECK, return_value=True) as check:
