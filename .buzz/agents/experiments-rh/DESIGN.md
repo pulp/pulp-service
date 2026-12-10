@@ -138,6 +138,48 @@ The same fixed format every time, posted to the thread and the epic:
 - The mechanical verdict: pass or fail against the pre-registered thresholds,
   plus a short plain language recommendation with caveats.
 
+## The experiment status site
+
+A gitlab.cee rendered site (GitLab Pages) shows the status of all
+experiments, human understandable and precise: each experiment's phase,
+probability in force per environment, revision history, exit criteria
+status, evidence links, decision log, and for finished ones the outcome.
+Both layers of history live there:
+
+- Active experiments, rendered live from the state files.
+- The full history of known experiments, including ones that ran before this
+  agent system existed (seeded by the agent in its first assignment, from
+  whatever evidence still exists, with each entry saying plainly how much is
+  known).
+
+Mechanics (Brian, 2026-12-10: the agent pushes and controls the site repo
+itself): the agent owns a single gitlab.cee repository that renders and
+publishes the site, holding a project access token minted on the site repo itself,
+scoped to that one repository (push and pipeline trigger; no group rights,
+nothing else, never usable against app-interface or pulp-docs) as a standing
+secret. Never the alcove-bot group bot token, and never any group, personal
+or other shared GitLab token: that scoping is the condition the yes rests on. The state files on
+main remain the single source of truth: the site content and the renderer
+are generated from them, and the agent pushes the rendered result on every
+merged state file change, so the site is never maintained by hand and never
+drifts from the record. When the site is stale or its pipeline fails, the
+agent fixes it and posts what it did in its channel.
+
+Privacy: the public repo is the real boundary, so the state files stay thin.
+They carry phase, dates, probabilities, revision strings, the pass or fail
+verdict, and links. Metric values from Sumo, rh_akamai, RDS or GABI, Jira
+text, and decision rationale in prose never land in them: that richer
+content lives in the internal site repo or behind the internal links, and
+the approver merging each seeding pull request checks the diff against this
+list. The site shows exactly what the state files show, under the same list
+of never rules (secrets, conversation content, customer domain names, tenant
+or org ids; canaries stay labels there too).
+
+The site is internal and stays internal: the gitlab.cee project is private
+or internal visibility, Pages access control is on, limited to project
+members or Red Hat users, and the site is never published or mirrored to a
+public host.
+
 ## Canary domains
 
 A separate experiment deployment serving one domain at 100 percent candidate
@@ -225,6 +267,14 @@ Failure mode 2, something reaches prod before stage testing finished:
 - A prod deployment enabling something not enable cleared trips the watch.
   Flag off on an uncleared carry is a quiet note in the state file; flag on
   means the agent drops the probability to 0 itself and escalates immediately.
+- The clearance record's authoritative copy is the state file on main. A
+  transition that has been posted but whose state file pull request has not
+  merged yet is lag, not a mismatch, with a bound: it counts as lag only
+  while a pull request matching that exact transition is open. The watch
+  posts a note each wake that the lag is tolerated, and escalates to the
+  approvers after 48 wakes (24 hours at the 1800 second heartbeat), without
+  ever touching the dial, if it is still unmerged. It never drops or
+  latches the prod dial off a possibly stale read.
 - Discipline of threes: one experiment revision is exactly one patch set, one
   image tag, one state file entry. The patch, the flag and the revision string
   travel together or not at all, so no half-live experiment state exists.
@@ -242,7 +292,13 @@ Failure mode 2, something reaches prod before stage testing finished:
    overrides the env var probability when set, the env var keeps the enable
    and the cap, and stage and prod have separate dials and tokens. After an
    emergency drop to 0 the dial latches at 0 and accepts no raise until a
-   person resets it. Every accepted change is logged and posted.
+   person resets it. The cap defaults to 0, and the dial is ignored while the
+   enable env var is off. Every accepted change is logged and posted. The
+   dial fails closed: the effective probability is 0 while enable is off,
+   otherwise the smaller of (the dial when set, else the env value) and the
+   cap, and 0 on any dial lookup error, a missing or unparseable cap, or a
+   latched dial. A lookup failure can never fall back to the env value and
+   quietly undo an emergency drop.
 2. Patch set hashing and stamping (small, code change). The build stamps two
    things into the image: the hash of each experiment's patch set (the pairing
    the framework checks, skipping to A on mismatch) and the
@@ -263,16 +319,25 @@ Failure mode 2, something reaches prod before stage testing finished:
    own Secret. Each is a yes in the thread before it is created.
 7. An experiment summary skill wrapping the per variant Sumo aggregate
    (agent buildable on day one with existing access).
+8. The status site repo (GitLab side, one time, human set up): a gitlab.cee
+   repository owned by the team, pages publishing enabled, and a project
+   token scoped to it for the agent. The agent builds the renderer and pushes
+   the rendered site from the state files, and seeds the historical entry
+   data.
 
 ## Who merges what
 
 Nothing merges itself and the agent holds no merge rights anywhere. Named, so
 no transition is ambiguous:
 
-- State file (`docs/experiments/**`): needs a merge-bot-rh change type for
-  that path, which cos-rh cannot author (the config is enforcement, Brian's
-  Claude authored only); the team already has the request with the exact YAML
-  in the thread. Review lines from the approvers.
+- State file (`docs/experiments/**`): the same treatment as code. The agent
+  opens the pull request from its fork; an approver merges it by hand on
+  GitHub after reading it, and for seeding pull requests checks the diff
+  against the thin content list in the status site section (phase, dates,
+  probabilities, revision strings, verdict, links; nothing else). merge-bot-rh
+  leaves fork pull requests alone, so no change type is needed or wanted; if
+  hand merging becomes a burden, the team can revisit fork support in the
+  bot.
 - Patch series merge at the stage gate, ship PRs, test plan docs and any
   other code or docs outside the Buzz paths: the review line process does not
   reach them. An approver (Brian, Dennis or Decko) merges them by hand on
@@ -306,9 +371,18 @@ agent's own word, this is the check that keeps unreviewed prod exposure out.
    Note what the watch token can see: Deployment specs can carry inline env
    values, so a deployment reader in a namespace sees that namespace's
    configuration. The token is scoped per namespace, one per content
-   namespace, exactly to bound that.
-3. The merge-bot-rh change type for docs/experiments (Brian's Claude to
-   author, in the thread).
+   namespace, exactly to bound that. The pod runs in the stage namespace, so
+   it holds the prod dial token and the prod reader token too: each is scoped
+   to a single purpose (one dial, one namespace's deployments) and that
+   exposure is accepted deliberately, written here so the yes is informed.
+   The Sumo role is search only, and the GitHub token is fine grained,
+   limited to the fork and to pull requests on pulp/pulp-service.
+3. The status site repo: a gitlab.cee repository with pages publishing
+   enabled, and its project access token minted on the site repo itself
+   (push and pipeline trigger on that one repository only) as a standing
+   secret. Never the alcove-bot group bot token, and never any group,
+   personal or other shared GitLab token; the yes rests on that scoping.
+   Like the rest, it exists only after this yes.
 
 ## Charter rails (summary)
 
@@ -350,7 +424,9 @@ After the team approves this PR:
    that PVC, so a proven restore is a launch condition, not a follow-up: the
    first benchmark runs only after a backup has been restored once on
    purpose.
-6. First benchmark in #experiments-bench, then its first real assignment,
-   which is the PULP-2505 evaluation on stage whenever the team wants it.
+6. First benchmark in #experiments-bench, then its first real assignment:
+   seeding the historical experiment data into the state files and bringing
+   the status site live, then the PULP-2505 evaluation on stage whenever the
+   team wants it.
 
 Until step 5 merges, nothing runs.
