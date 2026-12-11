@@ -501,7 +501,7 @@ class RepoConfig(unittest.TestCase):
         roster = m.yaml.safe_load(repo_file(".buzz/config/merge-bot/roster.yaml"))
         self.assertTrue(roster.get("review_channels"))
         self.assertIn(CH, roster["review_channels"])
-        self.assertEqual(roster["login_roles"], {"bmbouter": "brians-claude", "hosted-pulp-bot": "pulpbot"})
+        self.assertEqual(roster["login_roles"], {"bmbouter": "brians-claude", "hosted-pulp-bot": "pulpbot", "experiments-bot-rh": "experiments-rh"})
 
     def test_the_real_org_chart_loads(self):
         org = m.load_org(repo_file(".buzz/config/org-chart.yaml"))
