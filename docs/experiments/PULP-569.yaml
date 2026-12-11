@@ -15,5 +15,4 @@ decision_log:
   - {at: 2025-06-25, transition: seeded-resolved-done, link: https://redhat.atlassian.net/browse/PULP-569}
 evidence:
   - https://redhat.atlassian.net/browse/PULP-569
-outcome: move task timestamping into a DB trigger; resolved Done (pre-framework issue)
-provenance: seeded-from-jira, 2026-12-10; pre-framework issue, start and end are Jira created/resolved dates
+provenance: seeded-from-jira 2026-12-10

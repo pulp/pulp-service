@@ -24,5 +24,4 @@ evidence:
   - https://redhat.atlassian.net/browse/PULP-835
   - https://redhat.atlassian.net/browse/PULP-836
   - https://redhat.atlassian.net/browse/PULP-837
-outcome: Django 5 upgrade across plugins; 807/812 resolved 09-15/09-23, sibling resolution dates unverified
-provenance: seeded-from-jira, 2026-12-10; pre-framework issues; PULP-807 start and end are Jira created/resolved dates
+provenance: seeded-from-jira 2026-12-10

@@ -16,5 +16,4 @@ decision_log:
 evidence:
   - https://redhat.atlassian.net/browse/PULP-1002
   - https://redhat.atlassian.net/browse/PULP-977
-outcome: touch() improvement idea; resolved Done (pre-framework issue; PULP-977 inferred follow-up only)
-provenance: seeded-from-jira, 2026-12-10; pre-framework issue, start and end are Jira created/resolved dates
+provenance: seeded-from-jira 2026-12-10

@@ -112,7 +112,9 @@ Phases, each with entry and exit criteria:
    from the per event p_candidate field, reset the sample window, dwell.
 5. Decision. Go with B means a code PR making B the default and retiring the
    experiment. Stay with A means disabling it. In both cases the evidence pack
-   and verdict are posted first and the outcome recorded in the state file.
+   and verdict are posted first and the outcome recorded in the internal
+   site repo. The public state file carries the verdict only; outcome prose
+   is one of the never items in the privacy rule below.
 6. Revision. See below. A revision re-enters at stage soak, not at the current
    prod percentage.
 7. Rollback, available at any time. With the dial (a precondition for any prod

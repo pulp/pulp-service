@@ -15,6 +15,9 @@ PHASES = {"1-proposal", "2-stage-soak", "3-stage-evaluation",
 VERDICTS = {None, "pass", "fail"}
 EXIT_STATUSES = {"not-yet-met", "met", "failed"}
 ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# Provenance is a fixed token plus its date, never free text: no system
+# names, scopes or notes. The richer story lives in the internal site repo.
+PROVENANCE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)* \d{4}-\d{2}-\d{2}$")
 
 
 def iso_ok(v):
@@ -76,7 +79,7 @@ def host_allowed(h):
 ALLOWED = {
     "id", "label", "status", "phase", "ended_at", "phase_log", "probability",
     "probability_log", "revision", "revisions_cleared", "exit_criteria",
-    "verdict", "decision_log", "evidence", "outcome", "provenance",
+    "verdict", "decision_log", "evidence", "provenance",
 }
 
 
@@ -187,8 +190,13 @@ def check(path, doc, errors):
         fail(path, "verdict", "pass, fail or null", errors)
     if doc.get("status") == "finished" and doc.get("verdict") is None:
         fail(path, "verdict", "a finished experiment must have a verdict", errors)
-    if doc.get("status") == "active" and doc.get("outcome") is not None:
-        fail(path, "outcome", "outcome only when finished", errors)
+    if "outcome" in doc:
+        fail(path, "outcome", "removed from schema v1: outcome prose lives in "
+             "the internal site repo, never in this public repo", errors)
+    prov = doc.get("provenance")
+    if not isinstance(prov, str) or not PROVENANCE.match(prov):
+        fail(path, "provenance", "a fixed token plus an ISO date, "
+             "e.g. 'seeded-from-jira 2026-12-10', no notes or system names", errors)
 
     seen_at = None
     decision_log = doc.get("decision_log") or []
@@ -238,17 +246,13 @@ def check(path, doc, errors):
             if not host_allowed(m.group(0)):
                 fail(path, "values", f"hostname-like value {m.group(0)!r} outside the "
                                      f"known evidence hosts, check for a leak", errors)
-    for field in ("id", "label", "provenance", "outcome"):
+    for field in ("id", "label"):
         v = doc.get(field)
         if not isinstance(v, str):
             continue
         if field == "label":
             if len(v) > 120:
                 fail(path, "label", "over 120 chars, labels stay short, thin list only", errors)
-        elif field in ("outcome", "provenance"):
-            # thin list fields: one line, bounded, never prose-heavy.
-            if "\n" in v or len(v) > 200:
-                fail(path, field, "one line, at most 200 chars", errors)
         elif re.search(r"\b\w+\s+\w+\s+\w+\s+\w+\b", v):
             fail(path, field, "looks like prose, thin list only", errors)
 

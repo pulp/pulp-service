@@ -17,5 +17,4 @@ evidence:
   - https://redhat.atlassian.net/browse/PULP-2737        # conclusion tracking
   - https://redhat.atlassian.net/browse/PULP-2739        # framework removal after conclusions
   - https://hosted-pulp.pages.redhat.com/pulp-docs/operations/ab-experiments/
-outcome: null
-provenance: seeded-from-jira, 2026-12-10; never dispatched, no run data exists
+provenance: seeded-from-jira 2026-12-10

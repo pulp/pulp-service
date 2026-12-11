@@ -16,5 +16,4 @@ decision_log:
 evidence:
   - https://redhat.atlassian.net/browse/PULP-1498
   - https://redhat.atlassian.net/browse/PULP-1742
-outcome: agent-assisted stage-first SDLC with human gates vs status quo; resolved Done, learnings in PULP-1742
-provenance: seeded-from-jira, 2026-12-10; pre-framework issue, start and end are Jira created/resolved dates
+provenance: seeded-from-jira 2026-12-10

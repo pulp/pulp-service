@@ -19,5 +19,4 @@ evidence:
   - https://redhat.atlassian.net/browse/PULP-2738        # cleanup
   - https://github.com/pulp/pulpcore/pull/8300           # winner folded upstream
   - https://github.com/pulp/pulp-service/pull/1715       # patch removal
-outcome: winner folded into pulpcore 3.124.0 via PR #8300; not promoted in-service (PULP-2827 open)
-provenance: seeded-from-jira, 2026-12-10; dispatch windows unknown, CloudWatch exp_id logs unreachable (Sumo rh_akamai scope only, probed 2026-12-11)
+provenance: seeded-from-jira 2026-12-10
