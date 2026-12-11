@@ -23,6 +23,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The append-only check reads the base version of each state file.
+          fetch-depth: 0
       - name: Install PyYAML if missing
         run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
       - name: Validate
@@ -33,4 +36,9 @@ jobs:
             echo "No experiments state files present."
             exit 0
           fi
-          python3 tools/experiments/validate_state.py "${files[@]}"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            python3 tools/experiments/validate_state.py \
+              --append-only "${{ github.event.pull_request.base.sha }}" "${files[@]}"
+          else
+            python3 tools/experiments/validate_state.py "${files[@]}"
+          fi

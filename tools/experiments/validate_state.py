@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Validate experiments-rh state files (docs/experiments/*.yaml). Schema v1."""
+import json
 import re
+import subprocess
 import sys
 from datetime import date
 
@@ -16,7 +18,32 @@ ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 def iso_ok(v):
     # PyYAML parses unquoted 2026-12-21 as datetime.date; accept both shapes.
     return isinstance(v, date) or (isinstance(v, str) and ISO.match(v))
-HOST = re.compile(r"\b[a-z0-9.-]+\.(com|net|org|io|dev)\b", re.I)
+
+
+def norm(v):
+    # Canonical form for comparisons: dates become ISO strings so a
+    # quoted/unquoted difference never masks a real change.
+    if isinstance(v, date):
+        return v.isoformat()
+    if isinstance(v, dict):
+        return {k: norm(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [norm(x) for x in v]
+    return v
+
+
+# Any dot-delimited hostname shape, any TLD: the allowlist decides, not the regex.
+HOST = re.compile(r"\b[a-z0-9][a-z0-9.-]*\.[a-z]{2,}\b", re.I)
+ALLOWED_HOSTS = {"github.com", "gitlab.cee.redhat.com", "issues.redhat.com",
+                 "pulp.plan.io", "redhat.atlassian.net",
+                 "hosted-pulp.pages.redhat.com"}
+
+
+def host_allowed(h):
+    # Exact host or a direct subdomain. Substring matching would let
+    # github.com.evil.example.com through.
+    return h.lower() in ALLOWED_HOSTS or any(
+        h.lower().endswith("." + a) for a in ALLOWED_HOSTS)
 
 ALLOWED = {
     "id", "label", "status", "phase", "ended_at", "phase_log", "probability",
@@ -115,10 +142,10 @@ def check(path, doc, errors):
             continue
         if not iso_ok(d["at"]):
             fail(path, f"decision_log[{i}].at", "must be an ISO date", errors)
-        elif seen_at and d["at"] < seen_at:
+        elif seen_at is not None and str(norm(d["at"])) < str(seen_at):
             fail(path, f"decision_log[{i}]", "not chronological", errors)
         else:
-            seen_at = d["at"]
+            seen_at = norm(d["at"])
 
     for i, link in enumerate(doc.get("evidence") or []):
         if not isinstance(link, str):
@@ -127,12 +154,8 @@ def check(path, doc, errors):
     # thin list privacy lint: values must not carry hostnames or prose
     blob = yaml.safe_dump(doc)
     for m in HOST.finditer(blob):
-        host = m.group(0)
-        if not any(h in host for h in ("github.com", "gitlab.cee.redhat.com",
-                                       "issues.redhat.com", "pulp.plan.io",
-                                       "redhat.atlassian.net",
-                                       "hosted-pulp.pages.redhat.com")):
-            fail(path, "values", f"hostname-like value {host!r} outside the "
+        if not host_allowed(m.group(0)):
+            fail(path, "values", f"hostname-like value {m.group(0)!r} outside the "
                                  f"known evidence hosts, check for a leak", errors)
     for field in ("id", "label", "provenance", "outcome"):
         v = doc.get(field)
@@ -149,11 +172,66 @@ def check(path, doc, errors):
             fail(path, field, "looks like prose, thin list only", errors)
 
 
-def main(paths):
-    errors = []
+def load_git(rev, path, errors):
+    """Load a state file as it stood at rev, or None if it did not exist there."""
+    r = subprocess.run(["git", "show", f"{rev}:{path}"], capture_output=True, text=True)
+    if r.returncode != 0:
+        return None
+    try:
+        return yaml.safe_load(r.stdout)
+    except yaml.YAMLError as exc:
+        fail(path, "yaml@base", str(exc), errors)
+        return None
+
+
+def check_append_only(base_rev, paths, errors):
+    """Log fields are append-only: every entry that existed at base must
+    still exist, unchanged, at head. Entries are compared in canonical form,
+    so quoted versus unquoted dates are the same entry; anything else is a
+    rewrite and fails here instead of silently re-writing history."""
+    LOG_FIELDS = ("phase_log", "probability_log", "decision_log")
+    for p in paths:
+        base = load_git(base_rev, p, errors)
+        if not isinstance(base, dict):
+            continue
+        with open(p) as fh:
+            head = yaml.safe_load(fh)
+        if not isinstance(head, dict):
+            continue
+        for field in LOG_FIELDS:
+            b, h = norm(base.get(field) or []), norm(head.get(field) or [])
+            if isinstance(b, dict):
+                if not isinstance(h, dict):
+                    fail(p, field, "log fields are append-only, cannot change shape", errors)
+                    continue
+                for k, v in b.items():
+                    if norm(h.get(k)) != v:
+                        fail(p, field, f"{k}: log fields are append-only, "
+                                        f"existing entries cannot change", errors)
+            elif isinstance(b, list):
+                bset = {json.dumps(e, sort_keys=True) for e in b}
+                hset = {json.dumps(e, sort_keys=True) for e in h}
+                for gone in bset - hset:
+                    fail(p, field, f"log fields are append-only, entry "
+                                    f"changed or removed: {gone[:120]}", errors)
+
+
+def main(argv):
+    base_rev = None
+    paths = []
+    it = iter(argv)
+    for a in it:
+        if a == "--append-only":
+            base_rev = next(it, None)
+            if base_rev is None:
+                print("FAIL --append-only needs a base revision")
+                return 1
+        else:
+            paths.append(a)
     if not paths:
         print("no state files to validate")
         return 0
+    errors = []
     for p in paths:
         with open(p) as fh:
             try:
@@ -165,6 +243,8 @@ def main(paths):
             fail(p, "root", "must be a mapping", errors)
             continue
         check(p, doc, errors)
+    if base_rev is not None:
+        check_append_only(base_rev, paths, errors)
     for e in errors:
         print("FAIL", e)
     print(f"{len(paths)} file(s), {len(errors)} error(s)")
