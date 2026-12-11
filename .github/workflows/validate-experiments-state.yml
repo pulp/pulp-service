@@ -1,0 +1,36 @@
+name: Validate experiments-rh state files
+
+on:
+  pull_request:
+    paths:
+      - 'docs/experiments/**'
+      - 'tools/experiments/validate_state.py'
+      - '.github/workflows/validate-experiments-state.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'docs/experiments/**'
+      - 'tools/experiments/validate_state.py'
+      - '.github/workflows/validate-experiments-state.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: "State files: schema and thin list"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install PyYAML if missing
+        run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+      - name: Validate
+        run: |
+          shopt -s nullglob
+          files=(docs/experiments/*.yaml)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No experiments state files present."
+            exit 0
+          fi
+          python3 tools/experiments/validate_state.py "${files[@]}"
