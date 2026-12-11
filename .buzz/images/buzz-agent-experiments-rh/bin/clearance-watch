@@ -1,0 +1,75 @@
+#!/bin/bash
+# clearance-watch: read what one content namespace's deployments run, through the
+# standing read-only ServiceAccount token experiments-rh holds for that namespace,
+# without the token ever reaching argv or the screen. The heartbeat's clearance
+# watch (DESIGN "Safety when others promote around it") needs image SHA, the build
+# stamped EXPERIMENT_REVISIONS env value and the experiment settings; this tool
+# prints the deployments' image digests and those env values as JSON, nothing else.
+# The token's RBAC (a step 4 standing secret, one per content namespace, scoped to
+# listing deployments) is the real fence; this wrapper only keeps the token off the
+# screen, the same way oc-login does for per requester logins.
+#
+# Usage: clearance-watch --cluster <prod|stage> --namespace <ns> --token-file <name>
+#   <name> is the token file in the agent Secret (one per content namespace, named
+#   there when the step 4 MR lands). On success prints one JSON array, one object
+#   per deployment: {name, images, EXPERIMENT_REVISIONS, experiment_settings}.
+set -uo pipefail
+
+cluster=""; namespace=""; tokenfile=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --cluster)     cluster="$2";    shift 2 ;;
+    --namespace)   namespace="$2";  shift 2 ;;
+    --token-file)  tokenfile="$2";  shift 2 ;;
+    *) echo "clearance-watch: unknown argument '$1'" >&2; exit 2 ;;
+  esac
+done
+[ -n "$cluster" ] && [ -n "$namespace" ] && [ -n "$tokenfile" ] || {
+  echo "usage: clearance-watch --cluster <prod|stage> --namespace <ns> --token-file <name>" >&2; exit 2; }
+case "$tokenfile" in */*|"") echo "clearance-watch: --token-file must be a plain filename in the agent Secret" >&2; exit 2 ;; esac
+
+# Cluster API servers, baked here (the same table oc-login carries), so the caller
+# names a cluster, not a URL. Public openshiftapps.com certs are valid, so no CA is
+# needed. Only the two content clusters are listed: the clearance watch reads the
+# content namespaces, and per requester worker-cluster logins are oc-login's job.
+case "$cluster" in
+  prod)  server="https://api.crcp01ue1.o9m8.p1.openshiftapps.com:6443" ;;
+  stage) server="https://api.crcs02ue1.urby.p1.openshiftapps.com:6443" ;;
+  *) echo "clearance-watch: unknown cluster '$cluster' (prod|stage)" >&2; exit 2 ;;
+esac
+
+SEC=${AGENT_SECRET_DIR:-/run/secrets/agent}
+tok="$SEC/$tokenfile"
+[ -s "$tok" ] || { echo "clearance-watch: token file '$tokenfile' not mounted in the agent-experiments-rh Secret" >&2; exit 3; }
+
+# Per-watch transient kubeconfig in the memory session area (emptied at pod start,
+# agent container only), so the token never sits on the persistent state volume the
+# transcripts sidecar mounts and never reaches argv (printf is a builtin).
+dir="/run/agent-session/clearance-watch"
+( umask 077; mkdir -p "$dir" )
+kc="$dir/kube-$$"
+( umask 077
+  { printf 'apiVersion: v1\nkind: Config\n'
+    printf 'clusters:\n- name: cw\n  cluster:\n    server: %s\n' "$server"
+    printf 'contexts:\n- name: cw\n  context:\n    cluster: cw\n    user: cw-user\n'
+    printf 'current-context: cw\n'
+    printf 'users:\n- name: cw-user\n  user:\n    token: %s\n' "$(tr -d '\r\n' < "$tok")"
+  } > "$kc" )
+cleanup() { rm -f "$kc"; }
+trap cleanup EXIT
+
+# One fixed read: deployments in the named namespace, names plus images plus the
+# env values the watch compares. -o jsonpath cannot walk container lists cleanly,
+# so take full JSON and cut it with jq to just the fields the watch needs; the
+# token's RBAC bounds what can be asked for at all.
+out=$(oc get deployments -n "$namespace" -o json --kubeconfig "$kc" --request-timeout=20s 2>/dev/null) || {
+  echo "clearance-watch: could not list deployments in $namespace (token rejected, expired, or scoped elsewhere)" >&2
+  exit 4
+}
+
+printf '%s' "$out" | jq -c '[.items[] | {
+  name: .metadata.name,
+  images: [.spec.template.spec.containers[]? | .image],
+  experiment_revisions: ([.spec.template.spec.containers[]? | .env[]? | select(.name == "EXPERIMENT_REVISIONS") | .value] | first) // null,
+  experiment_settings: [.spec.template.spec.containers[]? | .env[]? | select(.name | test("^PULP_CONTENT_DIRECTORY_AB")) | {name, value}]
+}]'

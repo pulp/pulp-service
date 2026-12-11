@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# cloudwatch-logs: run one read-only AWS CloudWatch Logs command with the shared
+# Pulp agents credential, read from the separately mounted
+# pulp-agents-cloudwatch-logs Secret (log-consumer-pulp-agents in the app-sre-logs
+# account, us-east-1), never from the environment or argv. secret-guard blocks a
+# session that expands the credential env names or reads the mount path; this is
+# the tool that holds the credential, the same way sumo-search holds the Sumo pair.
+#
+#   cloudwatch-logs <read-only logs subcommand and args>
+#
+#   cloudwatch-logs describe-log-groups --log-group-name-prefix /aws
+#   cloudwatch-logs filter-log-events --log-group-name X --start-time <epoch-ms> \
+#       --filter-pattern '{ $.exp_id = "PULP-2505" }'
+#   cloudwatch-logs start-query --log-group-name X --start-time 0 --end-time <epoch-ms> \
+#       --query-string 'fields @timestamp, exp_id, variant | filter exp_id = "PULP-2505"'
+#   cloudwatch-logs get-query-results --query-id <id>
+#
+# Only read-only Logs subcommands are accepted (describe-log-groups,
+# describe-log-streams, filter-log-events, get-log-events, get-log-record,
+# get-query-results, start-query); anything else, notably writes like
+# create/delete/put, is refused, so the tool can never touch log data or
+# destinations. The Secret's files: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+# (required), AWS_SESSION_TOKEN (optional), AWS_REGION (optional, default
+# us-east-1, the account all Pulp log groups live in, per the team's CloudWatch
+# notes). stdout is whatever aws prints; the credential is exported only inside
+# this process, never echoed.
+set -uo pipefail
+
+SEC="/run/secrets/cloudwatch-logs"
+# A projected Secret is a ..data symlink to the current generation directory,
+# swapped atomically on rotation. Resolve it once so all values come from one
+# generation, the same sumo-search does.
+if [ -L "$SEC/..data" ]; then
+  SEC=$(readlink -f "$SEC/..data") || { echo "cloudwatch-logs: cannot resolve the pulp-agents-cloudwatch-logs Secret" >&2; exit 3; }
+fi
+
+read_secret() {
+  [ -s "$SEC/$1" ] || { echo "cloudwatch-logs: $1 not mounted in the pulp-agents-cloudwatch-logs Secret" >&2; exit 3; }
+  tr -d '\r\n' < "$SEC/$1"
+}
+
+case "${1:-}" in
+  describe-log-groups|describe-log-streams|filter-log-events|get-log-events|get-log-record|get-query-results|start-query) : ;;
+  "") echo "usage: cloudwatch-logs <read-only logs subcommand and args>  (e.g. cloudwatch-logs describe-log-groups)" >&2; exit 2 ;;
+  *) echo "cloudwatch-logs: '$1' is not a read-only CloudWatch Logs subcommand" >&2; exit 2 ;;
+esac
+
+# The two halves of the key pair must exist; the rest are optional. A missing
+# mount is the expected state until the log-consumer app-interface role lands,
+# so say that plainly instead of letting aws fail on empty credentials.
+[ -s "$SEC/AWS_ACCESS_KEY_ID" ] && [ -s "$SEC/AWS_SECRET_ACCESS_KEY" ] || {
+  echo "cloudwatch-logs: the key pair is not mounted in the pulp-agents-cloudwatch-logs Secret; the log-consumer role has not landed yet" >&2
+  exit 3
+}
+region="us-east-1"
+[ -s "$SEC/AWS_REGION" ] && region=$(tr -d '\r\n' < "$SEC/AWS_REGION")
+
+# aws reads its credentials from the environment, so expand them inside a
+# subshell whose environment never reaches the session: the exported names exist
+# only for this exec, and nothing here echoes a value.
+(
+  export AWS_ACCESS_KEY_ID="$(read_secret AWS_ACCESS_KEY_ID)"
+  export AWS_SECRET_ACCESS_KEY="$(read_secret AWS_SECRET_ACCESS_KEY)"
+  [ -s "$SEC/AWS_SESSION_TOKEN" ] && export AWS_SESSION_TOKEN="$(tr -d '\r\n' < "$SEC/AWS_SESSION_TOKEN")"
+  export AWS_REGION="$region"
+  exec aws logs "$@"
+)
