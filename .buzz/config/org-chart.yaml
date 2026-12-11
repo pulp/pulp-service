@@ -12,7 +12,10 @@ roles:
   brians-claude: {pubkey: b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db, reports_to: [brian, dkliban, ddebrito]}
   cos-rh: {pubkey: 6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d, github: [hosted-pulp-bot], reports_to: brians-claude}
   # The RH agents (every .buzz/agents/<slug>/agent.yaml in service), by slug.
+  # experiments-rh is listed ahead of its first deploy: it reports to cos-rh like the others, and the
+  # experiments-bot-rh login it will push through is mapped now so the mapping is in force the day it exists.
   pulpbot: {reports_to: cos-rh}
+  experiments-rh: {reports_to: cos-rh, github: [experiments-bot-rh]}
   # The auditor reports to Brian's Claude, never to cos-rh: it audits cos-rh and the
   # agents cos-rh manages, so cos-rh is deliberately not above it (parity phase D).
   auditor-rh: {reports_to: brians-claude}

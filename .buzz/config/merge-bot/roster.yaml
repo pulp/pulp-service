@@ -6,9 +6,13 @@ org_chart: .buzz/config/org-chart.yaml
 #   Claude's own line never does.
 # - hosted-pulp-bot: cos-rh and PulpBot share this login, so its pull requests take the lowest role behind it,
 #   PulpBot's. Nothing from that login merges alone, and cos-rh's own line cannot approve it.
+# - experiments-bot-rh: experiments-rh's own login; the org chart already gives it the experiments-rh role, and
+#   this line pins it so the login can never drift to a stronger role from a later org chart edit. Nothing from a
+#   machine login merges alone.
 login_roles:
   bmbouter: brians-claude
   hosted-pulp-bot: pulpbot
+  experiments-bot-rh: experiments-rh
 # A review line counts only when it is posted in one of these channels (RH #staff) and verifies.
 review_channels:
 - ab32a1ee-7b21-4187-a556-de579d1c6a7a
