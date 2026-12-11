@@ -3,10 +3,10 @@
 # edit this file directly; do not re-render from the old template.
 #
 # STILL OPEN, from .buzz/agents/experiments-rh/DESIGN.md go-live steps:
-# - image: buzz-agent-experiments-rh-v0.1.0 by registry digest (Brian's Claude
-#   builds the tag); the digest pin and replicas 1 land after it exists.
-# - replicas stays 0 until the image digest is real; "Until step 5 merges,
-#   nothing runs."
+# - 2026-12-11: image built and pinned (v0.1.0, run 48863601649) and
+#   replicas raised to 1. The pod now starts only when the step 4
+#   app-interface MR syncs the agent-experiments-rh Secret into the
+#   namespace; until then it waits on the mount (FailedMount), by design.
 # - Secrets: the identity and standing credentials (nsec, auth tag, transcripts
 #   and usage tokens, Jira, GitLab group bot, Sumo pair) live in the one
 #   Secret agent-experiments-rh, written to Vault by Brian's Claude 2026-12-11
@@ -30,8 +30,10 @@ metadata:
   annotations:
     qontract.recycle: 'true'
 spec:
-  # 0 until the real pubkey and image digest land (see OPEN SLOTS above).
-  replicas: 0
+  # 1 as of 2026-12-11: image digest pinned, identity landed in #1861. The
+  # pod waits on the required agent-experiments-rh Secret until the step 4
+  # app-interface MR syncs it (see STILL OPEN above).
+  replicas: 1
   strategy:
     type: Recreate
   selector:
@@ -56,9 +58,9 @@ spec:
       terminationGracePeriodSeconds: 300
       containers:
       - name: agent
-        # TODO(digest pin): pin buzz-agent-experiments-rh-v0.1.0 by registry
-        # digest, like the other agents, once Brian's Claude builds the tag.
-        image: ghcr.io/pulp/buzz-agent-experiments-rh:TODO-IMAGE-DIGEST
+        # buzz-agent-experiments-rh-v0.1.0 (run 48863601649, built 2026-12-11
+        # by Brian's Claude), pinned by registry digest like the other agents.
+        image: ghcr.io/pulp/buzz-agent-experiments-rh@sha256:edb676c5477436b540d77e577a86278a6ea4a95240e53c5b5469b5ce9a685af0
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
