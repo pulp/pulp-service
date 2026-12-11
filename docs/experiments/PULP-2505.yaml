@@ -1,0 +1,21 @@
+id: PULP-2505
+label: directory membership dates
+status: active
+phase: 1-proposal
+ended_at: null
+phase_log: {}               # proposed 2026-09-30, never dispatched under any system
+probability: {stage: null, prod: null}
+probability_log: []
+revision: null
+revisions_cleared: {carry: null, enable_prod: null}
+exit_criteria: []
+verdict: null
+decision_log:
+  - {at: 2026-09-30, transition: proposed, link: https://redhat.atlassian.net/browse/PULP-2505}
+evidence:
+  - https://redhat.atlassian.net/browse/PULP-2505
+  - https://redhat.atlassian.net/browse/PULP-2737        # conclusion tracking
+  - https://redhat.atlassian.net/browse/PULP-2739        # framework removal after conclusions
+  - https://hosted-pulp.pages.redhat.com/pulp-docs/operations/ab-experiments/
+outcome: null
+provenance: seeded-from-jira, 2026-12-10; never dispatched, no run data exists

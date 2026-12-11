@@ -1,0 +1,19 @@
+id: PULP-550
+label: MCP server on the PackageContent API (pre-framework)
+status: finished
+phase: retired
+ended_at: 2025-06-25
+phase_log: {}
+probability: {stage: null, prod: null}
+probability_log: []
+revision: null
+revisions_cleared: {carry: null, enable_prod: null}
+exit_criteria: []
+verdict: pass
+decision_log:
+  - {at: 2025-05-20, transition: seeded-created, link: https://redhat.atlassian.net/browse/PULP-550}
+  - {at: 2025-06-25, transition: seeded-resolved-done, link: https://redhat.atlassian.net/browse/PULP-550}
+evidence:
+  - https://redhat.atlassian.net/browse/PULP-550
+outcome: MCP server on the PackageContent API; resolved Done (pre-framework issue, not an A/B run)
+provenance: seeded-from-jira, 2026-12-10; pre-framework issue, start and end are Jira created/resolved dates

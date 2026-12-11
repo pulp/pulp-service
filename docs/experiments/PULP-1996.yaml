@@ -1,0 +1,23 @@
+id: PULP-1996
+label: interval content query
+status: finished
+phase: 3-stage-evaluation
+ended_at: 2026-10-23        # PULP-1996 resolution date (Obsolete); dispatch stop unknown
+phase_log: {}               # no phases ran under this system
+probability: {stage: null, prod: null}   # probabilities in force unknown from Jira
+probability_log: []
+revision: null              # build stamped hash predates this system
+revisions_cleared: {carry: null, enable_prod: null}
+exit_criteria: []           # pre-dates test plan 0004's shape; not recorded in Jira
+verdict: pass
+decision_log:
+  - {at: 2026-10-23, transition: closed-obsolete, link: https://redhat.atlassian.net/browse/PULP-1996}
+evidence:
+  - https://redhat.atlassian.net/browse/PULP-1996
+  - https://redhat.atlassian.net/browse/PULP-2346         # dispatch issue
+  - https://redhat.atlassian.net/browse/PULP-2827        # prod promotion, still open
+  - https://redhat.atlassian.net/browse/PULP-2738        # cleanup
+  - https://github.com/pulp/pulpcore/pull/8300           # winner folded upstream
+  - https://github.com/pulp/pulp-service/pull/1715       # patch removal
+outcome: winner folded into pulpcore 3.124.0 via PR #8300; not promoted in-service (PULP-2827 open)
+provenance: seeded-from-jira, 2026-12-10; dispatch windows unknown, CloudWatch exp_id logs unreachable (Sumo rh_akamai scope only, probed 2026-12-11)

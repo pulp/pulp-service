@@ -1,0 +1,15 @@
+# experiments-rh draft, prepared by cos-rh (2026-12-10). Maintained by hand
+# like the other post-gm-rh manifests: edit directly, never re-render.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: buzz-agent-experiments-rh-state
+  labels:
+    app: buzz-agent
+    agent: experiments-rh
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi

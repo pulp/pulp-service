@@ -1,0 +1,42 @@
+# experiments-rh draft, prepared by cos-rh (2026-12-10). Maintained by hand
+# like the other post-gm-rh manifests: edit directly, never re-render.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: buzz-agent-experiments-rh-transcripts
+  labels:
+    app: buzz-agent
+    agent: experiments-rh
+spec:
+  podSelector:
+    matchLabels:
+      app: buzz-agent
+      agent: experiments-rh
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: buzz-agent
+          agent: experiments-rh
+    ports:
+    - protocol: TCP
+      port: 8090
+  - from:
+    - podSelector:
+        matchLabels:
+          app: buzz-agent
+          agent: cos-rh
+    ports:
+    - protocol: TCP
+      port: 8091
+  # promise-watcher-rh's freshness pass reads GET /tick (timestamps only) on
+  # the usage listener, same as the other agents.
+  - from:
+    - podSelector:
+        matchLabels:
+          app: promise-watcher-rh
+    ports:
+    - protocol: TCP
+      port: 8091
