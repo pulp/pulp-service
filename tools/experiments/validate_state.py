@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from datetime import date, datetime
 
 import yaml
@@ -49,16 +50,28 @@ def norm(v):
 # bare IPv4 literals: the allowlist decides, not the regex.
 HOST = re.compile(r"\b[a-z0-9_][a-z0-9_.-]*\.[a-z]{2,}\b", re.I)
 IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+# IPv6 in compressed form (the :: marker never appears in a timestamp or a
+# URL scheme) or full form with four or more groups, so hh:mm:ss times are
+# never false-positived.
+IPV6 = re.compile(r"::|(?:[0-9A-Fa-f]{1,4}:){4,7}(?:[0-9A-Fa-f]{1,4}|:)",
+                  re.I)
 ALLOWED_HOSTS = {"github.com", "gitlab.cee.redhat.com", "issues.redhat.com",
                  "pulp.plan.io", "redhat.atlassian.net",
                  "hosted-pulp.pages.redhat.com"}
 
 
 def host_allowed(h):
-    # Exact host or a direct subdomain. Substring matching would let
-    # github.com.evil.example.com through.
-    return h.lower() in ALLOWED_HOSTS or any(
-        h.lower().endswith("." + a) for a in ALLOWED_HOSTS)
+    # Exact host or a direct subdomain only. Substring matching would let
+    # github.com.evil.example.com through, and arbitrary-depth subdomains
+    # would hand out a.b.github.com to anyone who owns one. Underscored
+    # hosts are never evidence hosts.
+    h = h.lower()
+    if "_" in h:
+        return False
+    if h in ALLOWED_HOSTS:
+        return True
+    first, _, rest = h.partition(".")
+    return bool(first) and rest in ALLOWED_HOSTS
 
 ALLOWED = {
     "id", "label", "status", "phase", "ended_at", "phase_log", "probability",
@@ -117,10 +130,14 @@ def check(path, doc, errors):
                 fail(path, f"probability.{env}", "only stage and prod", errors)
             if v is None and seeded:
                 continue
-            if not isinstance(v, (int, float)) or not 0 <= v <= 1:
+            # bool is an int subclass: true/false are not probabilities.
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1:
                 fail(path, f"probability.{env}", "must be a number in [0, 1]", errors)
 
     for i, e in enumerate(doc.get("probability_log") or []):
+        if not isinstance(e, dict):
+            fail(path, f"probability_log[{i}]", "entries must be mappings", errors)
+            continue
         if set(e) != {"env", "at", "value", "link"}:
             fail(path, f"probability_log[{i}]", "needs env, at, value, link", errors)
         if e.get("env") not in {"stage", "prod"}:
@@ -130,7 +147,7 @@ def check(path, doc, errors):
         v = e.get("value")
         if v is None and seeded:
             pass
-        elif not isinstance(v, (int, float)) or not 0 <= v <= 1:
+        elif isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1:
             fail(path, f"probability_log[{i}].value", "must be a number in [0, 1]", errors)
         if "link" in e and not isinstance(e["link"], str):
             fail(path, f"probability_log[{i}].link", "a link string, thin list only", errors)
@@ -147,6 +164,9 @@ def check(path, doc, errors):
         fail(path, "revisions_cleared", "values are a sha string or null", errors)
 
     for i, c in enumerate(doc.get("exit_criteria") or []):
+        if not isinstance(c, dict):
+            fail(path, f"exit_criteria[{i}]", "entries must be mappings", errors)
+            continue
         if set(c) != {"metric", "rule", "status"}:
             fail(path, f"exit_criteria[{i}]", "needs metric, rule, status", errors)
         if c.get("status") not in EXIT_STATUSES:
@@ -171,7 +191,11 @@ def check(path, doc, errors):
         fail(path, "outcome", "outcome only when finished", errors)
 
     seen_at = None
-    for i, d in enumerate(doc.get("decision_log") or []):
+    decision_log = doc.get("decision_log") or []
+    for i, d in enumerate(decision_log):
+        if not isinstance(d, dict):
+            fail(path, f"decision_log[{i}]", "entries must be mappings", errors)
+            continue
         if set(d) != {"at", "transition", "link"}:
             fail(path, f"decision_log[{i}]", "needs at, transition, link", errors)
             continue
@@ -187,8 +211,17 @@ def check(path, doc, errors):
                  "a short transition note, thin list: entries are transitions and links only", errors)
         elif "\n" in t or len(t) > 200:
             fail(path, f"decision_log[{i}].transition", "one line, at most 200 chars", errors)
-        if "link" in d and not isinstance(d["link"], str):
-            fail(path, f"decision_log[{i}].link", "a link string, thin list only", errors)
+        if not isinstance(d["link"], str) or not d["link"]:
+            # An empty string is a transition without its evidence link.
+            fail(path, f"decision_log[{i}].link", "a non-empty link, thin list only", errors)
+    # Every phase transition carries a decision log entry: at least one per
+    # phase_log entry. An exact per-phase match is not mechanically possible
+    # on free-text transition notes, so the count is the floor; the merging
+    # approver reads the correspondence itself.
+    if isinstance(log, dict) and len(log) > 0 and (not isinstance(decision_log, list)
+                                                   or len(decision_log) < len(log)):
+        fail(path, "decision_log",
+             f"{len(log)} phase_log entries need at least as many decision_log entries", errors)
 
     for i, link in enumerate(doc.get("evidence") or []):
         if not isinstance(link, str):
@@ -200,7 +233,7 @@ def check(path, doc, errors):
     # from the rule's own threshold, and short conversational transition notes
     # look like any other note. The merging approver reads those two fields.
     blob = yaml.safe_dump(doc)
-    for rx in (HOST, IPV4):
+    for rx in (HOST, IPV4, IPV6):
         for m in rx.finditer(blob):
             if not host_allowed(m.group(0)):
                 fail(path, "values", f"hostname-like value {m.group(0)!r} outside the "
@@ -254,9 +287,12 @@ def check_append_only(base_rev, paths, errors):
     """Log fields are append-only: every entry that existed at base must
     still exist, unchanged, at head. Entries are compared in canonical form,
     so quoted versus unquoted dates are the same entry; anything else is a
-    rewrite and fails here instead of silently re-writing history. Whole
-    files are log fields too: deleting one erases its history, so a file
-    present at base but gone at head fails here instead of passing unseen."""
+    rewrite and fails here instead of silently re-writing history. Duplicates
+    count: dropping one of two identical entries loses an entry. Cleared
+    revisions only strengthen: a sha may appear, never disappear or change,
+    so history cannot be un-cleared. Whole files are log fields too: deleting
+    one erases its history, so a file present at base but gone at head fails
+    here instead of passing unseen."""
     base_paths = base_state_files(base_rev, errors)
     if base_paths is None:
         return
@@ -264,13 +300,19 @@ def check_append_only(base_rev, paths, errors):
         if not os.path.exists(p):
             fail(p, "file", "state files are never deleted or renamed, "
                             "deleting one is an append-only violation", errors)
-    LOG_FIELDS = ("phase_log", "probability_log", "decision_log")
+    LOG_FIELDS = ("phase_log", "probability_log", "decision_log", "evidence")
     for p in paths:
         base = load_git(base_rev, p, errors)
         if not isinstance(base, dict):
             continue
-        with open(p) as fh:
-            head = yaml.safe_load(fh)
+        try:
+            with open(p) as fh:
+                head = yaml.safe_load(fh)
+        except (OSError, yaml.YAMLError, ValueError) as exc:
+            # Broken YAML at head is diagnosed by the schema pass; here it
+            # must not abort the remaining append-only comparisons.
+            fail(p, "head", f"unparseable at head, cannot compare: {exc}", errors)
+            continue
         if not isinstance(head, dict):
             continue
         for field in LOG_FIELDS:
@@ -284,11 +326,20 @@ def check_append_only(base_rev, paths, errors):
                         fail(p, field, f"{k}: log fields are append-only, "
                                         f"existing entries cannot change", errors)
             elif isinstance(b, list):
-                bset = {json.dumps(e, sort_keys=True) for e in b}
-                hset = {json.dumps(e, sort_keys=True) for e in h}
-                for gone in bset - hset:
-                    fail(p, field, f"log fields are append-only, entry "
+                # Counters, not sets: removing one of two identical entries
+                # is a removal too.
+                bcount = Counter(json.dumps(e, sort_keys=True) for e in b)
+                hcount = Counter(json.dumps(e, sort_keys=True) for e in h)
+                for gone, n in (bcount - hcount).items():
+                    fail(p, field, f"log fields are append-only, {n} entry(ies) "
                                     f"changed or removed: {gone[:120]}", errors)
+        bcleared, hcleared = base.get("revisions_cleared"), head.get("revisions_cleared")
+        if isinstance(bcleared, dict) and isinstance(hcleared, dict):
+            for k, v in bcleared.items():
+                if isinstance(v, str) and (hcleared.get(k) is None or hcleared.get(k) != v):
+                    fail(p, f"revisions_cleared.{k}",
+                         "a cleared sha is never removed or replaced; "
+                         "clearance can only be added, never taken back", errors)
 
 
 def main(argv):
@@ -314,12 +365,16 @@ def main(argv):
         return 0
     errors = []
     for p in paths:
-        with open(p) as fh:
-            try:
+        try:
+            with open(p) as fh:
                 doc = yaml.safe_load(fh)
-            except (yaml.YAMLError, ValueError) as exc:
-                fail(p, "yaml", str(exc), errors)
-                continue
+        except FileNotFoundError:
+            fail(p, "file", "named on the command line but missing; the workflow "
+                            "glob and the working tree disagree", errors)
+            continue
+        except (yaml.YAMLError, ValueError) as exc:
+            fail(p, "yaml", str(exc), errors)
+            continue
         if not isinstance(doc, dict):
             fail(p, "root", "must be a mapping", errors)
             continue

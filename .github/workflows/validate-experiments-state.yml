@@ -30,8 +30,10 @@ jobs:
         run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
       - name: Validate
         run: |
-          shopt -s nullglob
-          files=(docs/experiments/*.yaml)
+          # globstar: the trigger filter is recursive, so a state file hiding in
+          # a subdirectory must be validated too, not escape via a flat glob.
+          shopt -s nullglob globstar
+          files=(docs/experiments/**/*.yaml)
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             # merge-base, not the base tip: a stale merge ref or a rewritten
             # base branch must not silently invalidate the append-only check.
