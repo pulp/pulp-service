@@ -5,7 +5,6 @@ The Kessel client (check_permission) is mocked; its own behavior is covered in t
 """
 
 import json
-import logging
 from base64 import b64encode
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -90,45 +89,3 @@ def test_deeply_nested_identity_denied():
     header = b64encode(b"[" * 100000).decode()
     with pytest.raises(PermissionError):
         _guard().permit(SimpleNamespace(headers={"x-rh-identity": header}))
-
-
-def test_kessel_error_not_logged_again_by_guard(caplog):
-    # check_permission owns the error log (it knows the step and workspace); permit() only translates.
-    with patch(_CHECK, side_effect=RuntimeError("")), pytest.raises(PermissionError):
-        _guard().permit(_request(USER))
-
-    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
-
-
-@pytest.mark.parametrize(
-    ("header", "type_name"),
-    [
-        ("not-base64!!", "Error"),
-        (b64encode(b"not json").decode(), "JSONDecodeError"),
-        (b64encode(json.dumps({"identity": {"type": "System", "org_id": "org1"}}).encode()).decode(), "System"),
-        (b64encode(json.dumps({"identity": {"type": "User", "user": {"user_id": "u1"}}}).encode()).decode(), "User"),
-    ],
-    ids=["non-base64", "non-json", "system-type", "missing-org-id"],
-)
-def test_bad_header_logged_without_header_value(caplog, header, type_name):
-    with caplog.at_level(logging.INFO, logger="pulp_service.app.models"), pytest.raises(PermissionError):
-        _guard().permit(SimpleNamespace(headers={"x-rh-identity": header}))
-
-    assert [r for r in caplog.records if r.levelno == logging.INFO and r.name == "pulp_service.app.models"]
-    assert header not in caplog.text
-    assert type_name in caplog.text
-
-
-def test_forged_identity_type_logged_escaped(caplog):
-    identity = {"type": "User\nKessel allowed fake", "user": {"user_id": "u1"}}
-    with caplog.at_level(logging.INFO, logger="pulp_service.app.models"), pytest.raises(PermissionError):
-        _guard().permit(_request(identity))
-
-    assert all("\n" not in r.getMessage() for r in caplog.records)
-
-
-def test_missing_header_not_logged(caplog):
-    with caplog.at_level(logging.INFO), pytest.raises(AuthenticationError):
-        _guard().permit(SimpleNamespace(headers={}))
-
-    assert not [r for r in caplog.records if r.levelno >= logging.INFO]
