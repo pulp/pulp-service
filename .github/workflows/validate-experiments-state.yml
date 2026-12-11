@@ -32,13 +32,17 @@ jobs:
         run: |
           shopt -s nullglob
           files=(docs/experiments/*.yaml)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "No experiments state files present."
-            exit 0
-          fi
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            python3 tools/experiments/validate_state.py \
-              --append-only "${{ github.event.pull_request.base.sha }}" "${files[@]}"
+            # merge-base, not the base tip: a stale merge ref or a rewritten
+            # base branch must not silently invalidate the append-only check.
+            base="$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD)"
+            # No early exit on zero files: the validator treats that as a
+            # possible deletion of every state file and fails closed.
+            python3 tools/experiments/validate_state.py --append-only "$base" "${files[@]}"
           else
+            if [ ${#files[@]} -eq 0 ]; then
+              echo "No experiments state files present."
+              exit 0
+            fi
             python3 tools/experiments/validate_state.py "${files[@]}"
           fi

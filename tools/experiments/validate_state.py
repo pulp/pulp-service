@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Validate experiments-rh state files (docs/experiments/*.yaml). Schema v1."""
 import json
+import os
 import re
 import subprocess
 import sys
-from datetime import date
+from datetime import date, datetime
 
 import yaml
 
@@ -17,7 +18,19 @@ ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 def iso_ok(v):
     # PyYAML parses unquoted 2026-12-21 as datetime.date; accept both shapes.
-    return isinstance(v, date) or (isinstance(v, str) and ISO.match(v))
+    # A full timestamp (datetime) is not a date, and a quoted string must parse
+    # as a real calendar date, not merely look like one.
+    if isinstance(v, datetime):
+        return False
+    if isinstance(v, date):
+        return True
+    if isinstance(v, str) and ISO.match(v):
+        try:
+            date.fromisoformat(v)
+            return True
+        except ValueError:
+            return False
+    return False
 
 
 def norm(v):
@@ -32,8 +45,10 @@ def norm(v):
     return v
 
 
-# Any dot-delimited hostname shape, any TLD: the allowlist decides, not the regex.
-HOST = re.compile(r"\b[a-z0-9][a-z0-9.-]*\.[a-z]{2,}\b", re.I)
+# Any dot-delimited hostname shape, any TLD, underscored hosts included, plus
+# bare IPv4 literals: the allowlist decides, not the regex.
+HOST = re.compile(r"\b[a-z0-9_][a-z0-9_.-]*\.[a-z]{2,}\b", re.I)
+IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 ALLOWED_HOSTS = {"github.com", "gitlab.cee.redhat.com", "issues.redhat.com",
                  "pulp.plan.io", "redhat.atlassian.net",
                  "hosted-pulp.pages.redhat.com"}
@@ -95,6 +110,8 @@ def check(path, doc, errors):
     if not isinstance(prob, dict):
         fail(path, "probability", "must be a mapping", errors)
     else:
+        if set(prob) != {"stage", "prod"}:
+            fail(path, "probability", "needs exactly stage and prod", errors)
         for env, v in prob.items():
             if env not in {"stage", "prod"}:
                 fail(path, f"probability.{env}", "only stage and prod", errors)
@@ -110,6 +127,13 @@ def check(path, doc, errors):
             fail(path, f"probability_log[{i}].env", "only stage and prod", errors)
         if not iso_ok(e.get("at")):
             fail(path, f"probability_log[{i}].at", "must be an ISO date", errors)
+        v = e.get("value")
+        if v is None and seeded:
+            pass
+        elif not isinstance(v, (int, float)) or not 0 <= v <= 1:
+            fail(path, f"probability_log[{i}].value", "must be a number in [0, 1]", errors)
+        if "link" in e and not isinstance(e["link"], str):
+            fail(path, f"probability_log[{i}].link", "a link string, thin list only", errors)
 
     if doc.get("revision") is None and seeded:
         pass
@@ -127,6 +151,17 @@ def check(path, doc, errors):
             fail(path, f"exit_criteria[{i}]", "needs metric, rule, status", errors)
         if c.get("status") not in EXIT_STATUSES:
             fail(path, f"exit_criteria[{i}].status", "not-yet-met, met or failed", errors)
+        metric, rule = c.get("metric"), c.get("rule")
+        if not isinstance(metric, str) or not metric:
+            fail(path, f"exit_criteria[{i}].metric", "metric name, non-empty string", errors)
+        elif len(metric) > 120:
+            fail(path, f"exit_criteria[{i}].metric", "over 120 chars, thin list only", errors)
+        if isinstance(rule, str):
+            if "\n" in rule or len(rule) > 200:
+                fail(path, f"exit_criteria[{i}].rule",
+                     "a threshold rule, one line, at most 200 chars, never metric values", errors)
+        elif rule is not None:
+            fail(path, f"exit_criteria[{i}].rule", "a threshold rule string", errors)
 
     if doc.get("verdict") not in VERDICTS:
         fail(path, "verdict", "pass, fail or null", errors)
@@ -146,17 +181,30 @@ def check(path, doc, errors):
             fail(path, f"decision_log[{i}]", "not chronological", errors)
         else:
             seen_at = norm(d["at"])
+        t = d.get("transition")
+        if not isinstance(t, str) or not t:
+            fail(path, f"decision_log[{i}].transition",
+                 "a short transition note, thin list: entries are transitions and links only", errors)
+        elif "\n" in t or len(t) > 200:
+            fail(path, f"decision_log[{i}].transition", "one line, at most 200 chars", errors)
+        if "link" in d and not isinstance(d["link"], str):
+            fail(path, f"decision_log[{i}].link", "a link string, thin list only", errors)
 
     for i, link in enumerate(doc.get("evidence") or []):
         if not isinstance(link, str):
             fail(path, f"evidence[{i}]", "links only", errors)
 
-    # thin list privacy lint: values must not carry hostnames or prose
+    # thin list privacy lint: values must not carry hostnames or prose.
+    # Residual human check, not enforceable here: an observed metric value
+    # inside an exit_criteria rule ("observed 0.83...") cannot be told apart
+    # from the rule's own threshold, and short conversational transition notes
+    # look like any other note. The merging approver reads those two fields.
     blob = yaml.safe_dump(doc)
-    for m in HOST.finditer(blob):
-        if not host_allowed(m.group(0)):
-            fail(path, "values", f"hostname-like value {m.group(0)!r} outside the "
-                                 f"known evidence hosts, check for a leak", errors)
+    for rx in (HOST, IPV4):
+        for m in rx.finditer(blob):
+            if not host_allowed(m.group(0)):
+                fail(path, "values", f"hostname-like value {m.group(0)!r} outside the "
+                                     f"known evidence hosts, check for a leak", errors)
     for field in ("id", "label", "provenance", "outcome"):
         v = doc.get(field)
         if not isinstance(v, str):
@@ -172,6 +220,24 @@ def check(path, doc, errors):
             fail(path, field, "looks like prose, thin list only", errors)
 
 
+def rev_resolves(rev):
+    r = subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"],
+                       capture_output=True, text=True)
+    return r.returncode == 0
+
+
+def base_state_files(rev, errors):
+    """State files as they stood at rev. None means the base tree itself
+    could not be read, which is a fail-closed condition, not 'no files'."""
+    r = subprocess.run(["git", "ls-tree", "-r", "--name-only", rev, "--",
+                        "docs/experiments/"], capture_output=True, text=True)
+    if r.returncode != 0:
+        fail("docs/experiments", "base",
+             "cannot list the base tree, append-only check fails closed", errors)
+        return None
+    return [p for p in r.stdout.splitlines() if p.endswith(".yaml")]
+
+
 def load_git(rev, path, errors):
     """Load a state file as it stood at rev, or None if it did not exist there."""
     r = subprocess.run(["git", "show", f"{rev}:{path}"], capture_output=True, text=True)
@@ -179,7 +245,7 @@ def load_git(rev, path, errors):
         return None
     try:
         return yaml.safe_load(r.stdout)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError) as exc:
         fail(path, "yaml@base", str(exc), errors)
         return None
 
@@ -188,7 +254,16 @@ def check_append_only(base_rev, paths, errors):
     """Log fields are append-only: every entry that existed at base must
     still exist, unchanged, at head. Entries are compared in canonical form,
     so quoted versus unquoted dates are the same entry; anything else is a
-    rewrite and fails here instead of silently re-writing history."""
+    rewrite and fails here instead of silently re-writing history. Whole
+    files are log fields too: deleting one erases its history, so a file
+    present at base but gone at head fails here instead of passing unseen."""
+    base_paths = base_state_files(base_rev, errors)
+    if base_paths is None:
+        return
+    for p in base_paths:
+        if not os.path.exists(p):
+            fail(p, "file", "state files are never deleted or renamed, "
+                            "deleting one is an append-only violation", errors)
     LOG_FIELDS = ("phase_log", "probability_log", "decision_log")
     for p in paths:
         base = load_git(base_rev, p, errors)
@@ -226,9 +301,15 @@ def main(argv):
             if base_rev is None:
                 print("FAIL --append-only needs a base revision")
                 return 1
+        elif a == "--":
+            continue
         else:
             paths.append(a)
-    if not paths:
+    if base_rev is not None and not rev_resolves(base_rev):
+        print(f"FAIL base revision {base_rev} does not resolve; "
+              f"the append-only check fails closed rather than skip")
+        return 1
+    if not paths and base_rev is None:
         print("no state files to validate")
         return 0
     errors = []
@@ -236,7 +317,7 @@ def main(argv):
         with open(p) as fh:
             try:
                 doc = yaml.safe_load(fh)
-            except yaml.YAMLError as exc:
+            except (yaml.YAMLError, ValueError) as exc:
                 fail(p, "yaml", str(exc), errors)
                 continue
         if not isinstance(doc, dict):
@@ -244,6 +325,8 @@ def main(argv):
             continue
         check(p, doc, errors)
     if base_rev is not None:
+        # Runs even with zero head files: a PR that deletes every state file
+        # has exactly zero paths, and that must fail, not pass by emptiness.
         check_append_only(base_rev, paths, errors)
     for e in errors:
         print("FAIL", e)
