@@ -110,15 +110,24 @@ def check_permission(org_id, user_id, permission):
     Decisions (allow and deny) are cached for an hour; errors are not. Raises on any transport/config
     error; the caller decides how to fail.
     """
-    cache = KesselContentGuardCache()
     key = sha256(f"{org_id}|{user_id}|{permission}".encode()).hexdigest()
-    allowed = _cached_decision(cache, key)
+    # A cache problem must never change a decision: read failures are misses, write failures are skipped.
+    try:
+        cache = KesselContentGuardCache()
+        allowed = _cached_decision(cache, key)
+    except Exception as exc:
+        _logger.warning("Kessel decision cache read failed, checking live: %s: %s", type(exc).__name__, exc)
+        cache, allowed = None, None
     if allowed is not None:
         _logger.debug("Kessel cache HIT for %s org_id=%r user_id=%r: %s", permission, org_id, user_id, allowed)
         return allowed
     _logger.debug("Kessel cache MISS for %s org_id=%r user_id=%r", permission, org_id, user_id)
     allowed = _check_live(org_id, user_id, permission)
-    _cache_decision(cache, key, allowed)
+    if cache is not None:
+        try:
+            _cache_decision(cache, key, allowed)
+        except Exception as exc:
+            _logger.warning("Kessel decision cache write failed: %s: %s", type(exc).__name__, exc)
     return allowed
 
 

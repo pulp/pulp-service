@@ -253,3 +253,28 @@ def test_error_not_cached(stub, decision_cache):
     stub.Check.side_effect = None
     stub.Check.return_value = CheckResponse(allowed=ALLOWED_TRUE)
     assert kessel.check_permission("org1", "u1", PERMISSION) is True
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_cache_read_failure_falls_back_to_live_check(stub, caplog):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_TRUE)
+
+    with patch.object(kessel.KesselContentGuardCache, "get", side_effect=RuntimeError("WRONGTYPE")):
+        assert kessel.check_permission("org1", "u1", PERMISSION) is True
+
+    assert stub.Check.call_count == 1
+    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "cache" in record.getMessage()
+    assert "WRONGTYPE" in record.getMessage()
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_cache_write_failure_keeps_live_decision(stub, caplog):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_TRUE)
+
+    with patch.object(kessel.KesselContentGuardCache, "set", side_effect=RuntimeError("OOM")):
+        assert kessel.check_permission("org1", "u1", PERMISSION) is True
+
+    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "cache" in record.getMessage()
+    assert "OOM" in record.getMessage()
