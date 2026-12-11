@@ -5,8 +5,11 @@ Mirrors content-sources-backend: look up the org's default workspace via RBAC v2
 Kessel Inventory (v1beta2 ``Check``) whether ``redhat/<user_id>`` has ``permission`` on it.
 """
 
+import json
 import logging
+import time
 from functools import lru_cache
+from hashlib import sha256
 
 from django.conf import settings
 from kessel.auth import OAuth2ClientCredentials, oauth2_auth_request
@@ -16,7 +19,47 @@ from kessel.inventory.v1beta2.check_request_pb2 import CheckRequest
 from kessel.rbac.v2 import fetch_default_workspace, principal_subject, workspace_resource
 from requests.adapters import HTTPAdapter
 
+from pulpcore.cache import Cache
+
 _logger = logging.getLogger(__name__)
+
+
+class KesselContentGuardCache(Cache):
+    """Redis cache of Kessel decisions, shared by all content workers and pods."""
+
+    default_base_key = "PULP_KESSEL_CONTENTGUARD_CACHE"
+    # 1 hour, like FeatureContentGuard. Denials are cached too, so a newly granted permission can take
+    # up to this long to apply; FeatureContentGuard dropped from 24h to 1h for exactly that reason.
+    default_expires_ttl = 3600
+
+
+def _cached_decision(cache, key):
+    """
+    Return the cached decision for ``key``, or None if there is no live entry.
+
+    Expiry is embedded in the value and checked here because Redis applies ``expires`` to the whole hash,
+    not the field (same as features_service._get_cached_result).
+    """
+    raw = cache.get(key)
+    if not raw:
+        return None
+    try:
+        entry = json.loads(raw)
+        if entry["expires_at"] < time.time():
+            # The shared hash's TTL is refreshed by every write, so drop stale fields as they're found.
+            cache.delete(key)
+            return None
+        allowed = entry["allowed"]
+    except (TypeError, ValueError, KeyError):
+        return None
+    # Only a real boolean counts; anything else (e.g. the string "false") is treated as a miss.
+    return allowed if isinstance(allowed, bool) else None
+
+
+def _cache_decision(cache, key, allowed):
+    entry = {"allowed": allowed, "expires_at": time.time() + cache.default_expires_ttl}
+    cache.set(key, json.dumps(entry), expires=cache.default_expires_ttl)
+
 
 _TIMEOUT = 5  # seconds, for the token fetch, the RBAC lookup and the gRPC call
 
@@ -68,8 +111,32 @@ def check_permission(org_id, user_id, permission):
     """
     Return True only if Kessel answers ALLOWED_TRUE for ``permission`` on the org's default workspace.
 
-    Raises on any transport/config error; the caller decides how to fail.
+    Decisions (allow and deny) are cached for an hour; errors are not. Raises on any transport/config
+    error; the caller decides how to fail.
     """
+    key = sha256(json.dumps([org_id, user_id, permission]).encode()).hexdigest()
+    # A cache problem must never change a decision: read failures are misses, write failures are skipped.
+    try:
+        cache = KesselContentGuardCache()
+        allowed = _cached_decision(cache, key)
+    except Exception as exc:
+        _logger.warning("Kessel decision cache read failed, checking live: %s: %s", type(exc).__name__, exc)
+        cache, allowed = None, None
+    if allowed is not None:
+        _logger.debug("Kessel cache HIT for %s org_id=%r user_id=%r: %s", permission, org_id, user_id, allowed)
+        return allowed
+    _logger.debug("Kessel cache MISS for %s org_id=%r user_id=%r", permission, org_id, user_id)
+    allowed = _check_live(org_id, user_id, permission)
+    if cache is not None:
+        try:
+            _cache_decision(cache, key, allowed)
+        except Exception as exc:
+            _logger.warning("Kessel decision cache write failed: %s: %s", type(exc).__name__, exc)
+    return allowed
+
+
+def _check_live(org_id, user_id, permission):
+    """Ask RBAC for the org's default workspace, then Kessel whether the principal has ``permission`` on it."""
     # This function owns the error log for the whole call: it knows which step failed and the workspace.
     workspace_id = None
     try:
