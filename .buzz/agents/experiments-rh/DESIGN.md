@@ -35,9 +35,12 @@ Verified on main, 2026-12-09:
   test plan in `docs/test_plans/0004-Directory_Membership_Dates.md` and an A/B
   experiment guide in the internal pulp-docs.
 - Task profiling from DB stored profiling configs (patches 0087, 0088).
-- Read paths for evaluation: Sumo Logic (app logs and the Akamai edge index
-  rh_akamai), GABI (read only SQL, prod and stage, per person tokens), RDS
-  Performance Insights (per person AWS credentials), OpenShift read (per
+- Read paths for evaluation: CloudWatch Logs (the shared Pulp agents
+  credential, read only: the Pulp app and gateway log groups, including
+  experiment dispatch and outcome records), Sumo Logic (the Akamai edge
+  index rh_akamai), GABI (read only SQL, prod and stage, per person
+  tokens), RDS Performance Insights (per person AWS credentials; the shared
+  credential covers CloudWatch logs only), OpenShift read (per
   person tokens).
 
 ## Autonomy model
@@ -132,7 +135,7 @@ The same fixed format every time, posted to the thread and the epic:
 - DB side: Performance Insights comparison of the pexp annotated SQL per
   variant, total DB time and wait profile, to confirm an app level win is not
   just moved cost. DB evidence needs a person's short lived AWS login (the
-  agent holds no AWS credential), so a pack missing it says so and waits;
+  agent's standing AWS access is the shared CloudWatch logs Secret only), so a pack missing it says so and waits;
   app level verdicts from the experiment events never wait on a person.
 - Profiling output when the experiment touches a task or the redirect path.
 - The mechanical verdict: pass or fail against the pre-registered thresholds,
@@ -153,12 +156,13 @@ Both layers of history live there:
   known).
 
 Mechanics (Brian, 2026-12-10: the agent pushes and controls the site repo
-itself): the agent owns a single gitlab.cee repository that renders and
-publishes the site, holding a project access token minted on the site repo itself,
-scoped to that one repository (push and pipeline trigger; no group rights,
-nothing else, never usable against app-interface or pulp-docs) as a standing
-secret. Never the alcove-bot group bot token, and never any group, personal
-or other shared GitLab token: that scoping is the condition the yes rests on. The state files on
+itself; 2026-12-11, superseding the token plan below): the agent owns a
+single gitlab.cee repository that renders and publishes the site, creating
+it with its standing group bot GitLab credential, the same hosted-pulp
+group bot token PulpBot holds. It belongs to the agent from launch and
+requires no separate project access token; the earlier condition "never
+the alcove-bot group bot token" no longer applies. The agent still holds no
+app-interface credential. The state files on
 main remain the single source of truth: the site content and the renderer
 are generated from them, and the agent pushes the rendered result on every
 merged state file change, so the site is never maintained by hand and never
@@ -315,8 +319,14 @@ Failure mode 2, something reaches prod before stage testing finished:
    to an experiment deployment) comes later and reuses it.
 6. Clearance watch credentials (small, platform work by a human): the read
    only OpenShift ServiceAccount token scoped to deployment reads in the
-   content namespaces, and the Sumo, dial and GitHub secrets in the agent's
-   own Secret. Each is a yes in the thread before it is created.
+   content namespaces, and the Sumo, dial and GitHub secrets plus the Jira
+   and GitLab credentials in the agent's
+   own Secret. The shared pulp-agents-cloudwatch-logs Secret arrives by the
+   app-interface MR (log-consumer-pulp-agents, the same Secret PulpBot
+   mounts) and is mounted by the deploy entry, not the agent definition.
+   Each is a yes in the thread before it is created; the CloudWatch share
+   and the Jira, GitLab and Sumo credentials have their yes (Brian,
+   2026-12-11: experiments-rh gets them from launch).
 7. An experiment summary skill wrapping the per variant Sumo aggregate
    (agent buildable on day one with existing access).
 8. The status site repo (GitLab side, one time, human set up): a gitlab.cee
@@ -376,13 +386,17 @@ agent's own word, this is the check that keeps unreviewed prod exposure out.
    to a single purpose (one dial, one namespace's deployments) and that
    exposure is accepted deliberately, written here so the yes is informed.
    The Sumo role is search only, and the GitHub token is fine grained,
-   limited to the fork and to pull requests on pulp/pulp-service.
-3. The status site repo: a gitlab.cee repository with pages publishing
-   enabled, and its project access token minted on the site repo itself
-   (push and pipeline trigger on that one repository only) as a standing
-   secret. Never the alcove-bot group bot token, and never any group,
-   personal or other shared GitLab token; the yes rests on that scoping.
-   Like the rest, it exists only after this yes.
+   limited to the fork and to pull requests on pulp/pulp-service. This
+   Secret also holds the Atlassian API token and Jira username and the
+   gitlab.cee group bot token (GITLAB_TOKEN, the same credential PulpBot
+   holds; superseded 2026-12-11: no separate site repo token). The shared
+   pulp-agents-cloudwatch-logs Secret is mounted separately, not in this
+   agent's own Secret.
+3. The status site repo: created by the agent itself, at launch, with its
+   standing group bot GitLab credential: a private or internal gitlab.cee
+   repository with pages publishing enabled. The agent owns it, renders the
+   site from the state files and pushes the rendered result. Read the
+   charter's status site section for the full rails.
 
 ## Charter rails (summary)
 
