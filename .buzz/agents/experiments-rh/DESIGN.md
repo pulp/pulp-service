@@ -341,13 +341,14 @@ Nothing merges itself and the agent holds no merge rights anywhere. Named, so
 no transition is ambiguous:
 
 - State file (`docs/experiments/**`): the same treatment as code. The agent
-  opens the pull request from its fork; an approver merges it by hand on
-  GitHub after reading it, and for seeding pull requests checks the diff
-  against the thin content list in the status site section (phase, dates,
-  probabilities, revision strings, verdict, links; nothing else). merge-bot-rh
-  leaves fork pull requests alone, so no change type is needed or wanted; if
-  hand merging becomes a burden, the team can revisit fork support in the
-  bot.
+  opens the pull request as the team bot hosted-pulp-bot, the login every RH
+  agent shares; the roster maps that login to the lowest role, so nothing
+  from it merges alone. An approver merges it by hand on GitHub after
+  reading it, and for seeding pull requests checks the diff against the thin
+  content list in the status site section (phase, dates, probabilities,
+  revision strings, verdict, links; nothing else). The paths sit outside the
+  Buzz paths, so merge-bot-rh is not involved and no change type is needed
+  or wanted; if hand merging becomes a burden, the team can add one.
 - Patch series merge at the stage gate, ship PRs, test plan docs and any
   other code or docs outside the Buzz paths: the review line process does not
   reach them. An approver (Brian, Dennis or Decko) merges them by hand on
@@ -370,13 +371,12 @@ agent's own word, this is the check that keeps unreviewed prod exposure out.
 
 ## Asks that need a yes before launch
 
-1. A new non admin GitHub identity for experiments-rh (proposed login
-   experiments-bot-rh), which opens pull requests from a fork and cannot
-   merge or push to any branch, together with an org chart role and a
-   roster.yaml login mapping for it (hosted-pulp-bot already maps to the
-   pulpbot role; reusing it would also make the experiments agent's pull
-   requests count as another role's, besides giving them the merge power this
-   design exists to deny).
+1. Resolved 2026-12-11, no longer an ask: no new GitHub account (Brian, via
+   Brian's Claude). Every RH agent, experiments-rh included, uses the team
+   bot hosted-pulp-bot; its token is the standing secret of item 2, and the
+   org chart entry is `experiments-rh: {reports_to: cos-rh}` with no github
+   login of its own. The roster's existing hosted-pulp-bot line already
+   gives that login the lowest role, so nothing from it merges alone.
 2. The standing secrets of build item 6, each created only after approval.
    Note what the watch token can see: Deployment specs can carry inline env
    values, so a deployment reader in a namespace sees that namespace's
@@ -385,8 +385,9 @@ agent's own word, this is the check that keeps unreviewed prod exposure out.
    it holds the prod dial token and the prod reader token too: each is scoped
    to a single purpose (one dial, one namespace's deployments) and that
    exposure is accepted deliberately, written here so the yes is informed.
-   The Sumo role is search only, and the GitHub token is fine grained,
-   limited to the fork and to pull requests on pulp/pulp-service. This
+   The Sumo role is search only, and the GitHub token is the shared
+   hosted-pulp-bot token PulpBot already holds (sha256 match, Brian's
+   Claude, 2026-12-11). This
    Secret also holds the Atlassian API token and Jira username and the
    gitlab.cee group bot token (GITLAB_TOKEN, the same credential PulpBot
    holds; superseded 2026-12-11: no separate site repo token). The shared
