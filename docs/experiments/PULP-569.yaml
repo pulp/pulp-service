@@ -1,0 +1,18 @@
+id: PULP-569
+label: timestamping tasks into a DB trigger (pre-framework)
+status: finished
+phase: retired
+ended_at: 2025-06-25
+phase_log: {}
+probability: {stage: null, prod: null}
+probability_log: []
+revision: null
+revisions_cleared: {carry: null, enable_prod: null}
+exit_criteria: []
+verdict: pass
+decision_log:
+  - {at: 2025-06-03, transition: seeded-created, link: https://redhat.atlassian.net/browse/PULP-569}
+  - {at: 2025-06-25, transition: seeded-resolved-done, link: https://redhat.atlassian.net/browse/PULP-569}
+evidence:
+  - https://redhat.atlassian.net/browse/PULP-569
+provenance: seeded-from-jira 2026-12-10

@@ -1,0 +1,22 @@
+# experiments-rh draft, prepared by cos-rh (2026-12-10). Maintained by hand
+# like the other post-gm-rh manifests: edit directly, never re-render.
+apiVersion: v1
+kind: Service
+metadata:
+  name: buzz-agent-experiments-rh-transcripts
+  labels:
+    app: buzz-agent
+    agent: experiments-rh
+spec:
+  selector:
+    app: buzz-agent
+    agent: experiments-rh
+  ports:
+  - name: transcripts
+    protocol: TCP
+    port: 8090
+    targetPort: 8090
+  - name: usage
+    protocol: TCP
+    port: 8091
+    targetPort: 8091

@@ -1,0 +1,19 @@
+id: PULP-1002
+label: touch() improvement (pre-framework)
+status: finished
+phase: retired
+ended_at: 2025-12-02
+phase_log: {}
+probability: {stage: null, prod: null}
+probability_log: []
+revision: null
+revisions_cleared: {carry: null, enable_prod: null}
+exit_criteria: []
+verdict: pass
+decision_log:
+  - {at: 2025-11-21, transition: seeded-created, link: https://redhat.atlassian.net/browse/PULP-1002}
+  - {at: 2025-12-02, transition: seeded-resolved-done, link: https://redhat.atlassian.net/browse/PULP-1002}
+evidence:
+  - https://redhat.atlassian.net/browse/PULP-1002
+  - https://redhat.atlassian.net/browse/PULP-977
+provenance: seeded-from-jira 2026-12-10

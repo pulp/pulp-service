@@ -1,0 +1,27 @@
+id: PULP-807
+label: Django 5 upgrade experiment, pulpcore (pre-framework, siblings PULP-812 831-837)
+status: finished
+phase: retired
+ended_at: 2025-09-15
+phase_log: {}
+probability: {stage: null, prod: null}
+probability_log: []
+revision: null
+revisions_cleared: {carry: null, enable_prod: null}
+exit_criteria: []
+verdict: pass
+decision_log:
+  - {at: 2025-09-10, transition: seeded-created, link: https://redhat.atlassian.net/browse/PULP-807}
+  - {at: 2025-09-15, transition: seeded-resolved-done, link: https://redhat.atlassian.net/browse/PULP-807}
+evidence:
+  - https://redhat.atlassian.net/browse/PULP-807
+  - https://redhat.atlassian.net/browse/PULP-812
+  - https://redhat.atlassian.net/browse/PULP-813
+  - https://redhat.atlassian.net/browse/PULP-831
+  - https://redhat.atlassian.net/browse/PULP-832
+  - https://redhat.atlassian.net/browse/PULP-833
+  - https://redhat.atlassian.net/browse/PULP-834
+  - https://redhat.atlassian.net/browse/PULP-835
+  - https://redhat.atlassian.net/browse/PULP-836
+  - https://redhat.atlassian.net/browse/PULP-837
+provenance: seeded-from-jira 2026-12-10

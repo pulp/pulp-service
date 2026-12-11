@@ -1,0 +1,19 @@
+id: PULP-1498
+label: agentic SDLC / Mission Control (pre-framework)
+status: finished
+phase: retired
+ended_at: 2026-07-21
+phase_log: {}
+probability: {stage: null, prod: null}
+probability_log: []
+revision: null
+revisions_cleared: {carry: null, enable_prod: null}
+exit_criteria: []
+verdict: pass
+decision_log:
+  - {at: 2026-04-01, transition: seeded-created, link: https://redhat.atlassian.net/browse/PULP-1498}
+  - {at: 2026-07-21, transition: seeded-resolved-done, link: https://redhat.atlassian.net/browse/PULP-1498}
+evidence:
+  - https://redhat.atlassian.net/browse/PULP-1498
+  - https://redhat.atlassian.net/browse/PULP-1742
+provenance: seeded-from-jira 2026-12-10

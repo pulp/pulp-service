@@ -1,0 +1,50 @@
+name: Validate experiments-rh state files
+
+on:
+  pull_request:
+    paths:
+      - 'docs/experiments/**'
+      - 'tools/experiments/validate_state.py'
+      - '.github/workflows/validate-experiments-state.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'docs/experiments/**'
+      - 'tools/experiments/validate_state.py'
+      - '.github/workflows/validate-experiments-state.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: "State files: schema and thin list"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The append-only check reads the base version of each state file.
+          fetch-depth: 0
+      - name: Install PyYAML if missing
+        run: python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+      - name: Validate
+        run: |
+          # globstar: the trigger filter is recursive, so a state file hiding in
+          # a subdirectory must be validated too, not escape via a flat glob.
+          shopt -s nullglob globstar
+          files=(docs/experiments/**/*.yaml)
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # merge-base, not the base tip: a stale merge ref or a rewritten
+            # base branch must not silently invalidate the append-only check.
+            base="$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD)"
+            # No early exit on zero files: the validator treats that as a
+            # possible deletion of every state file and fails closed.
+            python3 tools/experiments/validate_state.py --append-only "$base" "${files[@]}"
+          else
+            if [ ${#files[@]} -eq 0 ]; then
+              echo "No experiments state files present."
+              exit 0
+            fi
+            python3 tools/experiments/validate_state.py "${files[@]}"
+          fi

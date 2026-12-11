@@ -1,0 +1,244 @@
+# experiments-rh deployment, prepared by cos-rh (2026-12-10, identity slots
+# filled 2026-12-11). Maintained by hand like the other post-gm-rh deployments:
+# edit this file directly; do not re-render from the old template.
+#
+# STILL OPEN, from .buzz/agents/experiments-rh/DESIGN.md go-live steps:
+# - image: buzz-agent-experiments-rh-v0.1.0 by registry digest (Brian's Claude
+#   builds the tag); the digest pin and replicas 1 land after it exists.
+# - replicas stays 0 until the image digest is real; "Until step 5 merges,
+#   nothing runs."
+# - Secrets: the identity and standing credentials (nsec, auth tag, transcripts
+#   and usage tokens, Jira, GitLab group bot, Sumo pair) live in the one
+#   Secret agent-experiments-rh, written to Vault by Brian's Claude 2026-12-11
+#   and synced into the namespace by the step 4 app-interface MR (an approver
+#   lands it). GH_TOKEN, the dial tokens and the clearance watch
+#   ServiceAccount tokens are added to the same Vault path later; no deployment
+#   change is needed for them. The shared pulp-agents-cloudwatch-logs Secret is
+#   mounted optional: it arrives with the log-consumer app-interface role
+#   (same ask PulpBot's CloudWatch promise tracks) and CloudWatch reads stay
+#   unavailable until it exists.
+# - Launch condition, not a follow-up: a proven restore of the state volume
+#   backup on Red Hat infrastructure before the first benchmark (DESIGN go-live
+#   step 5). The PVC below is what gets backed up.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: buzz-agent-experiments-rh
+  labels:
+    app: buzz-agent
+    agent: experiments-rh
+  annotations:
+    qontract.recycle: 'true'
+spec:
+  # 0 until the real pubkey and image digest land (see OPEN SLOTS above).
+  replicas: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: buzz-agent
+      agent: experiments-rh
+  template:
+    metadata:
+      labels:
+        app: buzz-agent
+        agent: experiments-rh
+    spec:
+      serviceAccountName: default
+      # The clearance watch reads deployments in the content namespaces through
+      # its own read-only ServiceAccount token (a step 4 standing secret), not
+      # through this pod's SA token.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 300
+      containers:
+      - name: agent
+        # TODO(digest pin): pin buzz-agent-experiments-rh-v0.1.0 by registry
+        # digest, like the other agents, once Brian's Claude builds the tag.
+        image: ghcr.io/pulp/buzz-agent-experiments-rh:TODO-IMAGE-DIGEST
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        env:
+        - name: AGENT_SLUG
+          value: experiments-rh
+        - name: AGENT_REVISION
+          value: v0.1.0
+        - name: AGENT_DEFINITION_REPO
+          value: https://github.com/pulp/pulp-service.git
+        - name: AGENT_DEFINITION_REF
+          value: main
+        - name: AGENT_STATE_DIR
+          value: /state
+        - name: HOME
+          value: /home/agent
+        - name: KUBERNETES_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: ANTHROPIC_BASE_URL
+          value: https://api.enmaas.devshift.net
+        - name: CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY
+          value: '1'
+        - name: ANTHROPIC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: maas
+              key: token
+        - name: ANTHROPIC_MODEL
+          value: rits/zai-org/glm-5-3
+        - name: ANTHROPIC_DEFAULT_OPUS_MODEL
+          value: rits/zai-org/glm-5-3
+        - name: ANTHROPIC_DEFAULT_SONNET_MODEL
+          value: rits/zai-org/glm-5-3
+        - name: ANTHROPIC_DEFAULT_HAIKU_MODEL
+          value: rits/zai-org/glm-5-3
+        - name: ANTHROPIC_SMALL_FAST_MODEL
+          value: rits/zai-org/glm-5-3
+        - name: HTTP_PROXY
+          value: ''
+        - name: HTTPS_PROXY
+          value: ''
+        - name: NO_PROXY
+          value: localhost,127.0.0.1,.svc,.cluster.local,10.128.0.0/14,172.30.0.0/16
+        - name: http_proxy
+          value: ''
+        - name: https_proxy
+          value: ''
+        - name: no_proxy
+          value: localhost,127.0.0.1,.svc,.cluster.local,10.128.0.0/14,172.30.0.0/16
+        - name: DISABLE_TELEMETRY
+          value: '1'
+        # Minted with the identity by Brian's Claude 2026-12-11 (bench event
+        # 2cbd67cc); signed by cos-rh's NIP-OA tag in
+        # .buzz/agents/experiments-rh/auth-tag.
+        - name: AGENT_PUBKEY
+          value: 7f748f5261d5bdd9590b88989855f212a0218c4d81de9cf2a80c5d290b3b53bd
+        - name: PRESTOP
+          value: '1'
+        lifecycle:
+          preStop:
+            exec:
+              command:
+              - /bin/sh
+              - -c
+              - '[ -n "$PRESTOP" ] && exec /usr/local/bin/agent-prestop || true'
+        resources:
+          requests:
+            cpu: 250m
+            memory: 1Gi
+          limits:
+            cpu: '1'
+            memory: 2Gi
+        volumeMounts:
+        - name: state
+          mountPath: /state
+        - name: home
+          mountPath: /home/agent
+        - name: session
+          mountPath: /run/agent-session
+        - name: agent-secret
+          mountPath: /run/secrets/agent
+          readOnly: true
+        # DESIGN build item 6: the shared Pulp agents CloudWatch credential.
+        # Optional because its Secret arrives with the log-consumer
+        # app-interface role, which may land after this deployment's own
+        # app-interface MR; the file is absent and CloudWatch reads are off
+        # until then.
+        - name: cloudwatch-logs
+          mountPath: /run/secrets/cloudwatch-logs
+          readOnly: true
+      - name: transcripts
+        image: ghcr.io/pulp/buzz-transcripts@sha256:68fceb2869c6804ff3899846134e507de47a7fdd9ad90e3382e3b38d4acd320e  # v0.1.4 (8dc80571), registry digest
+        imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        ports:
+        - name: transcripts
+          containerPort: 8090
+        - name: usage
+          containerPort: 8091
+        env:
+        - name: TRANSCRIPTS_ROOT
+          value: /state
+        - name: TRANSCRIPTS_TOKEN_FILE
+          value: /run/secrets/agent/transcripts-token
+        - name: TRANSCRIPTS_REQUIRE_TOKEN
+          value: 'true'
+        - name: USAGE_PORT
+          value: '8091'
+        - name: USAGE_TOKEN_FILE
+          value: /run/secrets/agent/usage-token
+        resources:
+          requests:
+            cpu: 100m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 128Mi
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8090
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        volumeMounts:
+        - name: state
+          mountPath: /state/rh
+          readOnly: true
+        - name: agent-secret
+          mountPath: /run/secrets/agent
+          readOnly: true
+        - name: maas
+          mountPath: /run/secrets/maas
+          readOnly: true
+        - name: no-sa-token
+          mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+          readOnly: true
+      volumes:
+      - name: no-sa-token
+        emptyDir: {}
+      - name: state
+        persistentVolumeClaim:
+          claimName: buzz-agent-experiments-rh-state
+      - name: home
+        emptyDir: {}
+      - name: session
+        emptyDir:
+          medium: Memory
+          sizeLimit: 16Mi
+      # Required: written to Vault app-interface/pulp/stage/agents/experiments-rh
+      # by Brian's Claude 2026-12-11 (nsec, auth tag, transcripts and usage
+      # tokens, Jira, GitLab group bot token, Sumo pair; other keys are added
+      # there as they are approved). Synced into the namespace by the step 4
+      # app-interface MR.
+      - name: agent-secret
+        secret:
+          secretName: agent-experiments-rh
+          defaultMode: 0440
+      # Optional: the shared Pulp agents CloudWatch credential
+      # (log-consumer-pulp-agents), mounted by the deploy entry per DESIGN
+      # build item 6. It is shared with PulpBot and arrives with the
+      # log-consumer app-interface role.
+      - name: cloudwatch-logs
+        secret:
+          secretName: pulp-agents-cloudwatch-logs
+          optional: true
+          defaultMode: 0440
+      - name: maas
+        secret:
+          secretName: maas
+          defaultMode: 0440
