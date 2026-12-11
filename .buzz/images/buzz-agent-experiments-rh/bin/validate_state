@@ -1,0 +1,37 @@
+#!/bin/bash
+# validate_state: run the experiments-rh state file validator
+# (tools/experiments/validate_state.py in the pulp-service checkout) against
+# docs/experiments state files, using the pinned PyYAML interpreter baked into
+# the image at /opt/validate-state. The validator itself lives in the repo, so
+# a schema change lands by pull request like any other code and the image never
+# goes stale; this wrapper only finds the checkout and provides the runtime.
+#
+#   validate_state [--repo <path>] [validator args...]
+#
+# With no --repo, the checkout is found from the working directory upward
+# (git rev-parse --show-toplevel), the natural case when the session is already
+# working in its checkout of pulp-service. Examples:
+#
+#   validate_state docs/experiments/PULP-2505.yaml
+#   validate_state --append-only "$(git merge-base origin/main HEAD)" docs/experiments/*.yaml
+set -uo pipefail
+
+repo=""
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo) repo="$2"; shift 2 ;;
+    --) shift; args+=("$@"); break ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+
+if [ -z "$repo" ]; then
+  repo=$(git rev-parse --show-toplevel 2>/dev/null) || {
+    echo "validate_state: not inside a git checkout; pass --repo <pulp-service path>" >&2; exit 2; }
+fi
+validator="$repo/tools/experiments/validate_state.py"
+[ -f "$validator" ] || {
+  echo "validate_state: tools/experiments/validate_state.py not found in $repo (it ships with the experiments-rh state files; is main up to date?)" >&2; exit 2; }
+
+exec /opt/validate-state/bin/python "$validator" "${args[@]}"

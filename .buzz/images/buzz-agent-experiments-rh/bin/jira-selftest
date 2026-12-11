@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+# jira-selftest: start the Jira MCP (via the jira-mcp wrapper, so it uses the mounted
+# atlassian-token and JIRA_USERNAME exactly as a real session does) and run ONE real
+# JQL search against Jira through those creds. This is the real-search half of the
+# smoke test: a build only proves the server imports and starts (no Vault creds exist
+# at build time), so the live search can only be exercised in the pod, where the agent
+# secret is mounted. experiments-entrypoint runs this once at start, non-fatal and logged,
+# so every pod start proves Jira is actually reachable and the search endpoint works,
+# rather than discovering a broken MCP the first time someone asks for an issue.
+#
+# It drives the stdio MCP server with newline-delimited JSON-RPC 2.0 using only the
+# stdlib, so it needs nothing from the mcp-atlassian venv. It never prints a secret:
+# jira-mcp reads the token files itself, and this script only ever sees the search
+# result. Exit 0 PASS, 2 FAIL (reached Jira but the search did not succeed), 3 SKIP
+# (creds not mounted). The caller treats any non-zero as "Jira unverified" and logs it.
+import json
+import os
+import select
+import subprocess
+import sys
+
+TIMEOUT = 60  # whole exchange budget, seconds; a hung server must not wedge boot
+# Bounded on purpose: Jira Cloud now rejects an unrestricted query ("Unbounded JQL
+# queries are not allowed here"). A 30 day created window assumes no project and
+# still always matches something on this instance; limit 1 keeps it cheap.
+JQL = "created >= -30d ORDER BY created DESC"
+
+
+def log(msg):
+    print(f"jira-selftest: {msg}", file=sys.stderr, flush=True)
+
+
+def fail(code, msg):
+    log(msg)
+    sys.exit(code)
+
+
+def main():
+    sec = os.environ.get("AGENT_SECRET_DIR", "/run/secrets/agent")
+    # jira-mcp exits 3 when a cred file is missing; check here too so a missing token
+    # reads as SKIP (expected when Jira is not provisioned) rather than a scary FAIL.
+    for name in ("atlassian-token", "JIRA_USERNAME"):
+        p = os.path.join(sec, name)
+        if not (os.path.isfile(p) and os.path.getsize(p) > 0):
+            fail(3, f"{name} not mounted; skipping Jira self-test")
+
+    proc = subprocess.Popen(
+        ["/usr/local/bin/jira-mcp"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=sys.stderr,
+        text=True,
+        bufsize=1,
+    )
+
+    next_id = [0]
+
+    def send(method, params=None, notify=False):
+        msg = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            msg["params"] = params
+        if not notify:
+            next_id[0] += 1
+            msg["id"] = next_id[0]
+        proc.stdin.write(json.dumps(msg) + "\n")
+        proc.stdin.flush()
+        return None if notify else next_id[0]
+
+    def read_reply(want_id):
+        # read newline-delimited JSON until we see the response for want_id, honouring
+        # the overall timeout and ignoring unrelated notifications the server emits.
+        import time
+
+        deadline = time.monotonic() + TIMEOUT
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                fail(2, "timed out waiting for the MCP server to reply")
+            r, _, _ = select.select([proc.stdout], [], [], remaining)
+            if not r:
+                fail(2, "timed out waiting for the MCP server to reply")
+            line = proc.stdout.readline()
+            if line == "":
+                fail(2, "MCP server closed stdout before replying (see its log above)")
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # server log noise on stdout, skip it
+            if obj.get("id") == want_id:
+                return obj
+
+    try:
+        rid = send(
+            "initialize",
+            {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "jira-selftest", "version": "1"},
+            },
+        )
+        init = read_reply(rid)
+        if "error" in init:
+            fail(2, f"initialize failed: {init['error']}")
+        send("notifications/initialized", {}, notify=True)
+
+        # Pick the JQL search tool. Matching on "search" and "jira" in the name is not
+        # enough: mcp-atlassian 0.23 lists jira_search_assignable_users (which takes
+        # query, not jql) before jira_search, and the self-test called it and failed.
+        # Prefer jira_search by name; if a future release renames it, fall back to the
+        # one tool whose input schema requires jql.
+        rid = send("tools/list")
+        tools = read_reply(rid).get("result", {}).get("tools", [])
+        names = [t.get("name", "") for t in tools]
+        if "jira_search" in names:
+            search_tool = "jira_search"
+        else:
+            search_tool = next(
+                (
+                    t.get("name")
+                    for t in tools
+                    if "jql" in (t.get("inputSchema", {}).get("required") or [])
+                ),
+                None,
+            )
+        if not search_tool:
+            fail(2, f"no Jira JQL search tool registered; tools seen: {names}")
+
+        rid = send(
+            "tools/call",
+            {"name": search_tool, "arguments": {"jql": JQL, "limit": 1}},
+        )
+        resp = read_reply(rid)
+    finally:
+        try:
+            proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+
+    if "error" in resp:
+        fail(2, f"search call returned a protocol error: {resp['error']}")
+    result = resp.get("result", {})
+    if result.get("isError"):
+        text = ""
+        for c in result.get("content", []):
+            if c.get("type") == "text":
+                text += c.get("text", "")
+        fail(2, f"search tool reported an error: {text[:300]}")
+
+    # pull the text payload the search tool returned and sanity-check it. success is
+    # "the search ran and returned an issues list": the v3 /rest/api/3/search/jql
+    # endpoint (the only one mcp-atlassian >= 0.13 calls on Cloud) never returns a
+    # total, so mcp-atlassian sets total=-1 on every healthy Cloud search. The old
+    # total == -1 sentinel therefore fired on every healthy search and misread as the
+    # long-gone legacy-endpoint bug; a removed or broken endpoint now surfaces as a
+    # tool error, which is already a failure above.
+    text = ""
+    for c in result.get("content", []):
+        if c.get("type") == "text":
+            text += c.get("text", "")
+    if not text.strip():
+        fail(2, "search returned an empty body")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        fail(2, f"search body was not JSON: {text[:200]}")
+
+    issues = data.get("issues")
+    if not isinstance(issues, list):
+        fail(2, f"search returned no issues list: {text[:200]}")
+    count = len(issues)
+    log(f"PASS: {search_tool} returned a real result (issues={count}) via {JQL!r}")
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception as e:  # never let an unexpected error wedge the entrypoint
+        log(f"unexpected error: {e!r}")
+        sys.exit(2)

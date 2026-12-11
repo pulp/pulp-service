@@ -1,0 +1,169 @@
+# buzz-agent-experiments-rh: the Red Hat Hosted Pulp A/B experiments agent image
+# for OpenShift (pulp-agents-stage). It is the shared buzz-agent-base (Alpine, buzz
+# + buzz-acp + Claude Code) plus the tools experiments-rh reaches its systems with,
+# baked root owned so the running agent (an arbitrary OpenShift UID in group 0)
+# cannot rewrite its own tools or the secret-guard hook. Charter, config, mcp.json
+# and the heartbeat note come from the git definition at
+# .buzz/agents/experiments-rh/, so a charter edit is a push, not a rebuild. Keys
+# never live in the image: nsec and auth-tag (identity 7f748f52) arrive as the
+# Secret agent-experiments-rh; the standing creds (the Sumo pair, read only by
+# sumo-search; GITLAB_TOKEN, GH_TOKEN, the Atlassian token and JIRA_USERNAME, the
+# read only clearance-watch ServiceAccount tokens, the dial tokens once the dial
+# endpoint exists) mount from that same Secret. The shared CloudWatch credential
+# mounts separately as pulp-agents-cloudwatch-logs (optional until the
+# log-consumer app-interface role lands) and is read only by cloudwatch-logs.
+# Built by pulp-service CI to ghcr.io/pulp/buzz-agent-experiments-rh.
+#
+# v0.1.0 is the first tag: launch image for the DESIGN go-live steps.
+FROM ghcr.io/pulp/buzz-agent-base:v0.2.7@sha256:df6aaf130e349dc196b3375b8336a684c61f25d11f21591bcd513e5109800631
+USER root
+
+# Pinned tool versions and tarball checksums. The base image itself is pinned by
+# digest above; these pin the tools layered on top. Bump deliberately. CI on the
+# Alpine/musl base is the validator: if an apk version has moved off the base's
+# branch, or a tarball checksum or download path has changed, the build fails here.
+#   - oc / kubectl   downloaded, tarball verified against OC_SHA256
+#   - uv             downloaded, tarball verified against UV_SHA256
+#   - glab, gh, aws  Alpine v3.22 community packages, pinned to exact versions
+#   - mcp-atlassian  uv tool, pinned version, with fastmcp and pydantic pinned too
+#   - pyyaml         pinned into a dedicated /opt/validate-state venv for the
+#                    state file validator (tools/experiments/validate_state.py)
+# The pins mirror buzz-agent-pulpbot on purpose: both agents talk to the same
+# systems and should not drift apart silently.
+ARG OC_VERSION=4.16.20
+ARG OC_SHA256=7762c0ad23897772887f0d74e7593005565738fa660765a7e8110974fa4a12d8
+ARG UV_VERSION=0.5.14
+ARG UV_SHA256=e1ccdfe1691c1f791d84bb6e1697e49416ca4b62103dcdf3b63772f03834f113
+ARG GLAB_VERSION=1.58.0-r5
+ARG GH_VERSION=2.72.0-r6
+ARG AWSCLI_VERSION=2.27.25-r0
+ARG MCP_ATLASSIAN_VERSION=0.24.8
+# The same mcp-atlassian version considerations as PulpBot's image apply: 0.24.8
+# uses the /rest/api/3/search/jql endpoint (upstream #769), needs
+# fastmcp>=3.4.7,<4 and pydantic>=2.10.6,<3, and the import set below is
+# validated by a build smoke test that actually starts the stdio server.
+ARG FASTMCP_VERSION=3.4.9
+ARG PYDANTIC_VERSION=2.14.1
+ARG PYYAML_VERSION=6.0.2
+
+# Tools experiments-rh uses, by the system each one reaches:
+#   - oc / kubectl   OpenShift. The clearance watch reads the content namespaces
+#                    through standing read-only ServiceAccount tokens
+#                    (clearance-watch); GABI rides a requester's per cluster
+#                    login (oc-login, gabi-query), the same flow PulpBot defined.
+#   - glab           gitlab.cee.redhat.com: the group bot token (the status site
+#                    repo push path named in advance in the charter)
+#   - gh             GitHub as hosted-pulp-bot, the team login every RH agent
+#                    shares (state file and ship pull requests)
+#   - aws            CloudWatch Logs only, through cloudwatch-logs, which holds
+#                    the shared Pulp agents credential and refuses write verbs.
+#                    RDS Performance Insights stays a per person login (aws-creds).
+#   - uv             installs mcp-atlassian and the validator venv
+#   - mcp-atlassian  Jira via the Atlassian MCP (see jira-mcp wrapper): reads and
+#                    the experiment's own epic
+#   - curl, jq, git  Sumo (sumo-search), the dial endpoint once it exists, general
+#                    use (already in the base)
+# rh-aws-saml-login is NOT installed: it needs the person's SSO and a browser, so
+# it runs on the requester's own machine; the pod only receives the AWS env lines
+# by DM (Performance Insights) or the shared Secret (CloudWatch Logs).
+#
+# gcompat lets the glibc-linked oc/kubectl binaries run on this musl (Alpine) base.
+# glab and github-cli come from the Alpine community repo; aws-cli is the Alpine
+# community package, which is the AWS CLI v2 client (not the old Python v1 client).
+# The oc/kubectl and uv tarballs are checksum-verified before extraction. uv is
+# the static musl build from Astral; it installs mcp-atlassian into /usr/local/bin
+# and a private PyYAML venv under /opt/validate-state for the state file validator:
+# the validator script itself lives in the repo (tools/experiments/), so a schema
+# change lands by pull request and never needs a rebuild.
+RUN apk add --no-cache gcompat tar \
+      "glab=${GLAB_VERSION}" "github-cli=${GH_VERSION}" "aws-cli=${AWSCLI_VERSION}" \
+ && curl -fsSL "https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/ocp/${OC_VERSION}/openshift-client-linux-${OC_VERSION}.tar.gz" \
+      -o /tmp/oc.tar.gz \
+ && echo "${OC_SHA256}  /tmp/oc.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/oc.tar.gz -C /usr/local/bin oc kubectl \
+ && rm -f /tmp/oc.tar.gz \
+ && curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-musl.tar.gz" \
+      -o /tmp/uv.tar.gz \
+ && echo "${UV_SHA256}  /tmp/uv.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/uv.tar.gz --strip-components=1 -C /usr/local/bin \
+ && rm -f /tmp/uv.tar.gz \
+ && UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv-tools \
+      uv tool install "mcp-atlassian==${MCP_ATLASSIAN_VERSION}" \
+        --with "fastmcp==${FASTMCP_VERSION}" \
+        --with "pydantic==${PYDANTIC_VERSION}" \
+ && chmod -R go-w /opt/uv-tools \
+ && uv venv /opt/validate-state \
+ && uv pip install --python /opt/validate-state/bin/python "pyyaml==${PYYAML_VERSION}" \
+ && chmod -R go-w /opt/validate-state \
+ # Smoke-check each client so a broken download or a musl mismatch fails the build.
+ && oc version --client \
+ && kubectl version --client \
+ && glab --version \
+ && gh --version \
+ && aws --version \
+ && uv --version \
+ && mcp-atlassian --help >/dev/null \
+ # Actually start the stdio server so a bad pydantic/fastmcp set fails the build
+ # here rather than in the pod. </dev/null feeds EOF, so the server starts and
+ # exits cleanly; dummy Jira env gets it past servers import (the crash site)
+ # without a live call.
+ && JIRA_URL=https://example.atlassian.net JIRA_API_TOKEN=smoke \
+      JIRA_USERNAME=smoke@example.com ENABLED_TOOLS_CONFLUENCE="" \
+      timeout 30 mcp-atlassian --transport stdio </dev/null \
+ # Assert the installed Cloud search really uses the v3 /rest/api/3/search/jql
+ # endpoint, so a version predating #769 cannot pass the build even though it
+ # imports and starts (the same guard PulpBot's image carries).
+ && search_py="$(find /opt/uv-tools -path '*/mcp_atlassian/jira/search.py' | head -1)" \
+ && test -n "$search_py" \
+ && grep -q 'rest/api/3/search/jql' "$search_py" \
+ # Prove the validator venv can run the real validator: PR 1861's
+ # tools/experiments/validate_state.py is fetched fresh from main so the build
+ # validates against the current validator, then discarded. No file arguments
+ # is its clean "no state files to validate" path (exit 0): it exercises the
+ # imports, PyYAML and the entrypoint without needing a checkout beside it. If
+ # the venv or the validator's own imports break, the build fails here. (On a
+ # branch before 1861 merges the file is absent; the tag is only pushed after
+ # that merge, so the fetch failing is a real build failure.)
+ && curl -fsSL "https://raw.githubusercontent.com/pulp/pulp-service/main/tools/experiments/validate_state.py" \
+      -o /tmp/validate_state.py \
+ && /opt/validate-state/bin/python /tmp/validate_state.py \
+ && rm -f /tmp/validate_state.py
+
+# experiments-rh's baked tools onto PATH, root owned. buzz lives in the base;
+# these are the entrypoint shim, the Sumo search tool, the CloudWatch Logs
+# wrapper (holds the shared credential, read-only verbs only), the per requester
+# credential flow PulpBot defined (dm-watch, oc-login, aws-creds, gabi-query), the
+# clearance watch reader (holds the standing read-only ServiceAccount tokens),
+# the Jira MCP wrapper, the Jira self-test (one real search at pod start), the
+# state file validator wrapper (runs the repo's validator on the pinned venv) and
+# the secret-guard hook. managed-settings.json wires secret-guard into Claude
+# Code. gitlab.cee.redhat.com and other Red Hat internal hosts serve a chain
+# under Red Hat IT's Internal Root CA, which the base trust store lacks. Add it
+# to the system store, and point Python and Node clients at that store too.
+COPY rh-internal-root-ca.crt /usr/local/share/ca-certificates/rh-internal-root-ca.crt
+RUN update-ca-certificates 2>/dev/null \
+ && grep -q "$(sed -n '5p' /usr/local/share/ca-certificates/rh-internal-root-ca.crt)" /etc/ssl/certs/ca-certificates.crt
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+    NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/rh-internal-root-ca.crt
+COPY bin/ /usr/local/bin/
+COPY managed-settings.json /opt/agent/
+RUN chmod 0755 /usr/local/bin/experiments-entrypoint /usr/local/bin/sumo-search \
+      /usr/local/bin/cloudwatch-logs /usr/local/bin/dm-watch /usr/local/bin/oc-login \
+      /usr/local/bin/aws-creds /usr/local/bin/gabi-query /usr/local/bin/clearance-watch \
+      /usr/local/bin/jira-mcp /usr/local/bin/jira-selftest /usr/local/bin/validate_state \
+      /usr/local/bin/secret-guard \
+ && chmod 0644 /opt/agent/managed-settings.json \
+ && chmod -R go-w /opt/agent \
+ # Claude Code loads enterprise-managed settings from this path; root owned and
+ # read only so the session cannot disable its own secret-guard hook.
+ && install -D -m 644 -o root -g root /opt/agent/managed-settings.json /etc/claude-code/managed-settings.json
+
+USER 1000
+WORKDIR /home/agent
+# experiments-entrypoint turns the mounted standing secrets into the environment
+# and git setup experiments-rh's tools expect, then execs the base
+# agent-entrypoint. experiments-rh has no tamper-proof approver list of its own:
+# it approves nothing and merges nothing (the pre-registered plan is the approval),
+# so there is no baked approval-check.
+ENTRYPOINT ["/usr/local/bin/experiments-entrypoint"]
