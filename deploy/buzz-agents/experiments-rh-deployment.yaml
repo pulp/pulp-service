@@ -1,19 +1,22 @@
-# experiments-rh deployment, DRAFT prepared by cos-rh (2026-12-10) ahead of the
-# launch yeses. Maintained by hand like the other post-gm-rh deployments: edit
-# this file directly; do not re-render from the old template.
+# experiments-rh deployment, prepared by cos-rh (2026-12-10, identity slots
+# filled 2026-12-11). Maintained by hand like the other post-gm-rh deployments:
+# edit this file directly; do not re-render from the old template.
 #
-# OPEN SLOTS, each waiting on a go-live step from
-# .buzz/agents/experiments-rh/DESIGN.md ("After the team approves this PR"):
-# - AGENT_PUBKEY: the real pubkey, after step 2 (Brian's Claude mints the
-#   identity and the Secret agent-experiments-rh).
-# - image: buzz-agent-experiments-rh-v0.1.0 by registry digest, after
-#   step 3 (Brian's Claude builds the tag) plus the digest pin.
-# - Standing secret mounts marked optional below (clearance watch OpenShift
-#   token, GitLab site repo project access token, Sumo, dial, GitHub identity):
-#   they land through the step 4 app-interface MR; optional so the pod can run
-#   before they exist.
-# - replicas stays 0 until the pubkey and image digest are real; "Until step 5
-#   merges, nothing runs."
+# STILL OPEN, from .buzz/agents/experiments-rh/DESIGN.md go-live steps:
+# - image: buzz-agent-experiments-rh-v0.1.0 by registry digest (Brian's Claude
+#   builds the tag); the digest pin and replicas 1 land after it exists.
+# - replicas stays 0 until the image digest is real; "Until step 5 merges,
+#   nothing runs."
+# - Secrets: the identity and standing credentials (nsec, auth tag, transcripts
+#   and usage tokens, Jira, GitLab group bot, Sumo pair) live in the one
+#   Secret agent-experiments-rh, written to Vault by Brian's Claude 2026-12-11
+#   and synced into the namespace by the step 4 app-interface MR (an approver
+#   lands it). GH_TOKEN, the dial tokens and the clearance watch
+#   ServiceAccount tokens are added to the same Vault path later; no deployment
+#   change is needed for them. The shared pulp-agents-cloudwatch-logs Secret is
+#   mounted optional: it arrives with the log-consumer app-interface role
+#   (same ask PulpBot's CloudWatch promise tracks) and CloudWatch reads stay
+#   unavailable until it exists.
 # - Launch condition, not a follow-up: a proven restore of the state volume
 #   backup on Red Hat infrastructure before the first benchmark (DESIGN go-live
 #   step 5). The PVC below is what gets backed up.
@@ -53,8 +56,8 @@ spec:
       terminationGracePeriodSeconds: 300
       containers:
       - name: agent
-        # TODO(step 3 + digest pin): pin buzz-agent-experiments-rh-v0.1.0 by
-        # registry digest, like the other agents.
+        # TODO(digest pin): pin buzz-agent-experiments-rh-v0.1.0 by registry
+        # digest, like the other agents, once Brian's Claude builds the tag.
         image: ghcr.io/pulp/buzz-agent-experiments-rh:TODO-IMAGE-DIGEST
         imagePullPolicy: IfNotPresent
         securityContext:
@@ -116,9 +119,11 @@ spec:
           value: localhost,127.0.0.1,.svc,.cluster.local,10.128.0.0/14,172.30.0.0/16
         - name: DISABLE_TELEMETRY
           value: '1'
-        # TODO(step 2): the real pubkey, minted with the identity.
+        # Minted with the identity by Brian's Claude 2026-12-11 (bench event
+        # 2cbd67cc); signed by cos-rh's NIP-OA tag in
+        # .buzz/agents/experiments-rh/auth-tag.
         - name: AGENT_PUBKEY
-          value: TODO-REAL-PUBKEY
+          value: 7f748f5261d5bdd9590b88989855f212a0218c4d81de9cf2a80c5d290b3b53bd
         - name: PRESTOP
           value: '1'
         lifecycle:
@@ -145,21 +150,13 @@ spec:
         - name: agent-secret
           mountPath: /run/secrets/agent
           readOnly: true
-        # Standing secrets of DESIGN build item 6 and the status site token of
-        # build item 8; each arrives via the step 4 app-interface MR, so every
-        # mount is optional until it lands. The agent reads them by file, never
-        # by inline value.
-        - name: clearance-watch-token
-          mountPath: /run/secrets/clearance-watch
-          readOnly: true
-        - name: gitlab-site-token
-          mountPath: /run/secrets/gitlab-site
-          readOnly: true
-        - name: github-identity
-          mountPath: /run/secrets/github
-          readOnly: true
-        - name: external-secrets
-          mountPath: /run/secrets/external
+        # DESIGN build item 6: the shared Pulp agents CloudWatch credential.
+        # Optional because its Secret arrives with the log-consumer
+        # app-interface role, which may land after this deployment's own
+        # app-interface MR; the file is absent and CloudWatch reads are off
+        # until then.
+        - name: cloudwatch-logs
+          mountPath: /run/secrets/cloudwatch-logs
           readOnly: true
       - name: transcripts
         image: ghcr.io/pulp/buzz-transcripts@sha256:68fceb2869c6804ff3899846134e507de47a7fdd9ad90e3382e3b38d4acd320e  # v0.1.4 (8dc80571), registry digest
@@ -223,32 +220,22 @@ spec:
         emptyDir:
           medium: Memory
           sizeLimit: 16Mi
-      # Required: created in go-live step 2 by Brian's Claude (nsec, auth tag,
-      # transcripts and usage tokens).
+      # Required: written to Vault app-interface/pulp/stage/agents/experiments-rh
+      # by Brian's Claude 2026-12-11 (nsec, auth tag, transcripts and usage
+      # tokens, Jira, GitLab group bot token, Sumo pair; other keys are added
+      # there as they are approved). Synced into the namespace by the step 4
+      # app-interface MR.
       - name: agent-secret
         secret:
           secretName: agent-experiments-rh
           defaultMode: 0440
-      # Optional standing secrets (step 4 app-interface MR): the pod must run
-      # before they exist, so each is optional and mounted empty until then.
-      - name: clearance-watch-token
+      # Optional: the shared Pulp agents CloudWatch credential
+      # (log-consumer-pulp-agents), mounted by the deploy entry per DESIGN
+      # build item 6. It is shared with PulpBot and arrives with the
+      # log-consumer app-interface role.
+      - name: cloudwatch-logs
         secret:
-          secretName: clearance-watch-experiments-rh
-          optional: true
-          defaultMode: 0440
-      - name: gitlab-site-token
-        secret:
-          secretName: gitlab-site-experiments-rh
-          optional: true
-          defaultMode: 0440
-      - name: github-identity
-        secret:
-          secretName: github-experiments-rh
-          optional: true
-          defaultMode: 0440
-      - name: external-secrets
-        secret:
-          secretName: external-experiments-rh
+          secretName: pulp-agents-cloudwatch-logs
           optional: true
           defaultMode: 0440
       - name: maas

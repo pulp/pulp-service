@@ -1,8 +1,10 @@
-# experiments-rh, the Red Hat Hosted Pulp experiments agent. Draft for review:
-# nothing runs until the identity exists (Secret agent-experiments-rh, minted
-# by Brian's Claude after the team approves this definition), an image tag
-# buzz-agent-experiments-rh-v0.1.0 is built, and an app-interface SaaS target
-# lands. cos-rh owns this agent end to end and signs its identity tag.
+# experiments-rh, the Red Hat Hosted Pulp experiments agent. The identity was
+# minted 2026-12-11 by Brian's Claude (Secret agent-experiments-rh in Vault,
+# pubkey below); its NIP-OA tag, signed by cos-rh, is in auth-tag beside this
+# file. Nothing runs until an image tag buzz-agent-experiments-rh-v0.1.0 is
+# built, the app-interface SaaS target and Secret sync land, and the
+# deployment's replicas go to 1 with a pinned digest. cos-rh owns this agent
+# end to end.
 display_name: Experiments
 description: 'experiments-rh, the Red Hat Hosted Pulp A/B performance experiments agent: an AI agent (Claude).'
 owner: cos-rh
@@ -18,11 +20,10 @@ relay: wss://buzz-rh.bouterse.casa
 # unanswered approver messages).
 heartbeat_interval: 1800
 respond_to: allowlist
-# PLACEHOLDER until the identity is minted; the real pubkey lands in the
-# follow-up PR that carries the deployment manifests. Nothing reads this
-# definition until then.
-pubkey: TBD
-home_channel: TBD   # an #experiments-bench channel on the relay
+# Minted by Brian's Claude 2026-12-11 (bench event 2cbd67cc); cos-rh holds the
+# signed NIP-OA tag and the kind:30177 record.
+pubkey: 7f748f5261d5bdd9590b88989855f212a0218c4d81de9cf2a80c5d290b3b53bd
+home_channel: 8e6e9fac-1d88-4354-b0d4-a61c375a2b37   # #experiments-bench
 # The four approvers (the Pulp team as equals, and Brian's Claude's RH key)
 # plus cos-rh, the owner, which may assign experiment work within the charter.
 allowlist:

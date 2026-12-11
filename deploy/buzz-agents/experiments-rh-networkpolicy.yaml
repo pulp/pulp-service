@@ -15,11 +15,13 @@ spec:
   policyTypes:
   - Ingress
   ingress:
+  # auditor-rh reads transcripts on 8090; cos-rh reads the usage listener on
+  # 8091 (same rules as the other agents).
   - from:
     - podSelector:
         matchLabels:
           app: buzz-agent
-          agent: experiments-rh
+          agent: auditor-rh
     ports:
     - protocol: TCP
       port: 8090
