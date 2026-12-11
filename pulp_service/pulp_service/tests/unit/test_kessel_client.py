@@ -30,6 +30,7 @@ def decision_cache():
         patch.object(
             kessel.KesselContentGuardCache, "set", side_effect=lambda key, value, **_: store.__setitem__(key, value)
         ),
+        patch.object(kessel.KesselContentGuardCache, "delete", side_effect=lambda key, **_: store.pop(key, None)),
     ):
         yield store
 
@@ -278,3 +279,36 @@ def test_cache_write_failure_keeps_live_decision(stub, caplog):
     [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert "cache" in record.getMessage()
     assert "OOM" in record.getMessage()
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_cache_key_unambiguous_with_separator_in_values(stub):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_TRUE)
+
+    kessel.check_permission("a|b", "c", PERMISSION)
+    kessel.check_permission("a", "b|c", PERMISSION)
+    assert stub.Check.call_count == 2
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_non_boolean_cached_decision_is_a_miss(stub, decision_cache):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_FALSE)
+    kessel.check_permission("org1", "u1", PERMISSION)
+    [key] = decision_cache
+    decision_cache[key] = json.dumps({"allowed": "false", "expires_at": time.time() + 600})
+
+    assert kessel.check_permission("org1", "u1", PERMISSION) is False
+    assert stub.Check.call_count == 2
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_expired_entry_is_deleted(stub, decision_cache):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_TRUE)
+    kessel.check_permission("org1", "u1", PERMISSION)
+    [key] = decision_cache
+    decision_cache[key] = json.dumps({"allowed": True, "expires_at": time.time() - 1})
+    stub.Check.side_effect = RuntimeError("unavailable")  # live check fails, so nothing is re-written
+
+    with pytest.raises(RuntimeError):
+        kessel.check_permission("org1", "u1", PERMISSION)
+    assert key not in decision_cache

@@ -46,10 +46,14 @@ def _cached_decision(cache, key):
     try:
         entry = json.loads(raw)
         if entry["expires_at"] < time.time():
+            # The shared hash's TTL is refreshed by every write, so drop stale fields as they're found.
+            cache.delete(key)
             return None
-        return entry["allowed"]
+        allowed = entry["allowed"]
     except (TypeError, ValueError, KeyError):
         return None
+    # Only a real boolean counts; anything else (e.g. the string "false") is treated as a miss.
+    return allowed if isinstance(allowed, bool) else None
 
 
 def _cache_decision(cache, key, allowed):
@@ -110,7 +114,7 @@ def check_permission(org_id, user_id, permission):
     Decisions (allow and deny) are cached for an hour; errors are not. Raises on any transport/config
     error; the caller decides how to fail.
     """
-    key = sha256(f"{org_id}|{user_id}|{permission}".encode()).hexdigest()
+    key = sha256(json.dumps([org_id, user_id, permission]).encode()).hexdigest()
     # A cache problem must never change a decision: read failures are misses, write failures are skipped.
     try:
         cache = KesselContentGuardCache()
