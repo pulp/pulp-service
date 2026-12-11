@@ -123,7 +123,13 @@ def _call_features_service(account_id, features):
 
 def check_subscription(account_id, features):
     cache_key = f"{account_id}-{','.join(features)}"
-    cache_key_digest = sha256(bytes(cache_key, "utf8")).hexdigest()
+    try:
+        cache_key_digest = sha256(bytes(cache_key, "utf8")).hexdigest()
+    except UnicodeEncodeError as err:
+        # A header can carry an escaped lone surrogate, which decodes to a str that cannot be
+        # UTF-8 encoded. Deny instead of letting the encode error escape as a 500.
+        _logger.warning("Feature cache key is not UTF-8 encodable: %s", err)
+        raise PermissionError(_("Access denied.")) from err
     feature_cache = FeatureContentGuardCache()
     account_allowed = _get_cached_result(feature_cache, cache_key_digest)
 
