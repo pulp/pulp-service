@@ -15,7 +15,7 @@
 # Built by pulp-service CI to ghcr.io/pulp/buzz-agent-experiments-rh.
 #
 # v0.1.0 is the first tag: launch image for the DESIGN go-live steps.
-FROM ghcr.io/pulp/buzz-agent-base:v0.2.7@sha256:df6aaf130e349dc196b3375b8336a684c61f25d11f21591bcd513e5109800631
+FROM ghcr.io/pulp/buzz-agent-base:v0.2.8@sha256:e09b1e9e8d5bda6ee3ac7468223dbd51e9c11a87f1f320fe51c2501df40f662c
 USER root
 
 # Pinned tool versions and tarball checksums. The base image itself is pinned by
