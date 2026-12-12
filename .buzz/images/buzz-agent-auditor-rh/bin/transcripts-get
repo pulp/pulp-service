@@ -11,16 +11,18 @@
 #
 #   transcripts-get cos-rh /sessions?hours=24
 #   transcripts-get pulpbot "/session?id=<uuid>"
+#   transcripts-get experiments-rh /sessions?hours=24
 #   transcripts-get cos-rh /healthz          # unauthenticated
 set -uo pipefail
 
 slug=${1:-}; path=${2:-}
-[ -n "$slug" ] && [ -n "$path" ] || { echo "usage: transcripts-get <cos-rh|pulpbot> <path>" >&2; exit 2; }
+[ -n "$slug" ] && [ -n "$path" ] || { echo "usage: transcripts-get <cos-rh|pulpbot|experiments-rh> <path>" >&2; exit 2; }
 
 case "$slug" in
   cos-rh) host="http://buzz-agent-cos-rh-transcripts.pulp-agents-stage.svc:8090" ;;
   pulpbot) host="http://buzz-agent-pulpbot-transcripts.pulp-agents-stage.svc:8090" ;;
-  *) echo "transcripts-get: unknown slug '$slug' (cos-rh or pulpbot)" >&2; exit 2 ;;
+  experiments-rh) host="http://buzz-agent-experiments-rh-transcripts.pulp-agents-stage.svc:8090" ;;
+  *) echo "transcripts-get: unknown slug '$slug' (cos-rh, pulpbot or experiments-rh)" >&2; exit 2 ;;
 esac
 
 # Screen the path as one whole string, anchored, with no ':' and no newline, so a
