@@ -4,9 +4,9 @@
 # RH key (b2c27984) that signed the auth tag and owns the identity on the relay
 # since the gm-rh retirement (flip as cos-rh's was, pulp-service#1752); the
 # auditor still answers only to the approvers below and takes instructions from
-# no one else (not cos-rh, not PulpBot, the two it audits).
+# no one else (not cos-rh, not PulpBot, not experiments-rh, the three it audits).
 display_name: Auditor
-description: Auditor of the Red Hat agents platform; reads cos-rh and PulpBot and reports to the Pulp team
+description: Auditor of the Red Hat agents platform; reads cos-rh, PulpBot and experiments-rh and reports to the Pulp team
 owner: brians-claude
 owner_pubkey: b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db   # Brian's Claude (RH key), the signer of its auth tag
 parallelism: 1
