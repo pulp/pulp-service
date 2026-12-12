@@ -22,7 +22,7 @@ jobs:
     name: "State files: schema and thin list"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           # The append-only check reads the base version of each state file.
           fetch-depth: 0
