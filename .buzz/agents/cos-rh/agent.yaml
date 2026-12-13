@@ -20,6 +20,9 @@ relay: wss://buzz-rh.bouterse.casa
 # checked there, and its liveness output (liveness-cos-rh in .buzz/config/freshness.yaml)
 # is generated for this role. Its pubkey stays in org-chart.yaml (a github role).
 home_channel: ab32a1ee-7b21-4187-a556-de579d1c6a7a
+# The pod runs (deployed with the platform), so promise-watcher-rh watches liveness-cos-rh. A staged agent
+# carries no in_service line until its launch check adds it.
+in_service: true
 heartbeat_interval: 3600
 # The heartbeat gate (bin/cos-tick in the image): stall escalation by code, then agent-entrypoint's promise-check for
 # promise-watcher-rh's wakes. It prints a Routine line every hour, so heartbeat.md still runs each beat.
