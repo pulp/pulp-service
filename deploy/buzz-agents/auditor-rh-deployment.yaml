@@ -37,7 +37,7 @@ spec:
       - name: agent
         # v0.2.0 is the GitHub move (approval-check over pulp/pulp-service); built from
         # tag buzz-agent-auditor-rh-v0.2.0, pinned by registry digest.
-        image: ghcr.io/pulp/buzz-agent-auditor-rh@sha256:81a4bc86feeed091a3f08ffdb8889b5fd27c3496429e78845654cc0d897b7efe  # v0.2.1 (2425674d), registry digest
+        image: ghcr.io/pulp/buzz-agent-auditor-rh@sha256:1d314cdd606d8ae542eab2126b609382b356ec7176ce8b9dc4c9c822b0489e1c  # v0.2.2 (3d24429b), registry digest
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
