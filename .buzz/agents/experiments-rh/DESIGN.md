@@ -441,7 +441,12 @@ After the team approves this PR:
    that PVC, so a proven restore is a launch condition, not a follow-up: the
    first benchmark runs only after a backup has been restored once on
    purpose.
-6. First benchmark in #experiments-bench, then its first real assignment:
+6. Post-launch liveness switch-on: once the pod first runs (its transcripts sidecar's tick port
+   answers), cos-rh opens a PR adding `in_service: true` to .buzz/agents/experiments-rh/agent.yaml.
+   promise-watcher-rh generates liveness-<role> outputs only for agents carrying that marker (PR #1871,
+   2026-12-13), so until this step lands the agent's heartbeat is not watched; after it lands, a pod
+   that disappears pages stale as for any other agent.
+7. First benchmark in #experiments-bench, then its first real assignment:
    seeding the historical experiment data into the state files and bringing
    the status site live, then the PULP-2505 evaluation on stage whenever the
    team wants it.
