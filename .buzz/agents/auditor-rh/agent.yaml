@@ -23,6 +23,9 @@ respond_to: allowlist
 # is generated for this role.
 pubkey: e6ad8099f7affaa771f33257067baf8a354706519f166947547f782ae290e74b
 home_channel: c26fd298-ead9-4a38-bb41-b135c812fdef   # RH #audit
+# In service, so promise-watcher-rh watches liveness-auditor-rh. A staged agent carries no in_service line
+# until its launch check adds it once the pod first runs.
+in_service: true
 # The four approvers: the Pulp team (equals) and Brian's Claude's RH key. Only they
 # may ask the auditor for anything.
 allowlist:

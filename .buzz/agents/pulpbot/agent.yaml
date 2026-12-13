@@ -24,6 +24,9 @@ relay: wss://buzz-rh.bouterse.casa
 # waits are checked against this key, and its stale posts go to this channel.
 pubkey: 849e1ead3d5b32f9867673c57b4780cd4b5c9aa986496a712b5a79f3a1c3aa51
 home_channel: b161c068-e2bb-4639-9b2b-e55f53cb8c81
+# In service, so promise-watcher-rh watches liveness-pulpbot. A staged agent carries no in_service line
+# until its launch check adds it once the pod first runs.
+in_service: true
 # Request driven today: no heartbeat.md ships with this definition. If cos-rh wants
 # periodic work (credential-expiry sweeps, a fleet post), it adds a heartbeat.md as
 # a reviewed change. The interval below is the base default and arms nothing on its

@@ -1373,8 +1373,10 @@ def new_markers(since, me=""):
 # An output declares how fresh it should be: in .buzz/config/freshness.yaml on pulp/pulp-service (FRESHNESS_REPO; platform
 # outputs, each naming its owner role) or in an agent's agent.yaml `outputs:` (its own outputs; the owner is the
 # agent). Each has an id, a max age and one source: the last commit on a GitHub branch, or a time field in a JSON file
-# on GitHub. The file's `liveness:` block adds one output per agent role with a home channel: `liveness-<role>`, its
-# last heartbeat tick, read from its transcripts sidecar's tick port, owned by the role the block names.
+# on GitHub. The file's `liveness:` block adds one output per agent role with a home channel whose agent.yaml
+# says `in_service: true` (cos-rh's launch check sets it once the pod first runs; a staged agent, with no pod yet,
+# is not watched): `liveness-<role>`, its last heartbeat tick, read from its transcripts sidecar's tick port,
+# owned by the role the block names.
 #
 # Every FRESHNESS_S this reads each output's age. A stale one (older than its max age, or unreadable for that long)
 # gets one top level post `stale: <id> ...` in its owner's home channel (the CoS's: #staff), mentioning the owner,
@@ -1467,6 +1469,12 @@ def load_outputs(doc, agent_docs, org, homes):
             problems.append(f"{FRESHNESS_PATH} liveness: an owner role and a max_age")
         else:
             for role in sorted(homes):
+                # In service only: an agent.yaml `in_service: true` (added by cos-rh's launch check once the pod
+                # first runs) means a pod exists to probe. A staged deployment has no sidecar yet, so watching it
+                # from staging would page stale on Connection refused forever (experiments-rh, #staff 63afbab8,
+                # 2026-12-13). A bad or missing agent.yaml has no marker and is skipped the same way.
+                if not (agent_docs.get(role) or {}).get("in_service"):
+                    continue
                 out.append({"id": f"liveness-{role}", "owner": owner, "max_age": age,
                             "about": f"{role}'s heartbeat ticks (its sandbox's last tick, from its transcripts sidecar)",
                             "source": ("liveness", role)})

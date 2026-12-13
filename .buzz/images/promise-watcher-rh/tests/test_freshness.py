@@ -37,7 +37,8 @@ def outputs(doc=None, agent_docs=None):
 class Declarations(unittest.TestCase):
     def test_config_agent_yaml_and_liveness(self):
         out, problems = outputs({"outputs": [EXPORT], "liveness": {"owner": "cos-rh", "max_age": "20m"}},
-                                {"todo": {"outputs": [{"id": "todo-digest", "max_age": "2h",
+                                {"grocery": {"in_service": True},
+                                 "todo": {"in_service": True, "outputs": [{"id": "todo-digest", "max_age": "2h",
                                                        "github_branch": {"repo": "sites/todo", "branch": "main"}}]}})
         self.assertEqual(problems, [])
         self.assertEqual([(o["id"], o["owner"], o["max_age"]) for o in out],
@@ -46,6 +47,18 @@ class Declarations(unittest.TestCase):
         self.assertEqual(out[0]["source"], ("github_json", "sites/google-photos-downloader-runs", "brian/export.json",
                                             "exported_at", "main"))
         self.assertEqual(out[2]["source"], ("liveness", "grocery"))
+
+    def test_a_staged_agent_is_not_watched(self):
+        """No in_service: true in the agent.yaml means no pod yet (launch check adds it), so no liveness
+        output: watching a staged agent pages stale on Connection refused (#staff 63afbab8, 2026-12-13)."""
+        out, problems = outputs({"liveness": {"owner": "cos-rh", "max_age": "20m"}},
+                                {"grocery": {}, "todo": {"in_service": False}})
+        self.assertEqual(out, [])
+        self.assertEqual(problems, [])
+        out, problems = outputs({"liveness": {"owner": "cos-rh", "max_age": "20m"}},
+                                {"grocery": {"in_service": True}})
+        self.assertEqual([o["id"] for o in out], ["liveness-grocery"])
+        self.assertEqual(problems, [])
 
     def test_bad_declarations_are_reported_not_read(self):
         bad = [dict(EXPORT, owner="brian"), dict(EXPORT, id="liveness-x"), dict(EXPORT, max_age="5m"),
@@ -156,7 +169,8 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.plan(True, [st], [st, other])[0], [])  # not closed by anyone but the watcher
 
     def test_liveness_goes_to_the_cos_in_staff(self):
-        out, _ = outputs({"liveness": {"owner": "cos-rh", "max_age": "20m"}})
+        out, _ = outputs({"liveness": {"owner": "cos-rh", "max_age": "20m"}},
+                         {"grocery": {"in_service": True}, "todo": {"in_service": True}})
         posts, _ = self.plan(True, out=out)
         self.assertEqual(sorted((p[0], p[2]) for p in posts), [(w.STAFF_CHANNEL, PK["cos-rh"])] * 2)
         self.assertTrue(all(p[3].startswith("stale: liveness-") for p in posts))
@@ -174,8 +188,9 @@ class CosHome(unittest.TestCase):
         self.assertEqual(w.with_cos_home({}, "display_name: cos-rh\n"), {})  # no home_channel named
 
     def test_liveness_output_for_the_cos(self):
+        docs = {"grocery": {"in_service": True}, "todo": {"in_service": True}, "cos-rh": {"in_service": True}}
         out, problems = w.load_outputs({"liveness": {"owner": "cos-rh", "max_age": "20m"}},
-                                        {}, ORG, {**HOMES, "cos-rh": w.STAFF_CHANNEL})
+                                        docs, ORG, {**HOMES, "cos-rh": w.STAFF_CHANNEL})
         cos = [o for o in out if o["id"] == "liveness-cos-rh"]
         self.assertEqual([o["source"] for o in cos], [("liveness", "cos-rh")])
         self.assertEqual(sorted(o["id"] for o in out), ["liveness-cos-rh", "liveness-grocery", "liveness-todo"])
