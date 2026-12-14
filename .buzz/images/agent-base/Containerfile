@@ -33,8 +33,15 @@ COPY agent-stop-hold /usr/local/bin/agent-stop-hold
 # the heartbeat gate's check, and promise-heartbeat.md the prompt of a check-only heartbeat.
 COPY ask wait-for promise-check /usr/local/bin/
 COPY promise-heartbeat.md /opt/agent/promise-heartbeat.md
+# The secret-broker machinery (leak-proofing, 2026-12-14): the session container's
+# wrapper stubs exec broker-client, which forwards to the secret-broker sidecar
+# (broker-start entrypoint: broker-server plus the leak-alarm) running the same
+# image with BROKER_MODE=1 and the pod's credential Secrets mounted. Root owned
+# like every other tool, so the running agent cannot rewrite its own stubs.
+COPY broker-server broker-client broker-start leak-alarm /usr/local/bin/
 RUN chmod 755 /usr/local/bin/agent-entrypoint /usr/local/bin/definition-env /usr/local/bin/agent-stop-hold \
       /usr/local/bin/ask /usr/local/bin/wait-for /usr/local/bin/promise-check \
+      /usr/local/bin/broker-server /usr/local/bin/broker-client /usr/local/bin/broker-start /usr/local/bin/leak-alarm \
  && chmod 644 /opt/agent/promise-heartbeat.md \
  && mkdir -p /home/agent /state \
  && chgrp -R 0 /home/agent /state && chmod -R g=u /home/agent /state

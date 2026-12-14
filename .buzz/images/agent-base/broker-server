@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""broker-server: the credential-holding half of the secret-broker sidecar.
+
+Runs in a second container of an agent pod, the one that alone mounts the
+credential Secrets. The session container holds no credential Secret at all,
+so a test, curl or cat there gets permission denied (nothing is mounted) and
+the only way to use a credential is through the wrapper tools served here,
+each with its own arg screening baked in. The same agent image runs in both
+containers: this one starts with BROKER_MODE=1 and this entrypoint instead
+of agent-entrypoint, so the wrappers it serves are the exact ones the agent
+image carries, with the exact screening already reviewed.
+
+It listens on 127.0.0.1 only, which in a pod is reachable from the sibling
+containers and nobody else. Two endpoints:
+
+  POST /exec   {"tool", "argv", "stdin"} -> {"exit", "stdout", "stderr"}
+      Runs one allowlisted wrapper (BROKER_TOOLS, a comma separated list the
+      deployment sets) with the caller's argv and stdin, and returns its exit
+      code and both streams base64 encoded. argv is a list of plain strings
+      (never a shell command line); stdin is at most MAX_STDIN bytes. The
+      wrapper inherits this server's environment (which the deployment
+      controls), never the caller's, so a session cannot retarget a
+      credential by exporting GITHUB_TOKEN_FILE or similar at the client.
+
+  POST /spawn  {"tool"} -> {"port"}
+      Starts one allowlisted long-running stdio tool (BROKER_SPAWN_TOOLS,
+      default "jira-mcp"), the Atlassian MCP server that must stay alive for
+      a whole session, and bridges its stdin/stdout/stderr over a private
+      TCP socket on 127.0.0.1. Frames on that socket are 1 byte channel
+      (0 client->stdin, 1 stdout->client, 2 stderr->client, 3 exit code as
+      4 bytes big endian) followed by a 4 byte big endian length and the
+      payload. A zero length on channel 0 means client stdin EOF; a zero
+      length on channel 1 or an exit frame ends the relay. The session-side
+      stub is broker-client --stdio (see broker-client).
+
+  GET /healthz -> "ok". The deployment's readiness probe.
+
+Nothing here ever echoes a credential: the wrappers do the talking, and their
+output is whatever they choose to print.
+"""
+import base64
+import json
+import os
+import socket
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+BIND_HOST = os.environ.get("BROKER_BIND_HOST", "127.0.0.1")
+BIND_PORT = int(os.environ.get("BROKER_BIND_PORT", "8787"))
+MAX_ARGV = 256
+MAX_ARG = 64 * 1024
+MAX_STDIN = 10 * 1024 * 1024
+EXEC_TIMEOUT = int(os.environ.get("BROKER_EXEC_TIMEOUT", "900"))
+# The allowlist is a deployment decision, not a default: unset means no tool
+# may run, so a forgotten BROKER_TOOLS fails closed.
+TOOLS = [t for t in os.environ.get("BROKER_TOOLS", "").split(",") if t]
+SPAWN_TOOLS = [t for t in os.environ.get("BROKER_SPAWN_TOOLS", "jira-mcp").split(",") if t]
+
+
+def b64(raw: bytes) -> str:
+    return base64.b64encode(raw).decode("ascii")
+
+
+class ExecTimeout(Exception):
+    pass
+
+
+def run_tool(tool, argv, stdin):
+    """Run one allowlisted wrapper with the caller's argv and stdin, capture both streams."""
+    try:
+        proc = subprocess.run(
+            [tool] + argv,
+            input=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=EXEC_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        raise ExecTimeout()
+    except FileNotFoundError:
+        return 127, b"", f"broker-server: {tool} is not installed in this image".encode()
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+class StdioRelay(threading.Thread):
+    """Bridge one spawned tool's stdio over a private TCP socket (see module docstring)."""
+
+    def __init__(self, proc):
+        super().__init__(daemon=True)
+        self.proc = proc
+        self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.server.bind((BIND_HOST, 0))
+        self.server.listen(1)
+        self.port = self.server.getsockname()[1]
+
+    def _send(self, conn, channel, payload):
+        conn.sendall(bytes([channel]) + len(payload).to_bytes(4, "big") + payload)
+
+    def _pump(self, conn, stream, channel):
+        """stream -> conn on one channel; a zero length frame marks its end."""
+        fd = stream.fileno()
+        while True:
+            # os.read returns as soon as any bytes are available, so a partial
+            # MCP response is forwarded immediately instead of buffering.
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            self._send(conn, channel, chunk)
+        self._send(conn, channel, b"")
+
+    def run(self):
+        conn, _ = self.server.accept()
+        self.server.close()
+        try:
+            # Three pumps: the process's two streams out, the socket's
+            # channel 0 into its stdin.
+            threading.Thread(target=self._pump, args=(conn, self.proc.stdout, 1), daemon=True).start()
+            threading.Thread(target=self._pump, args=(conn, self.proc.stderr, 2), daemon=True).start()
+            stdin_open = True
+            while stdin_open:
+                header = self._recv_exact(conn, 5)
+                channel, length = header[0], int.from_bytes(header[1:], "big")
+                payload = self._recv_exact(conn, length) if length else b""
+                if channel == 0:
+                    if length == 0:
+                        self.proc.stdin.close()
+                        stdin_open = False
+                    else:
+                        self.proc.stdin.write(payload)
+                        self.proc.stdin.flush()
+            rc = self.proc.wait()
+            # The exit frame's payload is the 4 byte exit code (channel 3).
+            conn.sendall(bytes([3]) + (4).to_bytes(4, "big") + rc.to_bytes(4, "big"))
+        except OSError:
+            pass
+        finally:
+            conn.close()
+            if self.proc.poll() is None:
+                self.proc.kill()
+
+    @staticmethod
+    def _recv_exact(conn, n):
+        buf = b""
+        while len(buf) < n:
+            chunk = conn.recv(n - len(buf))
+            if not chunk:
+                raise OSError("socket closed mid frame")
+            buf += chunk
+        return buf
+
+
+def spawn_tool(tool):
+    """Start one allowlisted stdio tool and return the relay port."""
+    proc = subprocess.Popen(
+        [tool],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        bufsize=0,  # raw pipes: os.read forwards each chunk as it arrives
+    )
+    relay = StdioRelay(proc)
+    relay.start()
+    return relay.port
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def _reply(self, code, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/healthz":
+            self._reply(200, {"ok": True})
+        else:
+            self._reply(404, {"error": "not found"})
+
+    def do_POST(self):
+        if self.path not in ("/exec", "/spawn"):
+            self._reply(404, {"error": "not found"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length > MAX_STDIN + 65536:
+                self._reply(413, {"error": "body too large"})
+                return
+            req = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, UnicodeDecodeError):
+            self._reply(400, {"error": "bad json"})
+            return
+        if self.path == "/spawn":
+            tool = req.get("tool", "")
+            if tool not in SPAWN_TOOLS or "/" in tool:
+                self._reply(403, {"error": f"tool not allowlisted for spawn: {tool!r}"})
+                return
+            try:
+                port = spawn_tool(tool)
+            except FileNotFoundError:
+                self._reply(500, {"error": f"{tool} is not installed in this image"})
+                return
+            self._reply(200, {"port": port})
+            return
+        # /exec
+        tool = req.get("tool", "")
+        argv = req.get("argv", [])
+        stdin = base64.b64decode(req.get("stdin", ""))
+        if tool not in TOOLS or "/" in tool:
+            self._reply(403, {"error": f"tool not allowlisted: {tool!r}"})
+            return
+        if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
+            self._reply(400, {"error": "argv must be a list of strings"})
+            return
+        if len(argv) > MAX_ARGV or any(len(a) > MAX_ARG for a in argv) or len(stdin) > MAX_STDIN:
+            self._reply(413, {"error": "argv or stdin too large"})
+            return
+        try:
+            rc, out, err = run_tool(tool, argv, stdin)
+            self._reply(200, {"exit": rc, "stdout": b64(out), "stderr": b64(err)})
+        except ExecTimeout:
+            self._reply(200, {"exit": 124, "stdout": "", "stderr": b64(f"broker-server: {tool} timed out after {EXEC_TIMEOUT}s".encode())})
+
+
+def main():
+    ThreadingHTTPServer((BIND_HOST, BIND_PORT), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
