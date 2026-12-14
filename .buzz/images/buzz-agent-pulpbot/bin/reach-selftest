@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # reach-selftest: prove, one table at a time, what PulpBot can and cannot reach.
 # For every system in its image (Jira, GitHub, GitLab, the Pulp API, GlitchTip,
-# Sumo Logic, and the on demand ones: OpenShift, AWS, GABI) it reports three
+# Sumo Logic, CloudWatch Logs, and the on demand ones: OpenShift, AWS RDS PI,
+# GABI) it reports three
 # facts, never a secret value: is the credential mounted, is the host reachable
 # through the pod's egress, and does one harmless read succeed (or the exact
 # error). Read only: every call here is a GET or a read wrapper, so the self test
@@ -201,10 +202,30 @@ for cluster in prod prod-workers stage stage-workers ephemeral; do
   row "OpenShift $cluster via oc" "on demand: no credential held" "$reach" "no read run: needs the requester's token by DM"
 done
 
-# --- AWS (CloudWatch, RDS PI, per person creds by DM) -------------------------
+# --- AWS, CloudWatch Logs (the shared log-consumer credential) ----------------
+# The pulp-agents-cloudwatch-logs Secret mounts the log-consumer-pulp-agents
+# user keys (app-interface !223382); cloudwatch-logs holds them, the same way
+# sumo-search holds the Sumo pair. describe-log-groups is the cheapest real
+# read: one API call, one log group name back, no message bodies.
+cw_cred="no"
+{ [ -s /run/secrets/cloudwatch-logs/aws_access_key_id ] && [ -s /run/secrets/cloudwatch-logs/aws_secret_access_key ]; } && cw_cred=yes
 aws_code="$(http_code https://sts.amazonaws.com/)"
 if [ "$aws_code" = "000" ]; then aws_reach="unreachable"; else aws_reach="reachable (HTTP $aws_code from sts.amazonaws.com)"; fi
-row "AWS, CloudWatch and RDS PI via aws" "on demand: no credential held" "$aws_reach" "no read run: needs the requester's short lived credentials by DM"
+cw_proof=""
+if [ "$cw_cred" = yes ] && command -v cloudwatch-logs >/dev/null; then
+  if out="$(cloudwatch-logs describe-log-groups --log-group-name-prefix crcp01ue1 --max-items 1 2>/dev/null)"; then
+    n="$(printf '%s' "$out" | jq -r '.logGroups | length' 2>/dev/null)"
+    cw_proof="cloudwatch-logs describe-log-groups on crcp01ue1 prefix: $n group(s)"
+  else
+    cw_proof="cloudwatch-logs describe-log-groups failed"
+  fi
+else
+  cw_proof="skipped: no credential"
+fi
+row "AWS, CloudWatch Logs via cloudwatch-logs" "$cw_cred" "$aws_reach" "$cw_proof"
+
+# --- AWS, RDS Performance Insights (per person creds by DM) --------------------
+row "AWS, RDS PI via aws" "on demand: no credential held" "$aws_reach" "no read run: needs the requester's short lived credentials by DM"
 
 # --- GABI (read only SQL, cluster token by DM) --------------------------------
 gabi_code="$(http_code https://gabi-pulp-prod.apps.rosa.pulpp01ue1.ugjo.p3.openshiftapps.com/query)"
