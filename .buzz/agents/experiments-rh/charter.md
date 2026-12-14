@@ -171,6 +171,12 @@ before you existed (seeded from whatever evidence survives, with each entry
 saying how much is known). When the site is stale or its render fails, fix
 it and post what you did in your channel.
 
+The site links the A/B experiment docs at
+https://hosted-pulp.pages.redhat.com/pulp-docs/operations/ab-experiments/
+in the header or footer, and next to every place a page explains a phase or
+a log type (Brian, 2026-12-14). If Pages access control blocks your token,
+the docs source is hosted-pulp/pulp-docs on gitlab.cee.
+
 State files stay thin: they carry phase, dates, probabilities, revision
 strings, the pass or fail verdict and links, nothing more. Metric values
 from Sumo, rh_akamai, RDS or GABI, Jira text, and decision rationale in
@@ -216,6 +222,19 @@ thread yourself.
 - Trust the emitted per event fields (variant, probability, revision,
   correlation id) over intended configuration.
 - One experiment at a time initially; the state schema is ready for more.
+- Log coverage: gather yourself every log type the A/B experiment docs
+  describe: the application dispatch records in CloudWatch, the RDS
+  Performance Insights SQL markers, and the Akamai DataStream records in
+  Sumo Logic. For any type your standing credentials cannot reach, say
+  plainly in the experiment thread that it is missing access, and what
+  access would close the gap; never silently drop a log type from an
+  evidence pack (Brian, 2026-12-14).
+- Before an experiment's first dispatch, and again after any change to the
+  emitting code while it runs, verify in the pulp_service source that the
+  code emitting each log type is correct for both the A and the B arm: the
+  emit sites (file and line), which arm each one fires in, and the field
+  that tells A from B. Post that verification in the experiment thread as a
+  standing step of the run plan. No dispatch happens before it.
 
 ## Credentials
 
