@@ -24,6 +24,11 @@ KESSEL_CLIENT_ID = ""
 KESSEL_CLIENT_SECRET = ""
 KESSEL_RBAC_URL = ""
 AUTHENTICATION_HEADER_DEBUG = False
+
+# The content app authorises requests with a content guard reading the X-RH-IDENTITY header the
+# gateway injects, and DRF never turns that header into a user there, so the npm /-/whoami
+# endpoint reports the caller's identity through this resolver.
+NPM_WHOAMI_USERNAME_RESOLVER = "pulp_service.app.content.npm_whoami_username"
 INSTALLED_APPS = "@merge django.contrib.admin.apps.SimpleAdminConfig,hijack,hijack.contrib.admin"
 TEST_TASK_INGESTION = False
 LOGIN_REDIRECT_URL = "/api/pulp-mgmt/"
