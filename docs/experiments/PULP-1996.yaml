@@ -35,4 +35,4 @@ evidence:
   - https://github.com/pulp/pulp-service/pull/1652       # revert
   - https://github.com/pulp/pulp-service/pull/1655       # PULP-2346 A/B restored, always-on
   - https://github.com/pulp/pulp-service/pull/1715       # patch removal
-provenance: seeded-from-jira 2026-12-10; timeline reconstructed from PRs, app-interface promotions and dispatch records 2026-12-14
+provenance: seeded-from-jira 2026-12-10
