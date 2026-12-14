@@ -4,19 +4,35 @@ status: finished
 phase: 3-stage-evaluation
 ended_at: 2026-10-23        # PULP-1996 resolution date (Obsolete); dispatch stop unknown
 phase_log: {}               # no phases ran under this system
-probability: {stage: null, prod: null}   # probabilities in force unknown from Jira
-probability_log: []
+probability: {stage: null, prod: 0.5}   # always-on, hard-coded CONTENT_QUERY_P_CANDIDATE = 0.5
+probability_log:
+  - {env: prod, at: 2026-11-02, value: 0.5, link: https://github.com/pulp/pulp-service/pull/1655}
 revision: null              # build stamped hash predates this system
 revisions_cleared: {carry: null, enable_prod: null}
 exit_criteria: []           # pre-dates test plan 0004's shape; not recorded in Jira
 verdict: pass
 decision_log:
   - {at: 2026-10-23, transition: closed-obsolete, link: https://redhat.atlassian.net/browse/PULP-1996}
+  - {at: 2026-10-26, transition: relative_path index added, link: https://github.com/pulp/pulp-service/pull/1642}
+  - {at: 2026-10-28, transition: patches 0080/0081 merged, link: https://github.com/pulp/pulp-service/pull/1643}
+  - {at: 2026-10-28, transition: experiment SQL annotated with the repository, link: https://github.com/pulp/pulp-service/pull/1651}
+  - {at: 2026-10-28, transition: promoted to prod, link: https://gitlab.cee.redhat.com/service/app-interface/-/commit/bff5c62d642e83eb4ffbda30cb5be368997a765ba}
+  - {at: 2026-10-29, transition: reverted after errors, link: https://github.com/pulp/pulp-service/pull/1652}
+  - {at: 2026-11-02, transition: PULP-2346 A/B restored and promoted to prod, link: https://github.com/pulp/pulp-service/pull/1655}
+  - {at: 2026-11-12, transition: winner folded upstream, link: https://github.com/pulp/pulpcore/pull/8300}
+  - {at: 2026-12-01, transition: experiment removed, link: https://github.com/pulp/pulp-service/pull/1715}
+  - {at: 2026-12-02, transition: removal promoted to prod, link: https://gitlab.cee.redhat.com/service/app-interface/-/commit/c96a6a20cccfbc3ab0c81dc50240c00cebb5e06d}
 evidence:
   - https://redhat.atlassian.net/browse/PULP-1996
   - https://redhat.atlassian.net/browse/PULP-2346         # dispatch issue
   - https://redhat.atlassian.net/browse/PULP-2827        # prod promotion, still open
   - https://redhat.atlassian.net/browse/PULP-2738        # cleanup
   - https://github.com/pulp/pulpcore/pull/8300           # winner folded upstream
+  - https://github.com/pulp/pulpcore/pull/8167          # interval content query upstream draft, never merged
+  - https://github.com/pulp/pulp-service/pull/1642       # relative_path index
+  - https://github.com/pulp/pulp-service/pull/1643       # patches 0080/0081, both experiments
+  - https://github.com/pulp/pulp-service/pull/1651       # SQL annotated with the repository
+  - https://github.com/pulp/pulp-service/pull/1652       # revert
+  - https://github.com/pulp/pulp-service/pull/1655       # PULP-2346 A/B restored, always-on
   - https://github.com/pulp/pulp-service/pull/1715       # patch removal
-provenance: seeded-from-jira 2026-12-10
+provenance: seeded-from-jira 2026-12-10; timeline reconstructed from PRs, app-interface promotions and dispatch records 2026-12-14
