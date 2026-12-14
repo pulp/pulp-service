@@ -42,7 +42,6 @@ import yaml
 
 REPO = os.environ.get("AGENTS_REPO", "pulp/pulp-service")
 GITHUB_API = "https://api.github.com"
-TOKEN_FILE = os.environ.get("GITHUB_TOKEN_FILE", "/run/secrets/github/token")
 STATE = os.environ.get("GATE_STATE", os.path.join(os.environ.get("AGENT_WORKDIR") or "/state/work", ".gate", "state.json"))
 WATCHER = os.environ.get("PROMISE_WATCHER_KEY", "").lower()
 STALL_H = int(os.environ.get("GATE_STALL_H", "4"))
@@ -79,13 +78,16 @@ def at(ev):
 # ---------- what the tick reads ----------
 
 def gh_file(path):
+    """The file contents through github-api, so the token never crosses this process (the
+    secret-broker split: the session container has no token file; github-api forwards to
+    the sidecar that alone holds it). A failed call falls back to the anonymous read, the
+    same lower-rate-limit path a missing token always allowed."""
+    p = subprocess.run(["github-api", "GET", f"/repos/{REPO}/contents/{path}?ref=main"],
+                       capture_output=True, timeout=30)
+    if p.returncode == 0:
+        return p.stdout.decode()
     req = urllib.request.Request(f"{GITHUB_API}/repos/{REPO}/contents/{path}?ref=main",
                                  headers={"Accept": "application/vnd.github.raw", "User-Agent": "cos-tick"})
-    try:
-        with open(TOKEN_FILE) as f:
-            req.add_header("Authorization", "Bearer " + f.read().strip())
-    except OSError:
-        pass  # a public repo reads without it, at a lower rate limit
     with urllib.request.urlopen(req, timeout=20) as r:
         return r.read().decode()
 

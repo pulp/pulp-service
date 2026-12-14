@@ -26,6 +26,13 @@
 # us-east-1, the account all Pulp log groups live in, per the team's CloudWatch
 # notes). stdout is whatever aws prints; the credential is exported only inside
 # this process, never echoed.
+# The secret-broker split (leak-proofing, 2026-12-14): the session container
+# mounts no credential Secret, so without BROKER_MODE this forwards the whole
+# call to the sidecar that alone holds it (broker-client replays exit code and
+# both streams; the CLI surface is unchanged). BROKER_MODE marks the sidecar
+# itself, where the code below runs with the Secret in place.
+if [ -z "${BROKER_MODE:-}" ]; then exec broker-client cloudwatch-logs "$@"; fi
+
 set -uo pipefail
 
 SEC="/run/secrets/cloudwatch-logs"

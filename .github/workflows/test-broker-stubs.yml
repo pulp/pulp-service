@@ -1,0 +1,20 @@
+name: Test broker stubs
+on:
+  pull_request:
+    paths:
+      - '.buzz/images/buzz-agent-cos-rh/bin/**'
+      - '.buzz/images/buzz-agent-auditor-rh/bin/**'
+      - '.buzz/images/buzz-agent-pulpbot/bin/**'
+      - '.buzz/images/buzz-agent-experiments-rh/bin/**'
+      - '.buzz/images/agent-base/tests/test_broker_stubs.py'
+      - '.github/workflows/test-broker-stubs.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Test
+        run: python3 .buzz/images/agent-base/tests/test_broker_stubs.py

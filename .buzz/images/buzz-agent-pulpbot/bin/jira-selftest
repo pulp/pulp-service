@@ -19,6 +19,15 @@ import select
 import subprocess
 import sys
 
+# The secret-broker split (leak-proofing, 2026-12-14): the session container
+# mounts no credential Secret, so without BROKER_MODE this forwards the whole
+# call to the sidecar that alone holds it (broker-client replays exit code and
+# both streams). BROKER_MODE marks the sidecar itself, where the code below
+# runs with the Secret in place.
+if not os.environ.get("BROKER_MODE"):
+    os.execvp("broker-client", ["broker-client", "jira-selftest", *sys.argv[1:]])
+
+
 TIMEOUT = 60  # whole exchange budget, seconds; a hung server must not wedge boot
 # Bounded on purpose: Jira Cloud now rejects an unrestricted query ("Unbounded JQL
 # queries are not allowed here"). A 30 day created window assumes no project and
