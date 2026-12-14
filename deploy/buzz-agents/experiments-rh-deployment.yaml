@@ -58,9 +58,9 @@ spec:
       terminationGracePeriodSeconds: 300
       containers:
       - name: agent
-        # buzz-agent-experiments-rh-v0.1.0 (run 48863601649, built 2026-12-11
-        # by Brian's Claude), pinned by registry digest like the other agents.
-        image: ghcr.io/pulp/buzz-agent-experiments-rh@sha256:edb676c5477436b540d77e577a86278a6ea4a95240e53c5b5469b5ce9a685af0
+        # buzz-agent-experiments-rh-v0.1.1 (run 49236357460, built from
+        # d6dfa0b8), pinned by registry digest like the other agents.
+        image: ghcr.io/pulp/buzz-agent-experiments-rh@sha256:fc80a6e23d029a49bfec99c7809fac1dcc500c4c8d8c23c8d90533c4c6ad20e0
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
@@ -71,7 +71,7 @@ spec:
         - name: AGENT_SLUG
           value: experiments-rh
         - name: AGENT_REVISION
-          value: v0.1.0
+          value: v0.1.1
         - name: AGENT_DEFINITION_REPO
           value: https://github.com/pulp/pulp-service.git
         - name: AGENT_DEFINITION_REF
