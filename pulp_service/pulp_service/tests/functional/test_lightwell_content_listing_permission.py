@@ -79,12 +79,24 @@ def configure_lightwell_domain(
     """
     owner_header = _identity_header(DOMAIN_OWNER_ORG_ID, "lightwell-content-listing-test-owner")
 
-    with anonymous_user:
-        # Under RBAC non-admins create domains via the self-service endpoint, not DomainsApi.
-        domain = _post_create_domain(bindings_cfg, LIGHTWELL_DOMAIN_NAME, identity_header=owner_header)
+    # pytest only runs the post-yield teardown once setup reaches the yield. If any
+    # setup step past the domain create fails, clean the domain up here instead: the
+    # name is the literal "lightwell" and the next module in this serial shard
+    # recreates it, so a leaked domain would break that module's setup too.
+    domain = None
+    try:
+        with anonymous_user:
+            # Under RBAC non-admins create domains via the self-service endpoint, not DomainsApi.
+            domain = _post_create_domain(bindings_cfg, LIGHTWELL_DOMAIN_NAME, identity_header=owner_header)
 
-        file_bindings.RepositoriesFileApi.api_client.default_headers["x-rh-identity"] = owner_header
-        file_bindings.RepositoriesFileApi.create({"name": str(uuid4())}, pulp_domain=LIGHTWELL_DOMAIN_NAME)
+            file_bindings.RepositoriesFileApi.api_client.default_headers["x-rh-identity"] = owner_header
+            file_bindings.RepositoriesFileApi.create({"name": str(uuid4())}, pulp_domain=LIGHTWELL_DOMAIN_NAME)
+    except Exception:
+        pulpcore_bindings.DomainsApi.api_client.default_headers.pop("x-rh-identity", None)
+        file_bindings.RepositoriesFileApi.api_client.default_headers.pop("x-rh-identity", None)
+        if domain is not None:
+            _teardown_service_domains([(domain.pulp_href, domain.name)], pulpcore_bindings, bindings_cfg, monitor_task)
+        raise
 
     content_url = urljoin(bindings_cfg.host, f"/api/pulp/{LIGHTWELL_DOMAIN_NAME}/api/v3/content/file/files/")
     repos_url = urljoin(bindings_cfg.host, f"/api/pulp/{LIGHTWELL_DOMAIN_NAME}/api/v3/repositories/file/file/")

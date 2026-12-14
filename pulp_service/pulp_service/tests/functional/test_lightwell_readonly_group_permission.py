@@ -114,71 +114,91 @@ def configure_lightwell_domain(
     """
     owner_header = _identity_header(DOMAIN_OWNER_ORG_ID, "lightwell-readonly-test-owner")
 
-    with anonymous_user:
-        # Under RBAC non-admins create domains via the self-service endpoint, not DomainsApi.
-        domain = _post_create_domain(bindings_cfg, LIGHTWELL_DOMAIN_NAME, identity_header=owner_header)
+    def _drop_owner_headers():
+        """Drop the owner identity headers setup leaves on the shared clients."""
+        for api in (
+            pulpcore_bindings.DomainsApi,
+            file_bindings.RepositoriesFileApi,
+            python_bindings.RepositoriesPythonApi,
+            python_bindings.DistributionsPypiApi,
+            service_content_guards_api_client,
+        ):
+            api.api_client.default_headers.pop("x-rh-identity", None)
 
-        file_bindings.RepositoriesFileApi.api_client.default_headers["x-rh-identity"] = owner_header
-        file_bindings.RepositoriesFileApi.create({"name": str(uuid4())}, pulp_domain=LIGHTWELL_DOMAIN_NAME)
+    # pytest only runs the post-yield teardown once setup reaches the yield. If any
+    # setup step past the domain create fails, clean the domain up here instead: the
+    # name is the literal "lightwell" and the next module in this serial shard
+    # recreates it, so a leaked domain would break that module's setup too.
+    domain = None
+    try:
+        with anonymous_user:
+            # Under RBAC non-admins create domains via the self-service endpoint, not DomainsApi.
+            domain = _post_create_domain(bindings_cfg, LIGHTWELL_DOMAIN_NAME, identity_header=owner_header)
 
-        python_bindings.RepositoriesPythonApi.api_client.default_headers["x-rh-identity"] = owner_header
-        repo = python_bindings.RepositoriesPythonApi.create({"name": str(uuid4())}, pulp_domain=LIGHTWELL_DOMAIN_NAME)
+            file_bindings.RepositoriesFileApi.api_client.default_headers["x-rh-identity"] = owner_header
+            file_bindings.RepositoriesFileApi.create({"name": str(uuid4())}, pulp_domain=LIGHTWELL_DOMAIN_NAME)
 
-        from pulpcore.client.pulp_service import ServiceFeatureContentGuard
+            python_bindings.RepositoriesPythonApi.api_client.default_headers["x-rh-identity"] = owner_header
+            repo = python_bindings.RepositoriesPythonApi.create(
+                {"name": str(uuid4())}, pulp_domain=LIGHTWELL_DOMAIN_NAME
+            )
 
-        service_content_guards_api_client.api_client.default_headers["x-rh-identity"] = owner_header
-        guard = service_content_guards_api_client.create(
-            service_feature_content_guard=ServiceFeatureContentGuard(
-                name=f"lightwell-guard-{uuid4()}",
-                header_name="x-rh-identity",
-                features=["lightwell-network"],
-                jq_filter=".identity.org_id",
-            ),
-            pulp_domain=LIGHTWELL_DOMAIN_NAME,
+            from pulpcore.client.pulp_service import ServiceFeatureContentGuard
+
+            service_content_guards_api_client.api_client.default_headers["x-rh-identity"] = owner_header
+            guard = service_content_guards_api_client.create(
+                service_feature_content_guard=ServiceFeatureContentGuard(
+                    name=f"lightwell-guard-{uuid4()}",
+                    header_name="x-rh-identity",
+                    features=["lightwell-network"],
+                    jq_filter=".identity.org_id",
+                ),
+                pulp_domain=LIGHTWELL_DOMAIN_NAME,
+            )
+
+            python_bindings.DistributionsPypiApi.api_client.default_headers["x-rh-identity"] = owner_header
+            pypi_base_path = str(uuid4())
+            distro_response = python_bindings.DistributionsPypiApi.create(
+                {
+                    "name": str(uuid4()),
+                    "base_path": pypi_base_path,
+                    "repository": repo.pulp_href,
+                    "content_guard": guard.pulp_href,
+                },
+                pulp_domain=LIGHTWELL_DOMAIN_NAME,
+            )
+
+        # monitor_task reads via pulpcore_bindings.TasksApi; do this AFTER the
+        # anonymous_user block restores basic auth, or the task poll 401s.
+        monitor_task(distro_response.task)
+
+        # Assign the read-only group the same two roles migration 0019 grants it on the lightwell
+        # domain: object-level core.domain_viewer (so the domain shows up in listings) and
+        # domain-scoped service.domain_viewer (so members can read content inside the domain).
+        # Done as admin, so drop the owner identity header the anonymous-block creates above
+        # left on the shared pulpcore client. The unused key of each pair must be an explicit
+        # None (the API rejects it being omitted), matching pulpcore's own gen_user role helpers.
+        pulpcore_bindings.DomainsApi.api_client.default_headers.pop("x-rh-identity", None)
+        pulpcore_bindings.GroupsRolesApi.create(
+            lightwell_readonly_group.pulp_href,
+            group_role={"role": "core.domain_viewer", "domain": None, "content_object": domain.pulp_href},
         )
-
-        python_bindings.DistributionsPypiApi.api_client.default_headers["x-rh-identity"] = owner_header
-        pypi_base_path = str(uuid4())
-        distro_response = python_bindings.DistributionsPypiApi.create(
-            {
-                "name": str(uuid4()),
-                "base_path": pypi_base_path,
-                "repository": repo.pulp_href,
-                "content_guard": guard.pulp_href,
-            },
-            pulp_domain=LIGHTWELL_DOMAIN_NAME,
+        pulpcore_bindings.GroupsRolesApi.create(
+            lightwell_readonly_group.pulp_href,
+            group_role={"role": "service.domain_viewer", "domain": domain.pulp_href, "content_object": None},
         )
-
-    # monitor_task reads via pulpcore_bindings.TasksApi; do this AFTER the
-    # anonymous_user block restores basic auth, or the task poll 401s.
-    monitor_task(distro_response.task)
-
-    # Assign the read-only group the same two roles migration 0019 grants it on the lightwell
-    # domain: object-level core.domain_viewer (so the domain shows up in listings) and
-    # domain-scoped service.domain_viewer (so members can read content inside the domain).
-    # Done as admin, so drop the owner identity header the anonymous-block creates above
-    # left on the shared pulpcore client. The unused key of each pair must be an explicit
-    # None (the API rejects it being omitted), matching pulpcore's own gen_user role helpers.
-    pulpcore_bindings.DomainsApi.api_client.default_headers.pop("x-rh-identity", None)
-    pulpcore_bindings.GroupsRolesApi.create(
-        lightwell_readonly_group.pulp_href,
-        group_role={"role": "core.domain_viewer", "domain": None, "content_object": domain.pulp_href},
-    )
-    pulpcore_bindings.GroupsRolesApi.create(
-        lightwell_readonly_group.pulp_href,
-        group_role={"role": "service.domain_viewer", "domain": domain.pulp_href, "content_object": None},
-    )
+    except Exception:
+        _drop_owner_headers()
+        if domain is not None:
+            _teardown_service_domains([(domain.pulp_href, domain.name)], pulpcore_bindings, bindings_cfg, monitor_task)
+        raise
 
     repos_url = urljoin(bindings_cfg.host, f"/api/pulp/{LIGHTWELL_DOMAIN_NAME}/api/v3/repositories/file/file/")
     pypi_url = urljoin(bindings_cfg.host, f"/api/pypi/{LIGHTWELL_DOMAIN_NAME}/{pypi_base_path}/simple/")
 
     yield repos_url, pypi_url, owner_header
 
-    pulpcore_bindings.DomainsApi.api_client.default_headers.pop("x-rh-identity", None)
-    file_bindings.RepositoriesFileApi.api_client.default_headers.pop("x-rh-identity", None)
-    python_bindings.RepositoriesPythonApi.api_client.default_headers.pop("x-rh-identity", None)
-    python_bindings.DistributionsPypiApi.api_client.default_headers.pop("x-rh-identity", None)
-    service_content_guards_api_client.api_client.default_headers.pop("x-rh-identity", None)
+    _drop_owner_headers()
 
     _teardown_service_domains([(domain.pulp_href, domain.name)], pulpcore_bindings, bindings_cfg, monitor_task)
 

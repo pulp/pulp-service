@@ -1308,10 +1308,9 @@ spec:
                 done
               fi
 
-              # Free the node slot right away; the namespace teardown would
-              # reap it eventually anyway.
-              oc_wrapper delete job "pytest-$SUITE" --ignore-not-found >/dev/null 2>&1 || true
-
+              # Failure diagnostics need the suite pod and its events: deleting
+              # the Job garbage-collects the pod, so collect them BEFORE freeing
+              # the node slot below.
               if [ "$JOB_STATE" != "complete" ]; then
                 echo "pytest suite $SUITE ended with state: $JOB_STATE"
 
@@ -1333,6 +1332,14 @@ spec:
                 curl https://env-${NS}.apps.crc-eph.r9lp.p1.openshiftapps.com/api/pulp-content/default/
                 echo "ROUTES"
                 oc_wrapper get route
+              fi
+
+              # Free the node slot; the namespace teardown would reap it
+              # eventually anyway. Runs after the block above so a failed
+              # suite's pod is still around to describe.
+              oc_wrapper delete job "pytest-$SUITE" --ignore-not-found >/dev/null 2>&1 || true
+
+              if [ "$JOB_STATE" != "complete" ]; then
                 exit 1
               fi
 
