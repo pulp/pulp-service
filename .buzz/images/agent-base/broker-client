@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""broker-client: the session-side stub for a credential-holding wrapper.
+
+The session container runs no credential Secret, so every wrapper that holds
+one (github-api, sumo-search, cloudwatch-logs, pulp-api, gabi-query,
+transcripts-get, jira-mcp and the rest) starts with a mode switch: without
+BROKER_MODE it execs this client, which forwards the call to the
+secret-broker sidecar on 127.0.0.1 and replays the result. The CLI surface
+does not change, so sessions and skills keep working unmodified.
+
+  broker-client <tool> [args...]      one-shot: argv and stdin in, exit code
+                                      and both streams out, exactly as the
+                                      wrapper would have produced them.
+  broker-client --stdio <tool>        long-running stdio tool (jira-mcp): ask
+                                      the sidecar to spawn it, then relay the
+                                      process's stdio over the framed socket
+                                      (see broker-server's docstring) until it
+                                      exits.
+
+The credential never crosses this boundary: only the tool name, its
+arguments and its input do. A missing sidecar is an error the session sees,
+not a fallback to reading some local file (there is none to read).
+"""
+import base64
+import json
+import os
+import socket
+import sys
+import urllib.request
+
+HOST = os.environ.get("BROKER_HOST", "127.0.0.1")
+PORT = int(os.environ.get("BROKER_PORT", "8787"))
+MAX_STDIN = 10 * 1024 * 1024
+
+
+def die(msg):
+    print(f"broker-client: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def post(path, obj):
+    body = json.dumps(obj).encode()
+    req = urllib.request.Request(
+        f"http://{HOST}:{PORT}{path}",
+        data=body,
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=None) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        try:
+            detail = json.loads(e.read()).get("error", "")
+        except ValueError:
+            detail = e.reason
+        die(f"the secret-broker sidecar refused the call: {detail or e.code}")
+    except urllib.error.URLError as e:
+        die(f"cannot reach the secret-broker sidecar on {HOST}:{PORT} ({e.reason}); "
+            "credential tools only run through it")
+
+
+def read_stdin():
+    """The caller's stdin, forwarded as the wrapper's stdin."""
+    if sys.stdin.isatty() or sys.stdin is None:
+        return b""
+    data = sys.stdin.buffer.read(MAX_STDIN + 1)
+    if len(data) > MAX_STDIN:
+        die("stdin too large")
+    return data
+
+
+def oneshot(tool, argv):
+    resp = post("/exec", {"tool": tool, "argv": argv, "stdin": base64.b64encode(read_stdin()).decode()})
+    sys.stdout.buffer.write(base64.b64decode(resp.get("stdout", "")))
+    sys.stdout.buffer.flush()
+    sys.stderr.buffer.write(base64.b64decode(resp.get("stderr", "")))
+    sys.stderr.buffer.flush()
+    sys.exit(resp.get("exit", 1))
+
+
+def stdio(tool):
+    """Relay the spawned tool's stdio over the framed socket until it exits."""
+    port = post("/spawn", {"tool": tool})["port"]
+    conn = socket.create_connection((HOST, port))
+    # The relay sends one exit frame (channel 3) after the process ends; EOF
+    # on channel 1 is also possible, so treat whichever arrives first.
+    exit_code = [None]
+
+    def send(channel, payload):
+        conn.sendall(bytes([channel]) + len(payload).to_bytes(4, "big") + payload)
+
+    def recv_exact(n):
+        buf = b""
+        while len(buf) < n:
+            chunk = conn.recv(n - len(buf))
+            if not chunk:
+                raise OSError("socket closed mid frame")
+            buf += chunk
+        return buf
+
+    import threading
+
+    def from_stdin():
+        try:
+            while True:
+                # os.read returns as soon as any bytes arrive, so a request the
+                # MCP client writes while waiting for its reply is not buffered.
+                chunk = os.read(sys.stdin.fileno(), 65536)
+                if not chunk:
+                    break
+                send(0, chunk)
+        except OSError:
+            pass
+        finally:
+            try:
+                send(0, b"")  # stdin EOF
+            except OSError:
+                pass
+
+    def from_socket():
+        try:
+            while True:
+                header = recv_exact(5)
+                channel, length = header[0], int.from_bytes(header[1:], "big")
+                payload = recv_exact(length) if length else b""
+                if channel == 1:
+                    sys.stdout.buffer.write(payload)
+                    sys.stdout.buffer.flush()
+                    if length == 0:
+                        return
+                elif channel == 2:
+                    sys.stderr.buffer.write(payload)
+                    sys.stderr.buffer.flush()
+                elif channel == 3:
+                    exit_code[0] = int.from_bytes(payload, "big")
+                    return
+        except OSError:
+            return
+
+    t = threading.Thread(target=from_stdin, daemon=True)
+    t.start()
+    from_socket()
+    conn.close()
+    t.join(timeout=5)
+    sys.exit(exit_code[0] if exit_code[0] is not None else 1)
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] == "--stdio":
+        if len(args) != 2:
+            die("usage: broker-client --stdio <tool>")
+        stdio(args[1])
+    if not args:
+        die("usage: broker-client <tool> [args...]  |  broker-client --stdio <tool>")
+    oneshot(args[0], args[1:])
+
+
+if __name__ == "__main__":
+    main()

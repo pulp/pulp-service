@@ -1,0 +1,16 @@
+name: Test buzz-agent-base
+on:
+  pull_request:
+    paths:
+      - '.buzz/images/agent-base/**'
+      - '.github/workflows/test-buzz-agent-base.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Test
+        run: python3 -m unittest discover -s .buzz/images/agent-base/tests
