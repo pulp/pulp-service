@@ -60,7 +60,7 @@ roles:
   dkliban: {{pubkey: {PK['dkliban']}, github: [dkliban]}}
   ddebrito: {{pubkey: {PK['ddebrito']}, github: [decko]}}
   brians-claude: {{pubkey: {PK['brians-claude']}, reports_to: [brian, dkliban, ddebrito]}}
-  cos-rh: {{pubkey: {PK['cos-rh']}, github: [hosted-pulp-bot], reports_to: brians-claude}}
+  cos-rh: {{pubkey: {PK['cos-rh']}, github: [hosted-pulp-bot], reports_to: brian}}
   pulpbot: {{reports_to: cos-rh}}
 """), m.yaml.safe_load(repo_file(".buzz/config/merge-bot/roster.yaml"))["login_roles"])
 TYPES = m.load_types(repo_file(".buzz/config/merge-bot/change-types.yaml"))
@@ -124,8 +124,8 @@ class Reviews(unittest.TestCase):
 
 
 class LoginRoles(unittest.TestCase):
-    def test_the_shared_login_is_pulpbot_and_bmbouter_is_brians_claude(self):
-        self.assertEqual(ORG["logins"]["hosted-pulp-bot"], "pulpbot")
+    def test_the_shared_login_is_cos_rh_and_bmbouter_is_brians_claude(self):
+        self.assertEqual(ORG["logins"]["hosted-pulp-bot"], "cos-rh")
         self.assertEqual(ORG["logins"]["bmbouter"], "brians-claude")
 
 
@@ -134,14 +134,16 @@ class Decide(unittest.TestCase):
         charter = files(".buzz/agents/pulpbot/charter.md")
         self.assertFalse(merges(pr(), charter))
         self.assertFalse(merges(pr(), charter, "cos-rh"))  # cos-rh's own line cannot approve its shared login
-        self.assertTrue(merges(pr(), charter, "brians-claude"))
+        self.assertFalse(merges(pr(), charter, "brians-claude"))  # signer of record, in no approver list (541a7c50)
         self.assertTrue(merges(pr(), charter, "dkliban"))
 
-    def test_brians_claudes_definition_edits_merge_alone_but_never_on_its_own_line(self):
-        self.assertTrue(merges(pr(author="bmbouter"), files(".buzz/agents/pulpbot/charter.md")))
+    def test_brians_claudes_edits_need_a_person_line_even_for_definitions(self):
+        charter = files(".buzz/agents/pulpbot/charter.md")
+        self.assertFalse(merges(pr(author="bmbouter"), charter))  # brians-claude left author_alone (541a7c50)
+        self.assertTrue(merges(pr(author="bmbouter"), charter, "brian"))
         trust = files(".buzz/agents/pulpbot/agent.yaml")
         self.assertFalse(merges(pr(author="bmbouter"), trust, "brians-claude"))
-        self.assertFalse(merges(pr(author="bmbouter"), trust, "cos-rh"))  # below the author
+        self.assertFalse(merges(pr(author="bmbouter"), trust, "cos-rh"))  # not an approver
         for person in ("brian", "dkliban", "ddebrito"):
             self.assertTrue(merges(pr(author="bmbouter"), trust, person), person)
 
@@ -150,7 +152,7 @@ class Decide(unittest.TestCase):
         self.assertFalse(d["merge"])
         self.assertIn("needs a review line", d["why"][0])
 
-    def test_only_brians_claude_authors_enforcement_and_only_people_approve_it(self):
+    def test_only_cos_rh_authors_enforcement_and_only_people_approve_it(self):
         for path in (".buzz/config/org-chart.yaml", ".buzz/config/merge-bot/change-types.yaml",
                      ".buzz/images/merge-bot-rh/merge_bot_rh.py", ".github/workflows/build-buzz-merge-bot-rh.yml",
                      ".github/workflows/test-buzz-merge-bot-rh.yml",
@@ -158,13 +160,13 @@ class Decide(unittest.TestCase):
                      ".buzz/images/buzz-agent-auditor-rh/Containerfile", "deploy/buzz-agents/auditor-rh-deployment.yaml"):
             self.assertEqual(m.type_of(path, TYPES)["name"], "enforcement", path)
         fs = files(".buzz/config/org-chart.yaml")
-        self.assertFalse(merges(pr(), fs, "brian", "dkliban"))  # shared login may not author it
-        self.assertFalse(merges(pr(author="decko"), fs, "brian"))  # nor a person's own login
+        self.assertTrue(merges(pr(), fs, "brian"))  # the shared login counts as cos-rh, which authors enforcement
+        self.assertFalse(merges(pr(author="decko"), fs, "brian"))  # a person's own login does not author it
         self.assertFalse(merges(pr(author="someone"), fs, "brian"))
         self.assertFalse(merges(pr(author="bmbouter"), fs, "brians-claude"))
-        self.assertTrue(merges(pr(author="bmbouter"), fs, "ddebrito"))
-        d = decide(pr(), fs, [review("brian")])
-        self.assertIn("only brians-claude may author", d["why"][0])
+        self.assertFalse(merges(pr(author="bmbouter"), fs, "ddebrito"))  # brians-claude no longer authors it
+        d = decide(pr(author="bmbouter"), fs, [review("brian")])
+        self.assertIn("only cos-rh may author", d["why"][0])
 
     def test_every_type_must_be_satisfied(self):
         fs = files(".buzz/agents/pulpbot/charter.md", ".buzz/images/buzz-agent-pulpbot/Containerfile")
@@ -501,11 +503,11 @@ class RepoConfig(unittest.TestCase):
         roster = m.yaml.safe_load(repo_file(".buzz/config/merge-bot/roster.yaml"))
         self.assertTrue(roster.get("review_channels"))
         self.assertIn(CH, roster["review_channels"])
-        self.assertEqual(roster["login_roles"], {"bmbouter": "brians-claude", "hosted-pulp-bot": "pulpbot"})
+        self.assertEqual(roster["login_roles"], {"bmbouter": "brians-claude"})
 
     def test_the_real_org_chart_loads(self):
         org = m.load_org(repo_file(".buzz/config/org-chart.yaml"))
-        self.assertEqual(m.above(org, "cos-rh"), {"brians-claude", "brian", "dkliban", "ddebrito"})
+        self.assertEqual(m.above(org, "cos-rh"), {"brian"})
 
 
 if __name__ == "__main__":
