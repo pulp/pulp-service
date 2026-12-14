@@ -16,7 +16,7 @@ decision_log:
   - {at: 2026-10-26, transition: relative_path index added, link: https://github.com/pulp/pulp-service/pull/1642}
   - {at: 2026-10-28, transition: patches 0080/0081 merged, link: https://github.com/pulp/pulp-service/pull/1643}
   - {at: 2026-10-28, transition: experiment SQL annotated with the repository, link: https://github.com/pulp/pulp-service/pull/1651}
-  - {at: 2026-10-28, transition: promoted to prod, link: https://gitlab.cee.redhat.com/service/app-interface/-/commit/bff5c62d642e83eb4ffbda30cb5be368997a765ba}
+  - {at: 2026-10-28, transition: promoted to prod, link: https://gitlab.cee.redhat.com/service/app-interface/-/commit/bff5c62d642e83eb4ffbda30cb5be36899a765ba}
   - {at: 2026-10-29, transition: reverted after errors, link: https://github.com/pulp/pulp-service/pull/1652}
   - {at: 2026-11-02, transition: PULP-2346 A/B restored and promoted to prod, link: https://github.com/pulp/pulp-service/pull/1655}
   - {at: 2026-11-12, transition: winner folded upstream, link: https://github.com/pulp/pulpcore/pull/8300}
