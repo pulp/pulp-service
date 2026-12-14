@@ -1,14 +1,16 @@
 # merge-bot-rh's roster. Roles, their Buzz keys and their GitHub logins come from the org chart, so there is one list.
 org_chart: .buzz/config/org-chart.yaml
 # GitHub logins whose pull requests count as a different role than the org chart gives them.
-# - bmbouter: Brian's Claude pushes as bmbouter and Brian merges by hand rather than through review lines, so
-#   bmbouter's pull requests are Brian's Claude's: a line from Brian, Dennis or Decko approves them, and Brian's
-#   Claude's own line never does.
-# - hosted-pulp-bot: cos-rh and PulpBot share this login, so its pull requests take the lowest role behind it,
-#   PulpBot's. Nothing from that login merges alone, and cos-rh's own line cannot approve it.
+# - bmbouter: Brian's Claude pushes as bmbouter, and the org chart lists bmbouter under brian, so this override keeps
+#   its pull requests from counting as Brian's. They count as brians-claude, the signer-of-record role, which is in
+#   no approver list and no author_alone list (Brian's decision, 2026-12-14, staff 541a7c50), so they always need a
+#   review line from Brian, Dennis or Decko, and Brian's Claude's own line never approves anything.
+# - hosted-pulp-bot: cos-rh, PulpBot and experiments-rh share this login; it counts as cos-rh (the org chart's
+#   mapping, no override). cos-rh merges its own .buzz/ pull requests by hand, and on every type the bot does cover,
+#   cos-rh's role is in no author_alone list, so nothing from this login merges alone and cos-rh's own line cannot
+#   approve it.
 login_roles:
   bmbouter: brians-claude
-  hosted-pulp-bot: pulpbot
 # A review line counts only when it is posted in one of these channels (RH #staff) and verifies.
 review_channels:
 - ab32a1ee-7b21-4187-a556-de579d1c6a7a
