@@ -129,6 +129,12 @@ spec:
         - name: gitea-token
           mountPath: /run/secrets/gitea
           readOnly: true
+        # The shared Pulp agents CloudWatch credential (log-consumer-pulp-agents,
+        # app-interface !223382 / PULP-3049). Optional so the pod still starts if
+        # the Secret is absent; cloudwatch-logs reports it missing until it lands.
+        - name: cloudwatch-logs
+          mountPath: /run/secrets/cloudwatch-logs
+          readOnly: true
       - name: transcripts
         image: ghcr.io/pulp/buzz-transcripts@sha256:68fceb2869c6804ff3899846134e507de47a7fdd9ad90e3382e3b38d4acd320e  # v0.1.4 (8dc80571), registry digest
         imagePullPolicy: IfNotPresent
@@ -210,3 +216,8 @@ spec:
           items:
           - key: token
             path: token
+      - name: cloudwatch-logs
+        secret:
+          secretName: pulp-agents-cloudwatch-logs
+          optional: true
+          defaultMode: 0440

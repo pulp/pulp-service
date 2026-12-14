@@ -19,8 +19,10 @@
 # describe-log-streams, filter-log-events, get-log-events, get-log-record,
 # get-query-results, start-query); anything else, notably writes like
 # create/delete/put, is refused, so the tool can never touch log data or
-# destinations. The Secret's files: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
-# (required), AWS_SESSION_TOKEN (optional), AWS_REGION (optional, default
+# destinations. The Secret's files, with the names the aws-iam-service-account
+# provisioner writes (lowercase, per the app-interface
+# iam-service-account-users docs): aws_access_key_id and aws_secret_access_key
+# (required), aws_session_token (optional), aws_region (optional, default
 # us-east-1, the account all Pulp log groups live in, per the team's CloudWatch
 # notes). stdout is whatever aws prints; the credential is exported only inside
 # this process, never echoed.
@@ -48,20 +50,20 @@ esac
 # The two halves of the key pair must exist; the rest are optional. A missing
 # mount is the expected state until the log-consumer app-interface role lands,
 # so say that plainly instead of letting aws fail on empty credentials.
-[ -s "$SEC/AWS_ACCESS_KEY_ID" ] && [ -s "$SEC/AWS_SECRET_ACCESS_KEY" ] || {
+[ -s "$SEC/aws_access_key_id" ] && [ -s "$SEC/aws_secret_access_key" ] || {
   echo "cloudwatch-logs: the key pair is not mounted in the pulp-agents-cloudwatch-logs Secret; the log-consumer role has not landed yet" >&2
   exit 3
 }
 region="us-east-1"
-[ -s "$SEC/AWS_REGION" ] && region=$(tr -d '\r\n' < "$SEC/AWS_REGION")
+[ -s "$SEC/aws_region" ] && region=$(tr -d '\r\n' < "$SEC/aws_region")
 
 # aws reads its credentials from the environment, so expand them inside a
 # subshell whose environment never reaches the session: the exported names exist
 # only for this exec, and nothing here echoes a value.
 (
-  export AWS_ACCESS_KEY_ID="$(read_secret AWS_ACCESS_KEY_ID)"
-  export AWS_SECRET_ACCESS_KEY="$(read_secret AWS_SECRET_ACCESS_KEY)"
-  [ -s "$SEC/AWS_SESSION_TOKEN" ] && export AWS_SESSION_TOKEN="$(tr -d '\r\n' < "$SEC/AWS_SESSION_TOKEN")"
+  export AWS_ACCESS_KEY_ID="$(read_secret aws_access_key_id)"
+  export AWS_SECRET_ACCESS_KEY="$(read_secret aws_secret_access_key)"
+  [ -s "$SEC/aws_session_token" ] && export AWS_SESSION_TOKEN="$(tr -d '\r\n' < "$SEC/aws_session_token")"
   export AWS_REGION="$region"
   exec aws logs "$@"
 )
