@@ -6,6 +6,14 @@
 # wrapper stubs call (see broker-server). One process group, one container:
 # if the server dies the container dies and OpenShift restarts the pod, so
 # the alarm never outlives the broker it watches alongside.
+#
+# BROKER_BOOT_COMMAND (optional, set by the deployment) runs once in the
+# background before the server starts: the agent's start-of-pod self tests
+# that must hold the credentials themselves run here, where the Secrets are
+# mounted, instead of in the session container.
 set -eu
+if [ -n "${BROKER_BOOT_COMMAND:-}" ]; then
+  sh -c "$BROKER_BOOT_COMMAND" &
+fi
 leak-alarm &
 exec broker-server
