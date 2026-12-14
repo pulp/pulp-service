@@ -24,6 +24,9 @@ respond_to: allowlist
 # signed NIP-OA tag and the kind:30177 record.
 pubkey: 7f748f5261d5bdd9590b88989855f212a0218c4d81de9cf2a80c5d290b3b53bd
 home_channel: 8e6e9fac-1d88-4354-b0d4-a61c375a2b37   # #experiments-bench
+# In service since the 2026-12-14 launch (pod running, tick port answers), so
+# promise-watcher-rh watches liveness-experiments-rh (rollout step 6, PR #1871).
+in_service: true
 # The four approvers (the Pulp team as equals, and Brian's Claude's RH key)
 # plus cos-rh, the owner, which may assign experiment work within the charter.
 allowlist:
