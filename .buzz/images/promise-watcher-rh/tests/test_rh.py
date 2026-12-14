@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import sys
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -237,6 +238,21 @@ class Review1756(unittest.TestCase):
 
 
 class Anonymous(unittest.TestCase):
+    # The agent pods export GITHUB_TOKEN_FILE, so a test that imports watcher in one
+    # would otherwise read the pod's real GitHub token (a token reached an assertion
+    # diff this way on 2026-12-14). The watcher's TOKEN_FILE always points at a test
+    # fixture here, so no real credential can reach a header or a failure message.
+    def setUp(self):
+        fd, self.fixture = tempfile.mkstemp(prefix="watcher-token-fixture-")
+        with os.fdopen(fd, "w") as f:
+            f.write("")
+        self.saved_token_file = w.TOKEN_FILE
+        w.TOKEN_FILE = self.fixture
+
+    def tearDown(self):
+        w.TOKEN_FILE = self.saved_token_file
+        os.unlink(self.fixture)
+
     def test_files_come_from_raw_and_a_304_answers_from_the_cache(self):
         seen = []
 

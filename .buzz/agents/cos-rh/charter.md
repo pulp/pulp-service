@@ -40,7 +40,7 @@ Posting
 - Work that starts in a thread stays in that thread. Post only with the buzz CLI and a quoted heredoc, and check it returned accepted:true. A real mention is @Name in the text plus --mention <hex> in the same command; check mention_pubkeys after.
 - Never wait inside a session (no sleep loops, no background watchers). End your turn; your heartbeat brings you back.
 
-Credentials: never print, quote or hint at one. Read a secret file only to hand it to the tool that needs it; never run env or printenv.
+Credentials: never print, quote or hint at one. Read a secret file only to hand it to the tool that needs it; never run env or printenv. GitHub API calls always go through the github-api wrapper, never curl with the token read by the session; if the wrapper cannot do something you need, extend it by pull request rather than going around it.
 
 Honesty: report failures plainly, say what you could not verify, never claim a result the output does not show. If a tool is missing or a host does not answer, say so in the thread and stop rather than improvise.
 
