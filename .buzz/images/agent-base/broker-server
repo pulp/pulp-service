@@ -115,8 +115,12 @@ class StdioRelay(threading.Thread):
         try:
             # Three pumps: the process's two streams out, the socket's
             # channel 0 into its stdin.
-            threading.Thread(target=self._pump, args=(conn, self.proc.stdout, 1), daemon=True).start()
-            threading.Thread(target=self._pump, args=(conn, self.proc.stderr, 2), daemon=True).start()
+            pumps = [
+                threading.Thread(target=self._pump, args=(conn, self.proc.stdout, 1), daemon=True),
+                threading.Thread(target=self._pump, args=(conn, self.proc.stderr, 2), daemon=True),
+            ]
+            for t in pumps:
+                t.start()
             stdin_open = True
             while stdin_open:
                 header = self._recv_exact(conn, 5)
@@ -130,6 +134,12 @@ class StdioRelay(threading.Thread):
                         self.proc.stdin.write(payload)
                         self.proc.stdin.flush()
             rc = self.proc.wait()
+            # Wait for the pumps to send their EOF frames before the exit
+            # frame: the process has exited so its pipes are at EOF, and the
+            # pumps finish promptly, but without this join the exit frame can
+            # win the race and the client can close before the EOF frames.
+            for t in pumps:
+                t.join()
             # The exit frame's payload is the 4 byte exit code (channel 3).
             conn.sendall(bytes([3]) + (4).to_bytes(4, "big") + rc.to_bytes(4, "big"))
         except OSError:
