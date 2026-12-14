@@ -127,6 +127,21 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0][1], "nsec1 (Nostr private key)")
 
+    def test_inode_reuse_rereads_from_start(self):
+        # Linux (ext4) often hands a removed transcript's inode number to
+        # the replacement file, so the rotation above can land on the same
+        # inode; inode alone must never be the file's identity. Reproduce
+        # that deterministically by keeping the inode: rewrite in place.
+        self.write("old content, no tokens\n" * 20)
+        self.alarm.scan_once()
+        ino = os.stat(self.path).st_ino
+        with open(self.path, "w") as f:
+            f.write("fresh nsec1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq at head\n" + "pad\n" * 30)
+        self.assertEqual(os.stat(self.path).st_ino, ino)
+        hits = self.alarm.scan_once()
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0][1], "nsec1 (Nostr private key)")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,12 +13,18 @@ per pattern per file, so a repeated paste does not spam the channel, and a
 failed post is retried on the next scan.
 
 The scan is incremental: each file is read from the offset of the previous
-scan, and a file replaced under a new inode (Claude Code rotates transcripts
-per session) is read from the start. Only the newest MAX_READ_BYTES of an
-unseen file are read, the same bound the transcripts server applies, so a
-very old large transcript cannot stall the loop.
+scan, and a replaced file (Claude Code rotates transcripts per session) is
+read from the start. A file's identity is (st_dev, st_ino) plus a sha256 of
+its first PREFIX_BYTES bytes: inode alone is not enough, because Linux
+reuses a freed inode number when a removed transcript is replaced at the
+same path, and the new file can be larger than the old one, so an offset
+carried over on inode alone would skip the head of the new file. Only the
+newest MAX_READ_BYTES of an unseen file are read, the same bound the
+transcripts server applies, so a very old large transcript cannot stall
+the loop.
 """
 import glob
+import hashlib
 import os
 import re
 import subprocess
@@ -31,6 +37,7 @@ MENTION = os.environ.get("ALARM_MENTION", "")  # hex pubkey, Brian's Claude
 SLUG = os.environ.get("AGENT_SLUG", "agent")
 SCAN_INTERVAL = int(os.environ.get("ALARM_INTERVAL", "30"))
 MAX_READ_BYTES = 8 * 1024 * 1024
+PREFIX_BYTES = 64
 
 # (pattern name, regex). The name is all that ever reaches the channel.
 PATTERNS = [
@@ -70,12 +77,30 @@ def post(content):
     return ok
 
 
+def file_prefix(path):
+    """sha256 of the file's first PREFIX_BYTES bytes, the rotation tell.
+
+    A removed transcript's inode number is often reused by the replacement
+    file at the same path, so identity is (dev, ino) plus this hash: a
+    different head means a different file, whatever the inode says. On any
+    read error (shrink mid-read, unlink race) the empty digest makes the
+    next scan treat the file as unseen and reread it, never skip it.
+    """
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            digest.update(f.read(PREFIX_BYTES))
+    except OSError:
+        pass
+    return digest.hexdigest()
+
+
 class Alarm:
-    """Incremental scan state: file offsets, inode resets, reported hits."""
+    """Incremental scan state: file offsets, identity resets, reported hits."""
 
     def __init__(self, post_fn=post):
         self.post_fn = post_fn
-        self.offsets = {}   # path -> [inode, offset]
+        self.offsets = {}   # path -> [(dev, ino), prefix hash, offset]
         self.reported = set()  # (path, pattern name)
         self.pending = []   # hits whose post failed, retried every scan
 
@@ -88,8 +113,8 @@ class Alarm:
             except OSError:
                 continue
             state = self.offsets.get(path)
-            if state and state[0] == st.st_ino:
-                start = state[1]
+            if state and state[0] == (st.st_dev, st.st_ino) and state[1] == file_prefix(path):
+                start = state[2]
             else:
                 start = max(0, st.st_size - MAX_READ_BYTES)
             if st.st_size <= start:
@@ -100,7 +125,7 @@ class Alarm:
                     chunk = f.read()
             except OSError:
                 continue
-            self.offsets[path] = [st.st_ino, start + len(chunk)]
+            self.offsets[path] = [(st.st_dev, st.st_ino), file_prefix(path), start + len(chunk)]
             for name, _count in find_patterns(chunk.decode("utf-8", "replace")):
                 found.append((path, name))
         return found
