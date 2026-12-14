@@ -122,16 +122,34 @@ def _provenance_file(tmp_path):
     return _write
 
 
+@pytest.fixture()
+def anchoring_repo(python_repo_factory):
+    """A Python repository to anchor test content in a repository version.
+
+    The CI pipeline runs all functional test suites in parallel against a
+    single shared Pulp deployment. Some of the other suites (rpm download
+    policies, npm pull-through) run pulpcore's ``delete_orphans_pre`` fixture,
+    which dispatches an orphan cleanup with ``orphan_protection_time=0``: any
+    content unit that is not part of a repository version is deleted
+    immediately, including one this suite created seconds ago and is still
+    asserting on. Anchoring the packages and provenances in a repository
+    version keeps them out of the sweeper's way; the content itself is
+    unchanged. Note that adding ``repository`` to these create calls makes
+    the tasks also report the new repository version in ``created_resources``.
+    """
+    return python_repo_factory()
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
 
 
 def test_konflux_provenance_stored(
-    python_bindings, python_content_factory, monitor_task, test_private_key, _provenance_file
+    python_bindings, python_content_factory, monitor_task, test_private_key, _provenance_file, anchoring_repo
 ):
     """A Konflux-style provenance is accepted and stored when verify=True."""
-    content = python_content_factory()
+    content = python_content_factory(repository=anchoring_repo.pulp_href)
 
     stmt = _build_statement(content.filename, content.sha256)
     sig = _sign(stmt, test_private_key)
@@ -142,10 +160,12 @@ def test_konflux_provenance_stored(
         package=content.pulp_href,
         file=_provenance_file(prov),
         verify=True,
+        repository=anchoring_repo.pulp_href,
     ).task
     result = monitor_task(task)
 
-    prov_obj = python_bindings.ContentProvenanceApi.read(result.created_resources[-1])
+    prov_href = next(h for h in result.created_resources if "/provenance/" in h)
+    prov_obj = python_bindings.ContentProvenanceApi.read(prov_href)
     assert prov_obj.package == content.pulp_href
     stored_att = prov_obj.provenance["attestation_bundles"][0]["attestations"][0]
     assert stored_att["envelope"]["statement"] == _b64(stmt)
@@ -155,10 +175,10 @@ def test_konflux_provenance_stored(
 
 
 def test_konflux_wrong_subject_name_rejected(
-    python_bindings, python_content_factory, monitor_task, test_private_key, _provenance_file
+    python_bindings, python_content_factory, monitor_task, test_private_key, _provenance_file, anchoring_repo
 ):
     """Verification rejects a Konflux attestation whose subject name does not match."""
-    content = python_content_factory()
+    content = python_content_factory(repository=anchoring_repo.pulp_href)
 
     wrong_name = "wrong-package-0.1.tar.gz"
     stmt = _build_statement(wrong_name, content.sha256)
@@ -177,10 +197,10 @@ def test_konflux_wrong_subject_name_rejected(
 
 
 def test_konflux_wrong_digest_rejected(
-    python_bindings, python_content_factory, monitor_task, test_private_key, _provenance_file
+    python_bindings, python_content_factory, monitor_task, test_private_key, _provenance_file, anchoring_repo
 ):
     """Verification rejects a Konflux attestation whose digest does not match."""
-    content = python_content_factory()
+    content = python_content_factory(repository=anchoring_repo.pulp_href)
 
     bad_digest = "0" * 64
     stmt = _build_statement(content.filename, bad_digest)
@@ -199,10 +219,10 @@ def test_konflux_wrong_digest_rejected(
 
 
 def test_konflux_bad_signature_rejected(
-    python_bindings, python_content_factory, monitor_task, test_private_key, _provenance_file
+    python_bindings, python_content_factory, monitor_task, test_private_key, _provenance_file, anchoring_repo
 ):
     """An attestation with a valid subject but tampered signature is rejected."""
-    content = python_content_factory()
+    content = python_content_factory(repository=anchoring_repo.pulp_href)
 
     stmt = _build_statement(content.filename, content.sha256)
     sig = _sign(stmt, test_private_key)
@@ -221,10 +241,10 @@ def test_konflux_bad_signature_rejected(
 
 
 def test_konflux_attestation_via_content_upload(
-    python_bindings, python_content_factory, monitor_task, test_private_key
+    python_bindings, python_content_factory, monitor_task, test_private_key, anchoring_repo
 ):
     """Konflux-style attestations can be uploaded alongside a package via the content API."""
-    content = python_content_factory()
+    content = python_content_factory(repository=anchoring_repo.pulp_href)
 
     stmt = _build_statement(content.filename, content.sha256)
     sig = _sign(stmt, test_private_key)
@@ -235,12 +255,16 @@ def test_konflux_attestation_via_content_upload(
         "relative_path": content.filename,
         "sha256": content.sha256,
         "attestations": json.dumps([att]),
+        "repository": anchoring_repo.pulp_href,
     }
     task = python_bindings.ContentPackagesApi.create(**body).task
     result = monitor_task(task)
 
-    assert len(result.created_resources) == 2
-    prov_obj = python_bindings.ContentProvenanceApi.read(result.created_resources[1])
+    # The package and its provenance are anchored in a new repository version,
+    # which the task reports alongside them.
+    assert len(result.created_resources) == 3
+    prov_href = next(h for h in result.created_resources if "/provenance/" in h)
+    prov_obj = python_bindings.ContentProvenanceApi.read(prov_href)
     bundle = prov_obj.provenance["attestation_bundles"][0]
     assert bundle["publisher"]["kind"] == "Pulp User"
     # the submitted attestation must actually be stored, not silently dropped
