@@ -11,7 +11,7 @@ probability_log:
 revision: null              # the run spanned multiple deployment revisions; no single revision to record
 revisions_cleared: {carry: null, enable_prod: null}
 exit_criteria: []           # pre-dates the pre-registered plan shape; none recorded
-verdict: pass               # candidate strategy adopted upstream as the default; formal conclusion PULP-2737 still open
+verdict: pass               # candidate strategy adopted upstream as the default; supported by the run's own dispatch records (both prod clusters, 2026-10-08 to 2026-12-10); formal conclusion PULP-2737, env cleanup PULP-2739
 decision_log:
   - {at: 2026-09-30, transition: proposed, link: https://redhat.atlassian.net/browse/PULP-2505}
   - {at: 2026-10-01, transition: patch 0077 merged, off by default, link: https://github.com/pulp/pulp-service/pull/1542}
@@ -22,6 +22,7 @@ decision_log:
   - {at: 2026-10-23, transition: prod promoted to 8d16109 and experiment revision bumped, link: https://gitlab.cee.redhat.com/service/app-interface/-/merge_requests/215380}
   - {at: 2026-12-08, transition: candidate strategy merged upstream, link: https://github.com/pulp/pulpcore/pull/8421}
   - {at: 2026-12-10, transition: closed superseded upstream, link: https://github.com/pulp/pulp-service/pull/1843}
+  - {at: 2026-12-14, transition: conclusion drafted from the dispatch records for PULP-2737; stale env cleanup diff posted for PULP-2739, link: https://redhat.atlassian.net/browse/PULP-2737}
 evidence:
   - https://redhat.atlassian.net/browse/PULP-2505
   - https://redhat.atlassian.net/browse/PULP-2737        # conclusion tracking
