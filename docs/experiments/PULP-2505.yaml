@@ -14,7 +14,13 @@ exit_criteria: []           # pre-dates the pre-registered plan shape; none reco
 verdict: pass               # candidate strategy adopted upstream as the default; formal conclusion PULP-2737 still open
 decision_log:
   - {at: 2026-09-30, transition: proposed, link: https://redhat.atlassian.net/browse/PULP-2505}
-  - {at: 2026-10-08, transition: prod rollout at p 0.5, link: https://github.com/pulp/pulp-service/pull/1553}
+  - {at: 2026-10-01, transition: patch 0077 merged, off by default, link: https://github.com/pulp/pulp-service/pull/1542}
+  - {at: 2026-10-08, transition: settings plumbed into the content deployment, link: https://github.com/pulp/pulp-service/pull/1553}
+  - {at: 2026-10-08, transition: enabled in prod on both clusters at p 0.5, link: https://gitlab.cee.redhat.com/service/app-interface/-/merge_requests/210575}
+  - {at: 2026-10-21, transition: pulp-perf environment mirrors prod, link: https://gitlab.cee.redhat.com/service/app-interface/-/merge_requests/214838}
+  - {at: 2026-10-23, transition: shared directory names included in the experiment, link: https://github.com/pulp/pulp-service/pull/1639}
+  - {at: 2026-10-23, transition: prod promoted to 8d16109 and experiment revision bumped, link: https://gitlab.cee.redhat.com/service/app-interface/-/merge_requests/215380}
+  - {at: 2026-12-08, transition: candidate strategy merged upstream, link: https://github.com/pulp/pulpcore/pull/8421}
   - {at: 2026-12-10, transition: closed superseded upstream, link: https://github.com/pulp/pulp-service/pull/1843}
 evidence:
   - https://redhat.atlassian.net/browse/PULP-2505
@@ -23,6 +29,11 @@ evidence:
   - https://hosted-pulp.pages.redhat.com/pulp-docs/operations/ab-experiments/
   - https://github.com/pulp/pulp-service/pull/1542       # patch 0077 added, off by default
   - https://github.com/pulp/pulp-service/pull/1553       # settings plumbed into the content deployment
+  - https://github.com/pulp/pulp-service/pull/1639       # shared directory names included in the experiment
   - https://github.com/pulp/pulp-service/pull/1843       # patch removed; candidate strategy upstreamed in pulpcore 3.126.0
   - https://github.com/pulp/pulpcore/issues/7745         # upstream listing optimization that superseded it
+  - https://github.com/pulp/pulpcore/pull/8421          # upstream PR that adopted the candidate strategy
+  - https://gitlab.cee.redhat.com/service/app-interface/-/merge_requests/210575  # enabled in prod
+  - https://gitlab.cee.redhat.com/service/app-interface/-/merge_requests/214838  # pulp-perf mirrors prod
+  - https://gitlab.cee.redhat.com/service/app-interface/-/merge_requests/215380  # prod revision bump
 provenance: seeded-from-jira 2026-12-10
