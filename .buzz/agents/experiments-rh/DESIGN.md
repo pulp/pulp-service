@@ -163,8 +163,10 @@ single gitlab.cee repository that renders and publishes the site, creating
 it with its standing group bot GitLab credential, the same hosted-pulp
 group bot token PulpBot holds. It belongs to the agent from launch and
 requires no separate project access token; the earlier condition "never
-the alcove-bot group bot token" no longer applies. The agent still holds no
-app-interface credential. The state files on
+the alcove-bot group bot token" no longer applies. The agent authors
+app-interface MRs through the hosted-pulp/app-interface fork (the same path
+PulpBot uses; it holds no write access to service/app-interface itself).
+The state files on
 main remain the single source of truth: the site content and the renderer
 are generated from them, and the agent pushes the rendered result on every
 merged state file change, so the site is never maintained by hand and never
@@ -293,7 +295,7 @@ Failure mode 2, something reaches prod before stage testing finished:
    code: any value below the current one is accepted, a raise above the
    environment's cap is refused. The cap is an app-interface parameter, where
    the agent cannot write; the step schedule in the plan says when the cap is
-   raised, one step at a time, by the MR an approver lands. The framework
+   raised, one step at a time, by the fork-path MR AppSRE merges. The framework
    reads the dial through a short cached lookup (1 to 5 second TTL); the dial
    overrides the env var probability when set, the env var keeps the enable
    and the cap, and stage and prod have separate dials and tokens. After an
@@ -356,12 +358,14 @@ no transition is ambiguous:
   reach them. An approver (Brian, Dennis or Decko) merges them by hand on
   GitHub after reading them; the plan's yes is what pre-approved the content,
   not the merge act.
-- app-interface MRs (stage deployment, caps, env vars): drafted by the agent,
-  then opened and landed by an approver. cos-rh has no app-interface access
-  either (its charter routes those to Brian's Claude), so the path that
-  exists is: the agent posts the diff in the thread, an approver opens and
-  merges the MR. Stage rollback enables and every cap raise go through this
-  path, which is one reason each is pre-drafted.
+- app-interface MRs (stage deployment, caps, env vars, cleanups): authored
+  and opened by the agent itself through the hosted-pulp/app-interface fork
+  (the group bot cannot branch in service/app-interface, so the branch is
+  pushed to the fork and the MR opened against service/app-interface), after
+  a yes in the thread naming what will be pushed. An approver reviews,
+  AppSRE merges; the agent never merges and never writes
+  service/app-interface directly. Stage rollback enables and every cap raise
+  go through this path, which is one reason each is pre-drafted.
 - The agent's own definition files: the existing definition change type,
   review lines from the approvers, same as any agent.
 
