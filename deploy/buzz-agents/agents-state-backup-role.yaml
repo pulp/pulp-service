@@ -1,0 +1,26 @@
+# Moved from app-interface !223455 (head 14ba3997); see agents-state-backup-cronjob.yaml.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agents-state-backup
+  labels:
+    app: agents-state-backup
+rules:
+# The driver pod takes one VolumeSnapshot per source PVC per run, restores
+# a fresh PVC from it, runs a restic pod against that, and deletes all
+# three when done (the EBS CSI default storage class supports neither
+# PVC-to-PVC cloning nor immediate binding, hence snapshots). Scope: this
+# namespace only, PVCs, snapshots and pods only, nothing else.
+- apiGroups: [""]
+  resources: ["persistentvolumeclaims"]
+  verbs: ["get", "list", "watch", "create", "delete"]
+- apiGroups: ["snapshot.storage.k8s.io"]
+  resources: ["volumesnapshots"]
+  verbs: ["get", "list", "watch", "create", "delete"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list", "watch", "create", "delete"]
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get"]
