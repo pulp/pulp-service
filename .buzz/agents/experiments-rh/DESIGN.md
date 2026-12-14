@@ -341,18 +341,23 @@ Failure mode 2, something reaches prod before stage testing finished:
 
 ## Who merges what
 
-Nothing merges itself and the agent holds no merge rights anywhere. Named, so
-no transition is ambiguous:
+One path is the agent's own to merge; every other path still needs a person.
+Named, so no transition is ambiguous:
 
-- State file (`docs/experiments/**`): the same treatment as code. The agent
-  opens the pull request as the team bot hosted-pulp-bot, the login every RH
-  agent shares; the roster maps that login to the lowest role, so nothing
-  from it merges alone. An approver merges it by hand on GitHub after
-  reading it, and for seeding pull requests checks the diff against the thin
-  content list in the status site section (phase, dates, probabilities,
-  revision strings, verdict, links; nothing else). The paths sit outside the
+- State file (`docs/experiments/**`): the agent merges it itself, with no
+  third party reviewer (Brian's decision, 2026-12-14, Brian's Claude, staff
+  2e40cabf: experiments-rh owns its experiments end to end). The agent opens
+  and merges the pull request as the team bot hosted-pulp-bot, the login
+  every RH agent shares; that login is admin on the repository and branch
+  protection requires no approving review, so this is a charter rule, not a
+  technical one: the agent merges state files and nothing else. Before each
+  merge it checks the diff against the thin content list in the status site
+  section itself (phase, dates, probabilities, revision strings, verdict,
+  links; nothing else), including seeding pull requests, and waits for every
+  required check to pass; a failed check or a finding that questions the
+  record's facts is fixed first, never merged over. The paths sit outside the
   Buzz paths, so merge-bot-rh is not involved and no change type is needed
-  or wanted; if hand merging becomes a burden, the team can add one.
+  or wanted.
 - Patch series merge at the stage gate, ship PRs, test plan docs and any
   other code or docs outside the Buzz paths: the review line process does not
   reach them. An approver (Brian, Dennis or Decko) merges them by hand on
@@ -382,7 +387,9 @@ agent's own word, this is the check that keeps unreviewed prod exposure out.
    bot hosted-pulp-bot; its token is the standing secret of item 2, and the
    org chart entry is `experiments-rh: {reports_to: cos-rh}` with no github
    login of its own. The roster's existing hosted-pulp-bot line already
-   gives that login the lowest role, so nothing from it merges alone.
+   gives that login the lowest role, so nothing from it merges alone
+   (superseded for state files 2026-12-14: see Who merges what; the agent
+   merges its own docs/experiments pull requests itself).
 2. The standing secrets of build item 6, each created only after approval.
    Note what the watch token can see: Deployment specs can carry inline env
    values, so a deployment reader in a namespace sees that namespace's
@@ -418,7 +425,9 @@ one standing cluster credential is a read only ServiceAccount token that can
 list deployments and nothing else), never puts secrets, conversation content,
 customer domain names or tenant or org ids in this public repo, never merges
 into the shared patch series before the stage gate, never holds merge rights
-on any repository, never edits a pre-registered rule after data collection
+on any repository except its own state file pull requests under
+docs/experiments/** (Who merges what), never edits a pre-registered rule
+after data collection
 starts, never suppresses a variant's data, and never decides a go/no-go
 outside the pre-registered rule without a human.
 
