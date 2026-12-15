@@ -38,7 +38,7 @@ from pulp_service.app.content_view_serializers import (  # noqa: F401
     ContentViewSerializer,
     ContentViewUpdateReferenceSerializer,
 )
-from pulp_service.app.header_content_guard_overrides import validate_jq_filter as _validate_jq_filter
+from pulp_service.app.guard_jq import validate_jq_filter as _validate_jq_filter
 from pulp_service.app.models import (
     AndGateContentGuard,
     FeatureContentGuard,

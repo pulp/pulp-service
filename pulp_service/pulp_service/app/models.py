@@ -14,7 +14,7 @@ from pulpcore.plugin.util import get_domain_pk
 
 from pulp_service.app.content_view_models import ContentView, ContentViewSearchScope  # noqa: F401
 from pulp_service.app.features_service import check_subscription
-from pulp_service.app.header_content_guard_overrides import evaluate_guard_filter
+from pulp_service.app.guard_jq import evaluate_guard_filter
 from pulp_service.app.kessel import check_permission
 from pulp_service.exceptions import AuthenticationError
 
