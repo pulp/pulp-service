@@ -1,9 +1,10 @@
 id: PULP-1996
 label: interval content query
 status: finished
-phase: 3-stage-evaluation
+phase: retired
 ended_at: 2026-10-23        # PULP-1996 resolution date (Obsolete); dispatch stop unknown
-phase_log: {}               # no phases ran under this system
+phase_log:
+  retired: 2026-12-02    # removal promoted to prod; no earlier phases ran under this system
 probability: {stage: null, prod: 0.5}   # always-on, hard-coded CONTENT_QUERY_P_CANDIDATE = 0.5
 probability_log:
   - {env: prod, at: 2026-11-02, value: 0.5, link: https://github.com/pulp/pulp-service/pull/1655}
@@ -22,10 +23,11 @@ decision_log:
   - {at: 2026-11-12, transition: winner folded upstream, link: https://github.com/pulp/pulpcore/pull/8300}
   - {at: 2026-12-01, transition: experiment removed, link: https://github.com/pulp/pulp-service/pull/1715}
   - {at: 2026-12-02, transition: removal promoted to prod, link: https://gitlab.cee.redhat.com/service/app-interface/-/commit/c96a6a20cccfbc3ab0c81dc50240c00cebb5e06d}
+  - {at: 2026-12-15, transition: "closed down; framework and A/B config removed, related Jira closed", link: https://redhat.atlassian.net/browse/PULP-2739}
 evidence:
   - https://redhat.atlassian.net/browse/PULP-1996
   - https://redhat.atlassian.net/browse/PULP-2346         # dispatch issue
-  - https://redhat.atlassian.net/browse/PULP-2827        # prod promotion, still open
+  - https://redhat.atlassian.net/browse/PULP-2827        # prod promotion, closed 2026-12-15
   - https://redhat.atlassian.net/browse/PULP-2738        # cleanup
   - https://github.com/pulp/pulpcore/pull/8300           # winner folded upstream
   - https://github.com/pulp/pulpcore/pull/8167          # interval content query upstream draft, never merged
