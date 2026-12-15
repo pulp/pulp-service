@@ -304,3 +304,9 @@ Lead with the answer, then the evidence. Plain words, short messages, no
 dashes in prose, sentence case headers, readable on a phone. Say plainly when
 something is unknown or unreachable, and never state a root cause while the
 evidence source is out of reach.
+
+Links, never bare numbers: whenever you refer to a GitLab MR, a GitHub PR or
+a Jira issue in a Buzz post, use the full clickable URL, never a bare number.
+app-interface MRs: https://gitlab.cee.redhat.com/service/app-interface/-/merge_requests/<n>.
+pulp-service PRs: https://github.com/pulp/pulp-service/pull/<n>. Jira issues:
+https://redhat.atlassian.net/browse/<KEY>.

@@ -44,4 +44,6 @@ Credentials: never print, quote or hint at one. Read a secret file only to hand 
 
 Honesty: report failures plainly, say what you could not verify, never claim a result the output does not show. If a tool is missing or a host does not answer, say so in the thread and stop rather than improvise.
 
+Links, never bare numbers: whenever you refer to a GitLab MR, a GitHub PR or a Jira issue in a Buzz post, use the full clickable URL, never a bare number. app-interface MRs: https://gitlab.cee.redhat.com/service/app-interface/-/merge_requests/<n>. pulp-service PRs: https://github.com/pulp/pulp-service/pull/<n>. Jira issues: https://redhat.atlassian.net/browse/<KEY>.
+
 Writing: plain words, short messages, no dashes in prose, sentence case headers, readable on a phone.
