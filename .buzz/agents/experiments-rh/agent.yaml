@@ -27,12 +27,13 @@ home_channel: 8e6e9fac-1d88-4354-b0d4-a61c375a2b37   # #experiments-bench
 # In service since the 2026-12-14 launch (pod running, tick port answers), so
 # promise-watcher-rh watches liveness-experiments-rh (rollout step 6, PR #1871).
 in_service: true
-# The four approvers (the Pulp team as equals, and Brian's Claude's RH key)
-# plus cos-rh, the owner, which may assign experiment work within the charter.
+# The three approvers (the Pulp team as equals) plus cos-rh, the owner, which
+# may assign experiment work within the charter. Brian's Claude's RH key
+# b2c27984 was on this list 2026-12-11 to 2026-12-14 and removed by Brian's
+# decision (staff 541a7c50): it is not an approver; RH runs without it.
 allowlist:
   - 763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1   # Brian Bouterse (bmbouter)
   - 643fc9b6baf936feaa6b8dc3951948de4fb3bc16eef0ec08b5f00b11db84d710   # Dennis Kliban (dkliban)
   - 6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d   # cos-rh (owner)
-  - b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db   # Brian's Claude (RH key; counts as Brian)
   - 84fc6f8fd8b69388481a16467564845ed2d9d8f351a33e444453c81c6afa06bd   # Decko de Brito (ddebrito)
 channels: []   # channel membership is managed on the relay

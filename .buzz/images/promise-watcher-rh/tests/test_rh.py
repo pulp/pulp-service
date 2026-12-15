@@ -48,8 +48,8 @@ class Org(unittest.TestCase):
 
     def test_brians_claude_reports_to_all_three_equals(self):
         self.assertEqual(w.above(self.org, "brians-claude"), ["brian", "dkliban", "ddebrito"])
-        self.assertEqual(w.above(self.org, "pulpbot")[:2], ["cos-rh", "brians-claude"])
-        self.assertEqual(set(w.above(self.org, "pulpbot")[2:]), {"brian", "dkliban", "ddebrito"})
+        self.assertEqual(w.above(self.org, "cos-rh"), ["brian"])  # cos-rh reports to Brian only (541a7c50)
+        self.assertEqual(w.above(self.org, "pulpbot"), ["cos-rh", "brian"])
 
     def test_the_cos_has_no_home_but_staff(self):
         self.assertEqual(w.owner_channel(w.World({}, self.org, {}), "cos-rh"), w.STAFF_CHANNEL)
