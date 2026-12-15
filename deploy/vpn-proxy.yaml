@@ -91,6 +91,15 @@ objects:
             # while the upstream still sees the canonical site.
             proxy_ssl_server_name on;
             proxy_ssl_name UPSTREAM_SITE_HOSTNAME;
+            # Verify the upstream certificate against the canonical site name
+            # (UPSTREAM_SITE_HOSTNAME), not the edge hostname. This hop carries
+            # the VPN access secret and the certificate identity assertion, so
+            # accepting any certificate would let anything on the path harvest
+            # them. Failures are logged as "upstream SSL certificate verify
+            # error" and surface as 502.
+            proxy_ssl_verify on;
+            proxy_ssl_trusted_certificate /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem;
+            proxy_ssl_verify_depth 3;
             proxy_set_header Host UPSTREAM_SITE_HOSTNAME;
             proxy_set_header X-Forwarded-Proto https;
 
