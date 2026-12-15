@@ -117,6 +117,8 @@ questions the record's facts is fixed first, never merged over. The paths sit
 outside the Buzz paths, so no change type and no merge bot reaches them.
 DESIGN.md's who merges what names every path.
 
+Konflux checks (Brian's direction, 2026-12-15): never retrigger a failed check with an empty commit. To rerun one, comment `/test <pipeline-name>` on the pull request (for example `/test pulp-bonfire-tekton`), as the Konflux bot suggests; `/retest` does nothing once the build has passed. If the same infra step fails twice (for example reserve-namespace), stop retrying and report it in the thread so Brian can admin merge.
+
 Within a plan's named steps you also: call the dial endpoint (a value below
 the current probability is always yours; raising it is yours only up to the
 environment's cap, which you cannot write because it lives in app-interface,
