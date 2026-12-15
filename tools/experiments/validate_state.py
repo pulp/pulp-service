@@ -287,6 +287,18 @@ def load_git(rev, path, errors):
         return None
 
 
+def valid_entry(e, keys):
+    # An entry that does not have exactly the schema's key set was never a
+    # valid entry: on the pre-validator files it is a YAML flow-mapping
+    # authoring accident (an unquoted comma splitting a transition note into
+    # a spurious key), and the schema pass at head rejects its shape anyway.
+    # Such an entry carries no append-only protection: protecting it would
+    # deadlock the repair, since head cannot both keep the spurious key
+    # (schema: exact key set) and drop it (append-only: unchanged entry).
+    # Only base entries are filtered; head is still schema-checked in full.
+    return isinstance(e, dict) and set(e) == keys
+
+
 def check_append_only(base_rev, paths, errors):
     """Log fields are append-only: every entry that existed at base must
     still exist, unchanged, at head. Entries are compared in canonical form,
@@ -296,7 +308,10 @@ def check_append_only(base_rev, paths, errors):
     revisions only strengthen: a sha may appear, never disappear or change,
     so history cannot be un-cleared. Whole files are log fields too: deleting
     one erases its history, so a file present at base but gone at head fails
-    here instead of passing unseen."""
+    here instead of passing unseen. A base entry whose shape the schema pass
+    rejects was never a valid entry and carries no protection here, so an
+    authoring accident merged before the validator existed can be repaired
+    instead of deadlocking the file forever."""
     base_paths = base_state_files(base_rev, errors)
     if base_paths is None:
         return
@@ -320,7 +335,14 @@ def check_append_only(base_rev, paths, errors):
         if not isinstance(head, dict):
             continue
         for field in LOG_FIELDS:
-            b, h = norm(base.get(field) or []), norm(head.get(field) or [])
+            b = norm(base.get(field) or [])
+            h = norm(head.get(field) or [])
+            if field == "probability_log":
+                b = [e for e in b if valid_entry(e, {"env", "at", "value", "link"})]
+            elif field == "decision_log":
+                b = [e for e in b if valid_entry(e, {"at", "transition", "link"})]
+            elif field == "evidence":
+                b = [e for e in b if isinstance(e, str)]
             if isinstance(b, dict):
                 if not isinstance(h, dict):
                     fail(p, field, "log fields are append-only, cannot change shape", errors)
