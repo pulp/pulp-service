@@ -207,18 +207,30 @@ class TestSerializer:
         assert "jq_filter" in serializer.errors
 
     @pytest.mark.django_db
-    def test_omitted_filter_is_accepted_and_documented_as_a_dead_guard(self):
-        # Requiring the field would be an API contract change that breaks clients, so omission
-        # is accepted; permit() reports it as a misconfiguration instead of crashing.
+    def test_omitted_filter_is_rejected(self):
+        # DRF skips validators for an omitted optional field, so this only holds because the
+        # field is declared required. A guard without a filter can never extract an account id.
         serializer = FeatureContentGuardSerializer(
             data={"name": "g", "header_name": "x-rh-identity", "features": ["f"]}
         )
 
-        assert serializer.is_valid(), serializer.errors
+        assert not serializer.is_valid()
+        assert "jq_filter" in serializer.errors
+
+    @pytest.mark.django_db
+    @override_settings(ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT=True)
+    def test_blank_filter_is_rejected_even_with_the_insecure_flag(self):
+        # The flag bypasses the policy, so the blank check must not live only in the policy.
+        serializer = FeatureContentGuardSerializer(
+            data={"name": "g", "header_name": "x-rh-identity", "features": ["f"], "jq_filter": ""}
+        )
+
+        assert not serializer.is_valid()
+        assert "jq_filter" in serializer.errors
 
     @override_settings(ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT=True)
     def test_insecure_flag_adds_no_compile_check(self):
-        # Documents the escape hatch: any filter is accepted while the flag is on.
+        # Documents the escape hatch: any non-blank filter is accepted while the flag is on.
         assert FeatureContentGuardSerializer().validate_jq_filter("env") == "env"
 
     def test_null_filter_is_rejected(self):
