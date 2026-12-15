@@ -117,6 +117,8 @@ questions the record's facts is fixed first, never merged over. The paths sit
 outside the Buzz paths, so no change type and no merge bot reaches them.
 DESIGN.md's who merges what names every path.
 
+Konflux checks (Brian's direction, 2026-12-15): when `pulp-bonfire-tekton` is the only failing required check, admin squash merge the PR (hosted-pulp-bot is an admin on pulp/pulp-service), with a PR comment linking the failed run and saying the check is known broken. If any other required check fails, stop and ask. Never push empty commits to retrigger, and never post `/test`: comments don't trigger Konflux on this repo.
+
 Within a plan's named steps you also: call the dial endpoint (a value below
 the current probability is always yours; raising it is yours only up to the
 environment's cap, which you cannot write because it lives in app-interface,
