@@ -16,7 +16,7 @@
 # DM tokens in /run/agent-session (mode 600, #1592), so a secret never lands on the
 # persistent state volume the transcripts sidecar mounts. Bump the tag and digest below
 # deliberately.
-FROM ghcr.io/pulp/buzz-agent-base:v0.2.7@sha256:df6aaf130e349dc196b3375b8336a684c61f25d11f21591bcd513e5109800631
+FROM ghcr.io/pulp/buzz-agent-base:v0.3.0@sha256:5cd22878824e393f16bb7d837c4c074dfdbd6b946e98e90dad993d065c083480
 USER root
 
 # Pinned tool versions and tarball checksums. The base image itself is pinned by digest
