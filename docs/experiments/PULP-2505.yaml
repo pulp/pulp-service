@@ -14,7 +14,7 @@ exit_criteria: []           # pre-dates the pre-registered plan shape; none reco
 verdict: pass               # candidate strategy adopted upstream as the default; supported by the run's own dispatch records (both prod clusters, 2026-10-08 to 2026-12-10); formal conclusion PULP-2737, env cleanup PULP-2739
 decision_log:
   - {at: 2026-09-30, transition: proposed, link: https://redhat.atlassian.net/browse/PULP-2505}
-  - {at: 2026-10-01, transition: patch 0077 merged, off by default, link: https://github.com/pulp/pulp-service/pull/1542}
+  - {at: 2026-10-01, transition: "patch 0077 merged, off by default", link: https://github.com/pulp/pulp-service/pull/1542}
   - {at: 2026-10-08, transition: settings plumbed into the content deployment, link: https://github.com/pulp/pulp-service/pull/1553}
   - {at: 2026-10-08, transition: enabled in prod on both clusters at p 0.5, link: https://gitlab.cee.redhat.com/service/app-interface/-/merge_requests/210575}
   - {at: 2026-10-21, transition: pulp-perf environment mirrors prod, link: https://gitlab.cee.redhat.com/service/app-interface/-/merge_requests/214838}
