@@ -131,7 +131,7 @@ RUN chmod 0755 /usr/local/bin/pulpbot-entrypoint /usr/local/bin/dm-watch \
       /usr/local/bin/pulpbot-wt /usr/local/bin/jira-mcp /usr/local/bin/jira-selftest \
       /usr/local/bin/reach-selftest \
       /usr/local/bin/pulp-api /usr/local/bin/sumo-search /usr/local/bin/secret-guard \
-      /usr/local/bin/cloudwatch-logs \
+      /usr/local/bin/cloudwatch-logs /usr/local/bin/glab \
  && chmod 0644 /opt/agent/managed-settings.json \
  && chmod -R go-w /opt/agent \
  # Claude Code loads enterprise-managed settings from this path; root owned and read

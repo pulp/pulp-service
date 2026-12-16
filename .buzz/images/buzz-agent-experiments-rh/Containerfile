@@ -152,7 +152,7 @@ RUN chmod 0755 /usr/local/bin/experiments-entrypoint /usr/local/bin/sumo-search 
       /usr/local/bin/cloudwatch-logs /usr/local/bin/dm-watch /usr/local/bin/oc-login \
       /usr/local/bin/aws-creds /usr/local/bin/gabi-query /usr/local/bin/clearance-watch \
       /usr/local/bin/jira-mcp /usr/local/bin/jira-selftest /usr/local/bin/validate_state \
-      /usr/local/bin/secret-guard \
+      /usr/local/bin/secret-guard /usr/local/bin/glab \
  && chmod 0644 /opt/agent/managed-settings.json \
  && chmod -R go-w /opt/agent \
  # Claude Code loads enterprise-managed settings from this path; root owned and
