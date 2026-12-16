@@ -37,7 +37,7 @@ spec:
       - name: agent
         # v0.2.0 is the GitHub move (approval-check over pulp/pulp-service); built from
         # tag buzz-agent-auditor-rh-v0.2.0, pinned by registry digest.
-        image: ghcr.io/pulp/buzz-agent-auditor-rh@sha256:1d314cdd606d8ae542eab2126b609382b356ec7176ce8b9dc4c9c822b0489e1c  # v0.2.2 (3d24429b), registry digest
+        image: ghcr.io/pulp/buzz-agent-auditor-rh@sha256:62fbd8ed5ef2a96e6a6aeda5e94e7e40ba683a8c7bd5a7f5655483650f3c9e0e  # v0.2.5 (d14f3cf5), registry digest
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
@@ -48,7 +48,7 @@ spec:
         - name: AGENT_SLUG
           value: auditor-rh
         - name: AGENT_REVISION
-          value: v0.2.0
+          value: v0.2.5
         - name: AGENT_DEFINITION_REPO
           value: https://github.com/pulp/pulp-service.git
         - name: AGENT_DEFINITION_REF
@@ -101,10 +101,14 @@ spec:
         # Read-only GitHub token for the pulp-service clone in audit-approvals. The
         # repo is public, so the mount is optional: anonymous until the Vault secret
         # github-auditor-rh lands (an app-interface MR).
-        - name: GITHUB_TOKEN_FILE
-          value: /run/secrets/github/token
-        - name: GITHUB_USERNAME_FILE
-          value: /run/secrets/github/username
+        # Phase 2 pair, the only credential the session container holds: the nsec
+        # as an env value and the MaaS key above. The transcripts tokens moved to
+        # the secret-broker sidecar, which serves transcripts-get on 127.0.0.1:8787.
+        - name: BUZZ_PRIVATE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: agent-auditor-rh
+              key: nsec
         - name: AGENT_PUBKEY
           value: e6ad8099f7affaa771f33257067baf8a354706519f166947547f782ae290e74b
         - name: PRESTOP
@@ -130,6 +134,70 @@ spec:
           mountPath: /home/agent
         - name: session
           mountPath: /run/agent-session
+      # The secret-broker sidecar (leak-proofing, 2026-12-14): the only container
+      # besides the transcripts sidecar that mounts a credential Secret. It serves
+      # transcripts-get (the auditor's transcripts tokens) and git-credential-broker
+      # on 127.0.0.1 only, and runs the transcript leak alarm posting to #audit.
+      - name: broker
+        image: ghcr.io/pulp/buzz-agent-auditor-rh@sha256:62fbd8ed5ef2a96e6a6aeda5e94e7e40ba683a8c7bd5a7f5655483650f3c9e0e  # v0.2.5 (d14f3cf5), registry digest
+        imagePullPolicy: IfNotPresent
+        command:
+        - /usr/local/bin/broker-start
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        env:
+        - name: BROKER_MODE
+          value: '1'
+        - name: AGENT_SLUG
+          value: auditor-rh
+        - name: HOME
+          value: /home/agent
+        # The alarm signs as this pod's agent identity and posts to the auditor's
+        # home channel, mentioning Brian (auditor-rh answers to the three people
+        # directly, staff 541a7c50 / PR 1892).
+        - name: BUZZ_RELAY_URL
+          value: wss://buzz-rh.bouterse.casa
+        - name: BUZZ_PRIVATE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: agent-auditor-rh
+              key: nsec
+        - name: ALARM_CHANNEL
+          value: c26fd298-ead9-4a38-bb41-b135c812fdef
+        - name: ALARM_MENTION
+          value: 763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1
+        # The state PVC mounted one level under TRANSCRIPTS_ROOT, the layout the
+        # alarm's glob expects: /state/rh/claude/projects/*/*.jsonl.
+        - name: TRANSCRIPTS_ROOT
+          value: /state
+        - name: GITHUB_TOKEN_FILE
+          value: /run/secrets/github/token
+        - name: GITHUB_USERNAME_FILE
+          value: /run/secrets/github/username
+        - name: BROKER_TOOLS
+          value: transcripts-get,git-credential-broker
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8787
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        volumeMounts:
+        - name: state
+          mountPath: /state/rh
+          readOnly: true
+        - name: broker-home
+          mountPath: /home/agent
         - name: agent-secret
           mountPath: /run/secrets/agent
           readOnly: true
@@ -196,6 +264,8 @@ spec:
         persistentVolumeClaim:
           claimName: buzz-agent-auditor-rh-state
       - name: home
+        emptyDir: {}
+      - name: broker-home
         emptyDir: {}
       - name: session
         emptyDir:
