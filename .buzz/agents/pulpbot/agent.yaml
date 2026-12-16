@@ -11,11 +11,13 @@ description: 'PulpBot, the Red Hat Hosted Pulp team SRE and ops agent: an AI age
 owner: cos-rh
 owner_pubkey: 6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d   # cos-rh
 managed_by: cos-rh
-# Interim: one worker, so a single bench thread yields one answer. buzz-acp has no
-# thread-to-worker affinity, so parallelism above 1 lets several workers each answer
-# the same thread with contradictory results (seen in #pulpbot-bench, 2026-10-20).
-# Restore to 3 once the runtime does thread affinity plus single-flight per thread.
-parallelism: 1
+# Five workers: buzz-acp now gives each channel thread its own agent session
+# (block/buzz#6732) and wakes held ACP threads with forked sessions fenced
+# (block/buzz#7340), both in the pinned sprig-rh build (block/buzz 16eb0b66).
+# Raised from 1 after the three safety proofs on #pulpbot-bench (same-thread
+# double message, five concurrent threads, repo locking) passed; Brian's ask,
+# staff 9d9d26c8.
+parallelism: 5
 session_policy: thread
 effort: medium
 model: opus
