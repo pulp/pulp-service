@@ -96,6 +96,23 @@ class TestRuntime:
         with pytest.raises(PermissionError, match="ContentGuard misconfigured"):
             _permit(guard)
 
+    @pytest.mark.parametrize("jq_filter", GUARD_HOSTILE_FILTERS)
+    def test_hostile_filter_never_reaches_jq(self, jq_filter):
+        # The message assertion elsewhere pins that this is the misconfiguration path; assert the
+        # stronger property directly too: jq is never compiled for an out-of-policy filter.
+        guard = _guard(jq_filter=jq_filter)
+
+        with (
+            mock.patch(
+                "pulp_service.app.jq_filter_policy._compile",
+                side_effect=AssertionError("jq must not be compiled for a rejected filter"),
+            ) as compile_mock,
+            pytest.raises(PermissionError, match="ContentGuard misconfigured"),
+        ):
+            _permit(guard)
+
+        compile_mock.assert_not_called()
+
     def test_wrong_header_shape_denies_instead_of_raising(self):
         # jq raises when indexing a string; that must deny, not surface a 500.
         guard = _guard()
@@ -241,6 +258,23 @@ class TestSerializer:
     def test_empty_string_is_rejected_like_header_guards(self):
         with pytest.raises(ValidationError):
             FeatureContentGuardSerializer().validate_jq_filter("")
+
+    @pytest.mark.parametrize(
+        "jq_filter",
+        [
+            pytest.param("env | .identity", id="dotted-substring"),
+            pytest.param("x.identity.y", id="missing-leading-dot"),
+            pytest.param(".identity | env", id="dotted-then-hostile"),
+        ],
+    )
+    def test_policy_rejects_filters_that_merely_contain_a_dotted_path(self, jq_filter):
+        # The fallback validator full-matches (pulpcore's RegexValidator, not Django's
+        # search-based one), so a dotted path embedded in something else is still rejected.
+        with pytest.raises(ValidationError):
+            FeatureContentGuardSerializer().validate_jq_filter(jq_filter)
+
+    def test_policy_accepts_a_bare_dotted_path(self):
+        assert FeatureContentGuardSerializer().validate_jq_filter(".identity") == ".identity"
 
     @override_settings(ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT=True)
     def test_insecure_setting_bypasses_validation(self):
