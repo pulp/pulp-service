@@ -38,10 +38,11 @@ Verified on main, 2026-12-09:
 - Read paths for evaluation: CloudWatch Logs (the shared Pulp agents
   credential, read only: the Pulp app and gateway log groups, including
   experiment dispatch and outcome records), Sumo Logic (the Akamai edge
-  index rh_akamai), GABI (read only SQL, prod and stage, per person
-  tokens), RDS Performance Insights (per person AWS credentials; the shared
+  index rh_akamai), RDS Performance Insights (per person AWS credentials; the shared
   credential covers CloudWatch logs only), OpenShift read (per
-  person tokens).
+  person tokens). No GABI (Brian, 2026-12-16): if an experiment needs a
+  database fact, the experiment code logs it in its own outcome records and
+  the fact is measured from CloudWatch.
 
 ## Autonomy model
 
@@ -175,7 +176,7 @@ agent fixes it and posts what it did in its channel.
 
 Privacy: the public repo is the real boundary, so the state files stay thin.
 They carry phase, dates, probabilities, revision strings, the pass or fail
-verdict, and links. Metric values from Sumo, rh_akamai, RDS or GABI, Jira
+verdict, and links. Metric values from Sumo, rh_akamai, RDS, Jira
 text, and decision rationale in prose never land in them: that richer
 content lives in the internal site repo or behind the internal links, and
 the approver merging each seeding pull request checks the diff against this
@@ -420,10 +421,10 @@ agent's own word, this is the check that keeps unreviewed prod exposure out.
 Read only by default. Drafting test plans, MRs, PRs, state file entries and
 evidence packs is always allowed. Within the plan's named steps the agent acts
 alone. Outside the plan, or on any escalation trigger, it asks in the thread.
-It never writes to a database (GABI is SELECT only, and the dial endpoint is
+It never writes to a database (it holds no database access at all; the dial endpoint is
 its one write shaped action, possible only below the current value or up to
-the cap), never restarts or scales workers, never holds a long lived AWS or
-GABI credential (per person DM tokens only, the same flow PulpBot uses; its
+the cap), never restarts or scales workers, never holds a long lived AWS
+credential (per person DM tokens only, the same flow PulpBot uses; its
 one standing cluster credential is a read only ServiceAccount token that can
 list deployments and nothing else), never puts secrets, conversation content,
 customer domain names or tenant or org ids in this public repo, never merges
