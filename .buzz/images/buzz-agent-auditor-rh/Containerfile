@@ -19,7 +19,7 @@
 #
 # v0.2.0 is the GitHub move: the base is unchanged at v0.2.5. Bump the tag and
 # digest below deliberately.
-FROM ghcr.io/pulp/buzz-agent-base:v0.3.1@sha256:c3d580332b44edc3ab97338420223d2983fd4b2267600a0fec3ab773ed5ce751
+FROM ghcr.io/pulp/buzz-agent-base:v0.3.2@sha256:246d7dc8f919689b6a843f27c56a533f83f4f080275824831113d03530d30591
 USER root
 # Tools onto PATH; config into /opt/agent. Root owned so the running agent (an
 # arbitrary OpenShift UID in group 0) cannot rewrite its own tools, approver list or
