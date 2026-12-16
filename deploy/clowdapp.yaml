@@ -740,7 +740,7 @@ objects:
           periodSeconds: 25
           timeoutSeconds: 20
           failureThreshold: 5
-        terminationGracePeriodSeconds: 3660
+        terminationGracePeriodSeconds: 10800
         sidecars:
           - name: otel-collector
             enabled: ${{PULP_WORKER_OTEL_COLLECTOR_SIDECAR_ENABLED}}
