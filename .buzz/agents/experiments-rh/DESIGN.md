@@ -341,36 +341,39 @@ Failure mode 2, something reaches prod before stage testing finished:
 
 ## Who merges what
 
-One path is the agent's own to merge; every other path still needs a person.
-Named, so no transition is ambiguous:
+The agent's own experiment paths are the agent's own to merge; every Buzz
+path still needs a person. Named, so no transition is ambiguous:
 
-- State file (`docs/experiments/**`): the agent merges it itself, with no
-  third party reviewer (Brian's decision, 2026-12-14, Brian's Claude, staff
-  2e40cabf: experiments-rh owns its experiments end to end). The agent opens
-  and merges the pull request as the team bot hosted-pulp-bot, the login
-  every RH agent shares; that login is admin on the repository and branch
-  protection requires no approving review, so this is a charter rule, not a
-  technical one: the agent merges state files and nothing else. Before each
-  merge it checks the diff against the thin content list in the status site
-  section itself (phase, dates, probabilities, revision strings, verdict,
-  links; nothing else), including seeding pull requests, and waits for every
-  required check to pass; a failed check or a finding that questions the
-  record's facts is fixed first, never merged over. The paths sit outside the
-  Buzz paths, so merge-bot-rh is not involved and no change type is needed
-  or wanted.
-- Patch series merge at the stage gate, ship PRs, test plan docs and any
-  other code or docs outside the Buzz paths: the review line process does not
-  reach them. An approver (Brian, Dennis or Decko) merges them by hand on
-  GitHub after reading them; the plan's yes is what pre-approved the content,
-  not the merge act.
-- app-interface MRs (stage deployment, caps, env vars, cleanups): authored
-  and opened by the agent itself through the hosted-pulp/app-interface fork
-  (the group bot cannot branch in service/app-interface, so the branch is
-  pushed to the fork and the MR opened against service/app-interface), after
-  a yes in the thread naming what will be pushed. An approver reviews,
-  AppSRE merges; the agent never merges and never writes
-  service/app-interface directly. Stage rollback enables and every cap raise
-  go through this path, which is one reason each is pre-drafted.
+- The agent's own experiment pull requests: state files
+  (`docs/experiments/**`), its experiment code, the patch series merges the
+  plan names after the stage gate has fired, and its follow up pull
+  requests. The agent merges them itself, with no third party reviewer
+  (Brian's decision, 2026-12-14, Brian's Claude, staff 2e40cabf: the agent
+  owns its experiments end to end; widened 2026-12-16, staff 0ab7e7e6, from
+  the state file only rule). The agent opens and merges each pull request
+  as the team bot hosted-pulp-bot, the login every RH agent shares; that
+  login is admin on the repository and branch protection requires no
+  approving review, so this is a charter rule, not a technical one. Before
+  each state file merge it checks the diff against the thin content list in
+  the status site section itself (phase, dates, probabilities, revision
+  strings, verdict, links; nothing else), including seeding pull requests,
+  and every merge waits for every required check to pass; a failed check or
+  a finding that questions the record's facts is fixed first, never merged
+  over. These paths sit outside the Buzz paths, so merge-bot-rh is not
+  involved and no change type is needed or wanted.
+- Buzz paths (`.buzz/**`, `deploy/buzz-agents/**`): unchanged, the existing
+  definition change process owns them.
+- app-interface MRs (promotions, enable flags, caps, env vars, cleanups):
+  authored, opened and landed by the agent itself through the
+  hosted-pulp/app-interface fork (the group bot cannot branch in
+  service/app-interface, so the branch is pushed to the fork and the MR
+  opened against service/app-interface), with no yes per push (widened
+  2026-12-16, staff 0ab7e7e6). The agent /lgtms the MR once its checks pass
+  and merges it when the self service approver rules let it; when the list
+  does not yet cover alcove-bot or a Pulp identity, a person lands it until
+  that lands. The agent never writes service/app-interface directly. Stage
+  rollback enables and every cap raise go through this path, which is one
+  reason each is pre-drafted.
 - The agent's own definition files: the existing definition change type,
   review lines from the approvers, same as any agent.
 
@@ -425,8 +428,9 @@ one standing cluster credential is a read only ServiceAccount token that can
 list deployments and nothing else), never puts secrets, conversation content,
 customer domain names or tenant or org ids in this public repo, never merges
 into the shared patch series before the stage gate, never holds merge rights
-on any repository except its own state file pull requests under
-docs/experiments/** (Who merges what), never edits a pre-registered rule
+on any repository except its own experiment pull requests (state files,
+experiment code, post gate patch series merges, follow ups: Who merges
+what), never edits a pre-registered rule
 after data collection
 starts, never suppresses a variant's data, and never decides a go/no-go
 outside the pre-registered rule without a human.
