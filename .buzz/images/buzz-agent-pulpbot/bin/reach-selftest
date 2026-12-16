@@ -25,6 +25,13 @@
 # is a result, not a broken self test), 2 the table could not be produced,
 # 3 --post was asked but the message did not send. Each row's own outcome is in
 # the table.
+# The secret-broker split (leak-proofing, 2026-12-14): the session container
+# mounts no credential Secret, so without BROKER_MODE this forwards the whole
+# call to the sidecar that alone holds it (broker-client replays exit code and
+# both streams; the CLI surface is unchanged). BROKER_MODE marks the sidecar
+# itself, where the code below runs with the Secret in place.
+if [ -z "${BROKER_MODE:-}" ]; then exec broker-client reach-selftest "$@"; fi
+
 set -uo pipefail
 
 SEC="${AGENT_SECRET_DIR:-/run/secrets/agent}"
