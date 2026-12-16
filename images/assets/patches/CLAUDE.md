@@ -39,6 +39,13 @@ The separate `oci-storage-backup-setup` repository is unaffected.
 
 ## Patches
 
+### 0089 - Avoid a SAVEPOINT per batch when seeding an unversioned repository
+
+- **Package:** pulpcore
+- **Files:** `pulpcore/app/models/repository.py`
+- **Description:** `RepositoryMembership.add_content()` (the unversioned-repository seeding path) adds content in `BATCH_SIZE`-row (2000) batches and wrapped **each batch** in its own `with transaction.atomic()`. On its own that is one real transaction per batch and harmless, but `pulp_maven`'s `convert_to_unversioned` task seeds the whole base version through this method inside a single outer `transaction.atomic()` (needed so a seed failure rolls the flip back). Nested in that outer transaction, every batch becomes a **SAVEPOINT / writing subtransaction**. Converting a large repository (~5.4M artifacts observed in prod) opens ~2,700 subtransactions in one top-level transaction, overflowing each backend's 64-entry subxid cache; once overflowed, **every** backend in the cluster must consult `pg_subtrans` for tuple visibility, serializing the database on `LWLock:SubtransSLRU` for the ~55-minute duration of the conversion and stalling worker heartbeats (risking workers being marked missing and losing tasks). Fix: change the per-batch `transaction.atomic()` to `transaction.atomic(savepoint=False)`. At the top level this is unchanged (one real transaction per batch); nested in an outer transaction the batches run directly in it and open **no** subtransactions, so the subxid cache never overflows. A failed batch still aborts the enclosing transaction, so the all-or-nothing guarantee is preserved. Reported as [pulp/pulp_maven#615](https://github.com/pulp/pulp_maven/issues/615).
+- **Upstream:** root cause is in pulpcore, not pulp_maven. Fix + a discriminating unit test (`test_add_content_opens_no_savepoint_per_batch`, which asserts seeding inside an outer atomic emits zero `SAVEPOINT` statements) are on the local pulpcore branch `maven-615/fix-subtransaction-churn` (off `pulp/pulpcore` main); the region is identical in 3.126.0, so this patch applies on the pinned release. Pulpcore PR not yet opened. Drop this patch once a pulpcore release containing the change is pinned.
+
 ### 0088 - profile_artifacts S3 redirect for non-redirect domains
 
 - **Package:** pulpcore

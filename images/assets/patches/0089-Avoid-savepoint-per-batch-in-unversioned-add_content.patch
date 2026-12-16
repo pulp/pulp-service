@@ -1,0 +1,23 @@
+diff --git a/pulpcore/app/models/repository.py b/pulpcore/app/models/repository.py
+--- a/pulpcore/app/models/repository.py	2026-12-16 09:05:24.077651904 -0500
++++ b/pulpcore/app/models/repository.py	2026-12-16 09:05:24.105652016 -0500
+@@ -1892,8 +1892,17 @@
+         ordered_pks = sorted(to_add)
+         for start in range(0, len(ordered_pks), self.BATCH_SIZE):
+             chunk = ordered_pks[start : start + self.BATCH_SIZE]
+-            # Membership and path rows commit together, so a failed batch leaves neither
+-            with transaction.atomic():
++            # Membership and path rows commit together, so a failed batch leaves neither.
++            # savepoint=False keeps the membership and leaf writes of a batch atomic without
++            # opening a SAVEPOINT per batch: at the top level this is one real transaction per
++            # batch (unchanged), and when a caller wraps the whole seed in an outer atomic() --
++            # e.g. a versioned->unversioned conversion seeding millions of units -- the batches
++            # run directly in that transaction instead of as nested subtransactions. Opening a
++            # subtransaction per batch there overflows the backend's 64-entry subxid cache, which
++            # forces every backend in the cluster to consult pg_subtrans for visibility checks and
++            # serializes the database on LWLock:SubtransSLRU. A failed batch still aborts the
++            # enclosing transaction, so the all-or-nothing guarantee is preserved either way.
++            with transaction.atomic(savepoint=False):
+                 RepositoryContent.objects.bulk_create(
+                     [RepositoryContent(repository=self.repository, content_id=pk) for pk in chunk],
+                     ignore_conflicts=True,
