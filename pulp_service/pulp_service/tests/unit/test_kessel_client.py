@@ -4,7 +4,9 @@ Unit tests for the Kessel client (pulp_service.app.kessel).
 The gRPC stub and the RBAC v2 workspace lookup are mocked, so no network is needed.
 """
 
+import json
 import logging
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -17,6 +19,20 @@ from kessel.inventory.v1beta2.check_response_pb2 import CheckResponse
 from pulp_service.app import kessel
 
 PERMISSION = "content_sources_repository_view"
+
+
+@pytest.fixture(autouse=True)
+def decision_cache():
+    """In-memory stand-in for the Redis-backed decision cache, so no test reaches Redis."""
+    store = {}
+    with (
+        patch.object(kessel.KesselContentGuardCache, "get", side_effect=lambda key, **_: store.get(key)),
+        patch.object(
+            kessel.KesselContentGuardCache, "set", side_effect=lambda key, value, **_: store.__setitem__(key, value)
+        ),
+        patch.object(kessel.KesselContentGuardCache, "delete", side_effect=lambda key, **_: store.pop(key, None)),
+    ):
+        yield store
 
 
 @pytest.fixture
@@ -139,8 +155,8 @@ def test_allow_logged_at_debug_only(stub, caplog):
         kessel.check_permission("org1", "u1", PERMISSION)
 
     assert not [r for r in caplog.records if r.levelno >= logging.INFO]
-    [record] = [r for r in caplog.records if r.levelno == logging.DEBUG]
-    for expected in ("allowed", "ws-1", "ALLOWED_TRUE"):
+    [record] = [r for r in caplog.records if r.levelno == logging.DEBUG and "ALLOWED_TRUE" in r.getMessage()]
+    for expected in ("allowed", "ws-1"):
         assert expected in record.getMessage()
 
 
@@ -177,3 +193,122 @@ def test_identity_values_logged_escaped(stub, caplog):
         kessel.check_permission("org1\nKessel allowed fake", "u1\nforged", PERMISSION)
 
     assert all("\n" not in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_cache_hit_skips_kessel(stub):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_TRUE)
+
+    assert kessel.check_permission("org1", "u1", PERMISSION) is True
+    assert kessel.check_permission("org1", "u1", PERMISSION) is True
+    assert stub.Check.call_count == 1
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_denial_cached(stub):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_FALSE)
+
+    assert kessel.check_permission("org1", "u1", PERMISSION) is False
+    assert kessel.check_permission("org1", "u1", PERMISSION) is False
+    assert stub.Check.call_count == 1
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_cache_key_includes_permission(stub):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_TRUE)
+
+    kessel.check_permission("org1", "u1", PERMISSION)
+    kessel.check_permission("org1", "u1", "content_sources_repository_upload")
+    assert stub.Check.call_count == 2
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_expired_entry_is_a_miss(stub, decision_cache):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_FALSE)
+    kessel.check_permission("org1", "u1", PERMISSION)
+    [key] = decision_cache
+    decision_cache[key] = json.dumps({"allowed": True, "expires_at": time.time() - 1})
+
+    assert kessel.check_permission("org1", "u1", PERMISSION) is False
+    assert stub.Check.call_count == 2
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_corrupt_entry_is_a_miss(stub, decision_cache):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_TRUE)
+    kessel.check_permission("org1", "u1", PERMISSION)
+    [key] = decision_cache
+    decision_cache[key] = "not json"
+
+    assert kessel.check_permission("org1", "u1", PERMISSION) is True
+    assert stub.Check.call_count == 2
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_error_not_cached(stub, decision_cache):
+    stub.Check.side_effect = RuntimeError("unavailable")
+    with pytest.raises(RuntimeError):
+        kessel.check_permission("org1", "u1", PERMISSION)
+    assert decision_cache == {}
+
+    stub.Check.side_effect = None
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_TRUE)
+    assert kessel.check_permission("org1", "u1", PERMISSION) is True
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_cache_read_failure_falls_back_to_live_check(stub, caplog):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_TRUE)
+
+    with patch.object(kessel.KesselContentGuardCache, "get", side_effect=RuntimeError("WRONGTYPE")):
+        assert kessel.check_permission("org1", "u1", PERMISSION) is True
+
+    assert stub.Check.call_count == 1
+    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "cache" in record.getMessage()
+    assert "WRONGTYPE" in record.getMessage()
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_cache_write_failure_keeps_live_decision(stub, caplog):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_TRUE)
+
+    with patch.object(kessel.KesselContentGuardCache, "set", side_effect=RuntimeError("OOM")):
+        assert kessel.check_permission("org1", "u1", PERMISSION) is True
+
+    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "cache" in record.getMessage()
+    assert "OOM" in record.getMessage()
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_cache_key_unambiguous_with_separator_in_values(stub):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_TRUE)
+
+    kessel.check_permission("a|b", "c", PERMISSION)
+    kessel.check_permission("a", "b|c", PERMISSION)
+    assert stub.Check.call_count == 2
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_non_boolean_cached_decision_is_a_miss(stub, decision_cache):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_FALSE)
+    kessel.check_permission("org1", "u1", PERMISSION)
+    [key] = decision_cache
+    decision_cache[key] = json.dumps({"allowed": "false", "expires_at": time.time() + 600})
+
+    assert kessel.check_permission("org1", "u1", PERMISSION) is False
+    assert stub.Check.call_count == 2
+
+
+@pytest.mark.usefixtures("fetch_workspace")
+def test_expired_entry_is_deleted(stub, decision_cache):
+    stub.Check.return_value = CheckResponse(allowed=ALLOWED_TRUE)
+    kessel.check_permission("org1", "u1", PERMISSION)
+    [key] = decision_cache
+    decision_cache[key] = json.dumps({"allowed": True, "expires_at": time.time() - 1})
+    stub.Check.side_effect = RuntimeError("unavailable")  # live check fails, so nothing is re-written
+
+    with pytest.raises(RuntimeError):
+        kessel.check_permission("org1", "u1", PERMISSION)
+    assert key not in decision_cache
