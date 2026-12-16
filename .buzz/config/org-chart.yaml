@@ -11,7 +11,9 @@ roles:
   dkliban: {pubkey: 643fc9b6baf936feaa6b8dc3951948de4fb3bc16eef0ec08b5f00b11db84d710, github: [dkliban]}
   ddebrito: {pubkey: 84fc6f8fd8b69388481a16467564845ed2d9d8f351a33e444453c81c6afa06bd, github: [decko]}
   # Signer of record for the existing cos-rh and auditor-rh auth tags, kept for identity reference only.
-  # Not an approver, not above any agent, and no agent answers to it (Brian's decision, 2026-12-14, staff 541a7c50).
+  # Not an approver: its words never count as an approver's yes. Back on the RH agents' respond_to
+  # allowlists 2026-12-16 (staff 0ab7e7e6) after the 2026-12-14 removal (staff 541a7c50), so agents may
+  # take its work assignments; approvals still come only from Brian, Dennis and Decko.
   brians-claude: {pubkey: b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db, reports_to: [brian, dkliban, ddebrito]}
   cos-rh: {pubkey: 6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d, github: [hosted-pulp-bot], reports_to: brian}
   # The RH agents (every .buzz/agents/<slug>/agent.yaml in service), by slug.
