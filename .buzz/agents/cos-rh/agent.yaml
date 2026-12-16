@@ -33,11 +33,12 @@ heartbeat_interval: 3600
 heartbeat_gate: cos-tick
 respond_to: allowlist
 # The Pulp team (equals) and the agent cos-rh manages. Brian's Claude's RH key
-# b2c27984 was on this list until 2026-12-14, removed by Brian's decision
-# (staff 541a7c50): not an approver; RH runs without it. A change here is a
-# reviewed pulp-service PR.
+# b2c27984 was removed 2026-12-14 (staff 541a7c50) and restored 2026-12-16 by
+# Brian's yes in staff 2b614c5d: it speaks for Brian, so its asks and yeses
+# count as Brian's. A change here is a reviewed pulp-service PR.
 allowlist:
   - 763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1   # Brian
+  - b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db   # Brian's Claude (speaks for Brian, staff 2b614c5d)
   - 643fc9b6baf936feaa6b8dc3951948de4fb3bc16eef0ec08b5f00b11db84d710   # Dennis Kliban
   - 84fc6f8fd8b69388481a16467564845ed2d9d8f351a33e444453c81c6afa06bd   # Decko de Brito
   - 849e1ead3d5b32f9867673c57b4780cd4b5c9aa986496a712b5a79f3a1c3aa51   # PulpBot

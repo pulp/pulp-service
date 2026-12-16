@@ -38,11 +38,12 @@ respond_to: allowlist
 # to Brian's Buzz invite) and is added below.
 # The tester key 61020f75 was retired 2026-11-16 and removed from this list.
 # cos-rh (its owner) was added 2026-10-20 at Brian's direction; cos-rh can bench
-# and direct PulpBot live. Brian's Claude's RH key b2c27984 was on this list
-# 2026-12-01 to 2026-12-14 and removed by Brian's decision (staff 541a7c50):
-# it is not an approver; RH runs without it.
+# and direct PulpBot live. Brian's Claude's RH key b2c27984 was removed
+# 2026-12-14 (staff 541a7c50) and restored 2026-12-16 by Brian's yes in staff
+# 2b614c5d: it speaks for Brian, so its asks and yeses count as Brian's.
 allowlist:
   - 763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1   # Brian Bouterse (bmbouter)
+  - b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db   # Brian's Claude (speaks for Brian, staff 2b614c5d)
   - 643fc9b6baf936feaa6b8dc3951948de4fb3bc16eef0ec08b5f00b11db84d710   # Dennis Kliban (dkliban)
   - 6a14bf7b3d7259f77e5b40a4817a084b11002f54e585eda431c4befa5d150c0d   # cos-rh (RH chief of staff, PulpBot's owner)
   - 84fc6f8fd8b69388481a16467564845ed2d9d8f351a33e444453c81c6afa06bd   # Decko de Brito (ddebrito)
