@@ -6,8 +6,15 @@ metadata:
     build.appstudio.redhat.com/commit_sha: '{{revision}}'
     build.appstudio.redhat.com/target_branch: '{{target_branch}}'
     pipelinesascode.tekton.dev/max-keep-runs: '3'
-    pipelinesascode.tekton.dev/on-target-branch: '[main, internal]'
-    pipelinesascode.tekton.dev/on-event: '[push]'
+    # Skip the stage image build and deploy when the push touches only the
+    # Buzz agent definitions or the experiment state files: those never reach
+    # the container image, so building and deploying one wastes a rollout
+    # (staff 0ab7e7e6, 2026-12-16). A push that changes anything else still
+    # builds. The CEL expression replaces on-target-branch and on-event.
+    pipelinesascode.tekton.dev/on-cel-expression: |
+      event == "push"
+      && (target_branch == "main" || target_branch == "internal")
+      && !files.all.all(x, x.matches('^\\.buzz/') || x.matches('^docs/experiments/'))
   creationTimestamp:
   labels:
     appstudio.openshift.io/application: pulp
