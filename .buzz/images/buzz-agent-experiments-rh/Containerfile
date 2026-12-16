@@ -12,10 +12,11 @@
 # endpoint exists) mount from that same Secret. The shared CloudWatch credential
 # mounts separately as pulp-agents-cloudwatch-logs (optional until the
 # log-consumer app-interface role lands) and is read only by cloudwatch-logs.
-# Built by pulp-service CI to ghcr.io/pulp/buzz-agent-experiments-rh.
+# Built by hosted-agents CI to ghcr.io/pulp/buzz-agent-experiments-rh.
 #
 # v0.1.0 is the first tag: launch image for the DESIGN go-live steps.
 FROM ghcr.io/pulp/buzz-agent-base:v0.3.2@sha256:246d7dc8f919689b6a843f27c56a533f83f4f080275824831113d03530d30591
+LABEL org.opencontainers.image.source=https://github.com/pulp/hosted-agents
 USER root
 
 # Pinned tool versions and tarball checksums. The base image itself is pinned by
@@ -124,7 +125,7 @@ RUN apk add --no-cache gcompat tar \
  # the venv or the validator's own imports break, the build fails here. (On a
  # branch before 1861 merges the file is absent; the tag is only pushed after
  # that merge, so the fetch failing is a real build failure.)
- && curl -fsSL "https://raw.githubusercontent.com/pulp/pulp-service/main/tools/experiments/validate_state.py" \
+ && curl -fsSL "https://raw.githubusercontent.com/pulp/hosted-agents/main/tools/experiments/validate_state.py" \
       -o /tmp/validate_state.py \
  && /opt/validate-state/bin/python /tmp/validate_state.py \
  && rm -f /tmp/validate_state.py

@@ -7,6 +7,7 @@ on:
 
 jobs:
   test:
+    name: Test auditor-rh
     runs-on: ubuntu-latest
     permissions:
       contents: read

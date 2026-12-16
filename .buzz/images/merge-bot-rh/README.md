@@ -1,6 +1,6 @@
 # merge-bot-rh
 
-Merges the Pulp team's Buzz agent pull requests in pulp/pulp-service by code, so routine agent changes land without
+Merges the Pulp team's Buzz agent pull requests in pulp/hosted-agents by code, so routine agent changes land without
 anyone admin merging them. No model decides anything.
 
 **It is automation plus an audit trail, not a fence.** It merges with the hosted-pulp-bot token, which cos-rh and
@@ -10,7 +10,7 @@ code owner rule for these paths. What makes it auditable is the trailer: every m
 `Merged-by: merge-bot-rh` and `Review-events: <event ids>`, so the auditor can flag any merge on a Buzz path that lacks
 them.
 
-- **Its business:** pull requests from a branch of pulp/pulp-service itself whose every changed file is on a Buzz path
+- **Its business:** pull requests from a branch of pulp/hosted-agents itself whose every changed file is on a Buzz path
   (`.buzz/`, `deploy/buzz-agents*`, `.github/workflows/build-buzz-*`). Forks, drafts and anything else are left alone.
 - **Rules:** `.buzz/config/merge-bot/change-types.yaml` maps paths to change types, who may author each and the review
   each needs; `.buzz/config/merge-bot/roster.yaml` names the review channel (RH #staff), the org chart and the login
@@ -20,7 +20,7 @@ them.
   take PulpBot's role: none merges alone, and each needs a line from Brian's Claude or a person.
 - **Enforcement** (the bot, its config, the org chart, its build and deploy, and auditor-rh) may be authored only from
   the bmbouter login and approved only by Brian, Dennis or Decko.
-- **A review line** is a Buzz post in RH #staff: `review: pulp/pulp-service#<n> <40 hex head sha> approve`. The bot
+- **A review line** is a Buzz post in RH #staff: `review: pulp/hosted-agents#<n> <40 hex head sha> approve`. The bot
   verifies its signature itself, and counts it only from a role the type names, other than the author's and not below
   it on the org chart.
 - **Merging** is a squash pinned to the reviewed head sha. When it does not merge, it says why in one comment per head

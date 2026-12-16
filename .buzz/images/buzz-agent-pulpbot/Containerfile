@@ -7,7 +7,7 @@
 # never live in the image: nsec and auth-tag (identity 849e1ead) arrive as
 # the Secret agent-pulpbot; the standing creds (SUMO_API_URL/ACCESS_ID/ACCESS_KEY, read only by
 # sumo-search, GLITCHTIP_TOKEN, TBR_*, the Pulp netrc, GITLAB_TOKEN, GH_TOKEN, the Atlassian token and JIRA_USERNAME) mount from
-# the agent secret. Built by pulp-service CI to ghcr.io/pulp/buzz-agent-pulpbot.
+# the agent secret. Built by hosted-agents CI to ghcr.io/pulp/buzz-agent-pulpbot.
 #
 # v0.2.6 is the heartbeat-gate fix: buzz-acp grows --heartbeat-gate, so
 # agent-entrypoint's promise_gate can make PulpBot's heartbeats real (its buzz-acp
@@ -17,6 +17,7 @@
 # persistent state volume the transcripts sidecar mounts. Bump the tag and digest below
 # deliberately.
 FROM ghcr.io/pulp/buzz-agent-base:v0.3.2@sha256:246d7dc8f919689b6a843f27c56a533f83f4f080275824831113d03530d30591
+LABEL org.opencontainers.image.source=https://github.com/pulp/hosted-agents
 USER root
 
 # Pinned tool versions and tarball checksums. The base image itself is pinned by digest

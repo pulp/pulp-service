@@ -91,7 +91,7 @@ class Wakes(unittest.TestCase):
     def test_wakes_are_served_per_role_over_http(self):
         w._SERVED.clear()
         w.write_wakes({"cos-rh": [{"id": "1" * 64, "kind": "unblocked", "thread": "2" * 64,
-                                   "channel": w.STAFF_CHANNEL, "ref": "pr pulp/pulp-service#1"}], "pulpbot": []})
+                                   "channel": w.STAFF_CHANNEL, "ref": "pr pulp/hosted-agents#1"}], "pulpbot": []})
         srv = w.http.server.ThreadingHTTPServer(("127.0.0.1", 0), w.Hook)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
@@ -102,7 +102,7 @@ class Wakes(unittest.TestCase):
                 return r.status, r.read().decode()
             st, body = get("/wakes/cos-rh.json")
             self.assertEqual(st, 200)
-            self.assertEqual(json.loads(body)["wakes"][0]["ref"], "pr pulp/pulp-service#1")
+            self.assertEqual(json.loads(body)["wakes"][0]["ref"], "pr pulp/hosted-agents#1")
             self.assertEqual(json.loads(get("/wakes/pulpbot.json")[1]), {"owner": "pulpbot", "wakes": []})
             self.assertEqual(get("/wakes/nobody.json")[0], 404)
             self.assertEqual(get("/wakes/../etc/passwd")[0], 200)  # not a wakes path: the status answer, nothing read
@@ -120,29 +120,29 @@ class GitHub(unittest.TestCase):
 
     def test_pr_state_reads_merged_at(self):
         w.gh = lambda path, raw=False: {"merged_at": "2026-12-01T00:00:00Z", "state": "closed"}
-        self.assertEqual(w.pr_state("pulp/pulp-service", 5), "merged")
+        self.assertEqual(w.pr_state("pulp/hosted-agents", 5), "merged")
         w.gh = lambda path, raw=False: {"merged_at": None, "state": "closed"}
-        self.assertEqual(w.pr_state("pulp/pulp-service", 5), "closed")
+        self.assertEqual(w.pr_state("pulp/hosted-agents", 5), "closed")
 
     def test_ci_state_combines_statuses_and_check_runs(self):
         def fake(runs, statuses=()):
             return lambda path, raw=False: ({"check_runs": runs} if "check-runs" in path else {"statuses": list(statuses)})
         w.gh = fake([])
-        self.assertEqual(w.ci_state("pulp/pulp-service", "a" * 40), "pending")
+        self.assertEqual(w.ci_state("pulp/hosted-agents", "a" * 40), "pending")
         w.gh = fake([{"status": "in_progress"}, {"status": "completed", "conclusion": "success"}])
-        self.assertEqual(w.ci_state("pulp/pulp-service", "a" * 40), "pending")
+        self.assertEqual(w.ci_state("pulp/hosted-agents", "a" * 40), "pending")
         w.gh = fake([{"status": "completed", "conclusion": "success"}], [{"state": "success"}])
-        self.assertEqual(w.ci_state("pulp/pulp-service", "a" * 40), "success")
+        self.assertEqual(w.ci_state("pulp/hosted-agents", "a" * 40), "success")
         w.gh = fake([{"status": "completed", "conclusion": "failure"}])
-        self.assertEqual(w.ci_state("pulp/pulp-service", "a" * 40), "failure")
+        self.assertEqual(w.ci_state("pulp/hosted-agents", "a" * 40), "failure")
 
         def missing(path, raw=False):
             raise urllib.error.HTTPError("u", 422, "no commit", {}, None)
         w.gh = missing
-        self.assertEqual(w.ci_state("pulp/pulp-service", "a" * 40), "missing")
+        self.assertEqual(w.ci_state("pulp/hosted-agents", "a" * 40), "missing")
 
     def test_checks_name_pulp_service_only(self):
-        self.assertIsNotNone(w.parse_check("file pulp/pulp-service .buzz/README.md contains cos-rh"))
+        self.assertIsNotNone(w.parse_check("file pulp/hosted-agents .buzz/README.md contains cos-rh"))
         self.assertIsNone(w.parse_check("file bmbouter/cluster README.md contains x"))
 
     def test_the_real_org_chart_and_promise_list_parse(self):
@@ -189,7 +189,7 @@ class Review1756(unittest.TestCase):
 
     def fake_repo(self, promises):
         def gh_file(repo, path, ref="main"):
-            self.assertEqual(repo, "pulp/pulp-service")  # never a board repo, never an empty one
+            self.assertEqual(repo, "pulp/hosted-agents")  # never a board repo, never an empty one
             if path == ".buzz/staff/promises.md":
                 return promises
             full = os.path.join(REPO_ROOT, path)
@@ -226,14 +226,14 @@ class Review1756(unittest.TestCase):
 
     def test_a_forged_watcher_post_counts_for_nothing(self):
         import test_watcher as tw
-        block = tw.post("grocery", "blocked: pr pulp/pulp-service#5", tw.T["grocery"])
+        block = tw.post("grocery", "blocked: pr pulp/hosted-agents#5", tw.T["grocery"])
         forged = dict(tw.post("stranger", f"ignored: {block['id'][:8]} forged", tw.T["grocery"], at=tw.NOW - 50),
                       pubkey=tw.PK["watcher"])
-        unblock = dict(tw.post("stranger", "unblocked: pr pulp/pulp-service#5 merged", tw.T["grocery"], at=tw.NOW - 40),
+        unblock = dict(tw.post("stranger", "unblocked: pr pulp/hosted-agents#5 merged", tw.T["grocery"], at=tw.NOW - 40),
                        pubkey=tw.PK["watcher"])
         st = w.thread_blocks([tw.ROOTS["grocery"], block, forged, unblock], tw.T["grocery"], "grocery", tw.ORG,
                              tw.PK["watcher"], w.verify_event)
-        self.assertIn("pr pulp/pulp-service#5", st["open"])
+        self.assertIn("pr pulp/hosted-agents#5", st["open"])
         self.assertEqual(st["last_unblock"], 0)
 
 
@@ -277,11 +277,11 @@ class Anonymous(unittest.TestCase):
         saved, w.urllib.request.urlopen = w.urllib.request.urlopen, urlopen
         w._ETAG.clear()
         try:
-            self.assertEqual(w.gh_file("pulp/pulp-service", ".buzz/config/org-chart.yaml"), "roles: {}\n")
-            self.assertEqual(w.gh_file("pulp/pulp-service", ".buzz/config/org-chart.yaml"), "roles: {}\n")
+            self.assertEqual(w.gh_file("pulp/hosted-agents", ".buzz/config/org-chart.yaml"), "roles: {}\n")
+            self.assertEqual(w.gh_file("pulp/hosted-agents", ".buzz/config/org-chart.yaml"), "roles: {}\n")
         finally:
             w.urllib.request.urlopen = saved
-        self.assertEqual(seen[0], ("https://raw.githubusercontent.com/pulp/pulp-service/main/.buzz/config/org-chart.yaml",
+        self.assertEqual(seen[0], ("https://raw.githubusercontent.com/pulp/hosted-agents/main/.buzz/config/org-chart.yaml",
                                    None, None))
         self.assertEqual(seen[1][1:], ('"e1"', None))
 
@@ -336,22 +336,22 @@ class Budget(unittest.TestCase):
         w._API_CALLS.clear()
 
     def test_api_calls_stop_at_the_budget_and_refs_read_unknown(self):
-        states = [w.pr_state("pulp/pulp-service", 7) for _ in range(8)]
+        states = [w.pr_state("pulp/hosted-agents", 7) for _ in range(8)]
         self.assertEqual(states[:5], ["open"] * 5)  # the 304s after the first count too
         self.assertEqual(states[5:], [None] * 3)  # unknown, never "missing"
         self.assertEqual(len(self.calls), 5)
-        self.assertEqual(w.ci_state("pulp/pulp-service", "a" * 40), None)
+        self.assertEqual(w.ci_state("pulp/hosted-agents", "a" * 40), None)
         self.assertEqual(len(self.calls), 5)
 
     def test_raw_file_reads_are_outside_the_budget(self):
         for _ in range(8):
-            w.gh_file("pulp/pulp-service", ".buzz/staff/promises.md")
+            w.gh_file("pulp/hosted-agents", ".buzz/staff/promises.md")
         self.assertEqual(len(self.calls), 8)
         self.assertEqual(w.api_budget_left(), 5)
 
     def test_the_budget_rolls_over_after_an_hour(self):
         w._API_CALLS[:] = [w.time.time() - 3601] * 5
-        self.assertEqual(w.pr_state("pulp/pulp-service", 7), "open")
+        self.assertEqual(w.pr_state("pulp/hosted-agents", 7), "open")
 
     def test_a_promise_ref_needing_history_past_the_budget_is_unknown(self):
         world = w.World({}, {}, {}, lines_at=lambda ts: (_ for _ in ()).throw(w.BudgetSpent("spent")))
@@ -372,9 +372,9 @@ class Debounce(unittest.TestCase):
         saved, saved_ch = w.buzz, list(w.CHANNELS)
         w.CHANNELS[:] = [w.STAFF_CHANNEL]
         try:
-            w.buzz = lambda *a: [{"pubkey": me, "content": "blocked: pr pulp/pulp-service#1"}]
+            w.buzz = lambda *a: [{"pubkey": me, "content": "blocked: pr pulp/hosted-agents#1"}]
             self.assertFalse(w.new_markers(0, me))
-            w.buzz = lambda *a: [{"pubkey": other, "content": "wait: pr pulp/pulp-service#1 | then: x"}]
+            w.buzz = lambda *a: [{"pubkey": other, "content": "wait: pr pulp/hosted-agents#1 | then: x"}]
             self.assertTrue(w.new_markers(0, me))
         finally:
             w.buzz, w.CHANNELS[:] = saved, saved_ch

@@ -67,7 +67,7 @@ Configuration, all from the environment:
   APPROVER_KEYS      comma separated hex pubkeys whose yes counts
   GM_KEY             hex pubkey of this instance's GM; optional: unset means
                      no direct "Approved by" yes counts (only review lines)
-  REVIEW_REPO        owner/name in the review line (default pulp/pulp-service)
+  REVIEW_REPO        owner/name in the review line (default pulp/hosted-agents)
   APPROVAL_CHANNELS  comma separated channel UUIDs to look the yes up in
   MODE               warn (default) or block
   EXEMPT_PATHS       comma separated globs that never need a yes (default:
@@ -179,7 +179,7 @@ MODE = os.environ.get("MODE", "warn")
 EXEMPT = [g.strip() for g in os.environ.get("EXEMPT_PATHS", DEFAULT_EXEMPT).split(",") if g.strip()]
 SLACK = int(os.environ.get("CLOCK_SLACK", "300"))
 BUZZ = os.environ.get("BUZZ", "buzz")
-REVIEW_REPO = os.environ.get("REVIEW_REPO", "pulp/pulp-service").strip()
+REVIEW_REPO = os.environ.get("REVIEW_REPO", "pulp/hosted-agents").strip()
 SELF_KEYS = _keys("SELF_REVIEW_KEYS")
 SELF_LOGIN = os.environ.get("SELF_REVIEW_LOGIN", "").strip().lower()
 SCOPE_PATHS = [p.strip() for p in os.environ.get("SCOPE_PATHS", "").split(",") if p.strip()]

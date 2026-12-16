@@ -35,7 +35,7 @@ respond_to: allowlist
 # The Pulp team (equals) and the agent cos-rh manages. Brian's Claude's RH key
 # b2c27984 was removed 2026-12-14 (staff 541a7c50) and restored 2026-12-16 by
 # Brian's yes in staff 2b614c5d: it speaks for Brian, so its asks and yeses
-# count as Brian's. A change here is a reviewed pulp-service PR.
+# count as Brian's. A change here is a reviewed hosted-agents PR.
 allowlist:
   - 763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1   # Brian
   - b2c27984dfa4d40e8a221f76015b51202856735a3e65df03e374114419d2b4db   # Brian's Claude (speaks for Brian, staff 2b614c5d)

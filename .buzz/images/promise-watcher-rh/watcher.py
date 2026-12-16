@@ -2,9 +2,9 @@
 """promise-watcher-rh: the RH org's copy of Personal's promise-watcher (bmbouter/cluster images/promise-watcher,
 copied 2026-12-01 for RH parity phase C; code is copied, never shared at runtime). Differences from Personal:
 
-- Forge: GitHub. Promises, the org chart and agent definitions are read from pulp/pulp-service main
+- Forge: GitHub. Promises, the org chart and agent definitions are read from pulp/hosted-agents main
   (.buzz/staff/promises.md, .buzz/config/org-chart.yaml, .buzz/agents/<slug>/agent.yaml). `pr` and `github` refs
-  both read GitHub; checks and `file` refs name pulp/pulp-service; `ci <repo> <sha>` reads GitHub commit statuses
+  both read GitHub; checks and `file` refs name pulp/hosted-agents; `ci <repo> <sha>` reads GitHub commit statuses
   and check runs. It polls; there are no webhooks.
 - No board: `decision` refs are refused (RH has no board). No promise posts;
   cos-rh opens promise PRs itself. No exec-audit job.
@@ -62,7 +62,7 @@ heartbeat gate's promise-check in agent-base fetches its own file and wakes the 
 holds this watcher's key: its mentions wake no one, the gate does.
 
 Personal's fourth job (promise posts opened as PRs from the watcher's own forge login) is left out: on RH an owner's promise line
-lands through a pulp/pulp-service PR that merge-bot-rh merges.
+lands through a pulp/hosted-agents PR that merge-bot-rh merges.
 
 Fifth job (Brian, 2026-12-01, #staff 8c76ebc5, goal upkeep/no-silent-stops, pieces C1, A2 and A3): waits and asks,
 read each full pass from every agent's home channel and CHANNELS over the last STOP_WINDOW_S ("Waits and asks"
@@ -73,7 +73,7 @@ person), and `blocked: ask <id>` resolves when it is
 answered. The owners' wakes files carry wait, asked and answered wakes beside the promise ones.
 
 Sixth job (Brian, 2026-12-01, #staff 8c76ebc5, goal upkeep/no-silent-stops, pieces B1 to B3): freshness. Every
-FRESHNESS_S it reads each declared output's age (.buzz/config/freshness.yaml on pulp/pulp-service, agents'
+FRESHNESS_S it reads each declared output's age (.buzz/config/freshness.yaml on pulp/hosted-agents, agents'
 agent.yaml `outputs:`, and each agent's liveness from its transcripts sidecar's tick port, buzz-transcripts v0.1.4 up); a stale one gets a top level `stale: <id> ...`
 post in its owner's home channel and a stale wake, `fresh: <id>` in that thread once it moves, and one `escalated:
 stale <id>` up the org chart after STALE_ESCALATE_S of owner silence ("Freshness" below).
@@ -100,7 +100,7 @@ import yaml
 
 GITHUB_API = os.environ.get("GITHUB_API", "https://api.github.com")
 GITHUB_RAW = os.environ.get("GITHUB_RAW", "https://raw.githubusercontent.com")
-# No GitHub credential (review of pulp-service#1756): pulp/pulp-service is public, so every read is anonymous. Files
+# No GitHub credential (review of pulp-service#1756): pulp/hosted-agents is public, so every read is anonymous. Files
 # come from raw.githubusercontent.com, outside the API's limit. API reads (PR state, CI, commit history) count against
 # GitHub's anonymous 60 an hour, which is per egress IP and shared with every other tenant behind it; a conditional
 # 304 counts too (measured). So this keeps its own budget: at most API_BUDGET API calls in any rolling hour, and a
@@ -116,7 +116,7 @@ CHANNELS = [c for c in os.environ.get("CHANNELS", "").split(",") if c]
 # 2026-11-19): a Personal agent's promises live in its home channel, which merge-bot requires a new line to link, so
 # the lines say where to read and poll besides CHANNELS. A channel this watcher holds no seat in fails to read, logged.
 _LINE_CHANNELS = set()
-AGENTS_REPO = os.environ.get("AGENTS_REPO", "pulp/pulp-service")
+AGENTS_REPO = os.environ.get("AGENTS_REPO", "pulp/hosted-agents")
 BOARD_REPO = ""  # RH has no board: decision refs are refused
 GITHUB_REFS = True  # pr and github refs both read GitHub
 PORT = int(os.environ.get("PORT", "8080"))
@@ -162,7 +162,7 @@ PROMISE_LINE = re.compile(r"\A- owner: (?P<owner>[a-z0-9][a-z0-9-]{0,38}) \| don
 # A check (bc-verify, Brian 2026-11-16): a condition at the end of a promise line that code tests. merge-bot decides
 # which lines may carry one and tests it again itself before it takes this watcher's `verified` (cluster
 # images/merge-bot/changetypes.py, "Checks"); this is the watcher's own, separate test.
-_CHECK_REPO = r"(?:pulp/pulp-service)"
+_CHECK_REPO = r"(?:pulp/(?:hosted-agents|pulp-service))"
 CHECK = re.compile(r"\A(?:pr (?P<pr_repo>" + _CHECK_REPO + r")#(?P<pr_n>[1-9][0-9]{0,8}) merged"
                    r"|file (?P<repo>" + _CHECK_REPO + r") (?P<path>[A-Za-z0-9_.-]{1,100}(?:/[A-Za-z0-9_.-]{1,100}){0,15})"
                    r" (?P<op>contains|lacks) (?P<text>\S(?:.{0,198}\S)?))\Z")
@@ -1370,7 +1370,7 @@ def new_markers(since, me=""):
 
 # ---------- Freshness (the sixth job; Brian, 2026-12-01, #staff 8c76ebc5, goal upkeep/no-silent-stops, B1 to B3) ----------
 #
-# An output declares how fresh it should be: in .buzz/config/freshness.yaml on pulp/pulp-service (FRESHNESS_REPO; platform
+# An output declares how fresh it should be: in .buzz/config/freshness.yaml on pulp/hosted-agents (FRESHNESS_REPO; platform
 # outputs, each naming its owner role) or in an agent's agent.yaml `outputs:` (its own outputs; the owner is the
 # agent). Each has an id, a max age and one source: the last commit on a GitHub branch, or a time field in a JSON file
 # on GitHub. The file's `liveness:` block adds one output per agent role with a home channel whose agent.yaml
@@ -1387,7 +1387,7 @@ def new_markers(since, me=""):
 # posts are the state, as for asks; a stale thread older than STALE_WINDOW_S is not read, so a still stale output
 # gets a new post then, as a reminder.
 
-FRESHNESS_REPO = AGENTS_REPO  # RH: .buzz/config/freshness.yaml on pulp/pulp-service
+FRESHNESS_REPO = AGENTS_REPO  # RH: .buzz/config/freshness.yaml on pulp/hosted-agents
 FRESHNESS_PATH = ".buzz/config/freshness.yaml"
 FRESHNESS_S = int(os.environ.get("FRESHNESS_S", "1800"))
 STALE_ESCALATE_S = int(os.environ.get("STALE_ESCALATE_S", str(4 * 3600)))

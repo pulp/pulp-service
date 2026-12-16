@@ -30,45 +30,45 @@ class Wakes(unittest.TestCase):
         self.assertEqual(got["grocery"], [])
 
     def test_an_unblock_newer_than_the_owner_wakes_it(self):
-        block = post("grocery", "blocked: pr pulp/pulp-service#9", GROC, at=NOW - 500)
-        unb = post("watcher", "unblocked: pr pulp/pulp-service#9 merged\ngrocery: work it now.", GROC, at=NOW - 400)
+        block = post("grocery", "blocked: pr pulp/hosted-agents#9", GROC, at=NOW - 500)
+        unb = post("watcher", "unblocked: pr pulp/hosted-agents#9 merged\ngrocery: work it now.", GROC, at=NOW - 400)
         got = wakes([block, unb])["grocery"]
         self.assertEqual(got, [{"id": unb["id"], "kind": "unblocked", "thread": GROC, "channel": CH,
-                                "ref": "pr pulp/pulp-service#9"}])
+                                "ref": "pr pulp/hosted-agents#9"}])
 
     def test_an_owner_post_after_the_unblock_ends_the_wake(self):
-        block = post("grocery", "blocked: pr pulp/pulp-service#9", GROC, at=NOW - 500)
-        unb = post("watcher", "unblocked: pr pulp/pulp-service#9 merged", GROC, at=NOW - 400)
+        block = post("grocery", "blocked: pr pulp/hosted-agents#9", GROC, at=NOW - 500)
+        unb = post("watcher", "unblocked: pr pulp/hosted-agents#9 merged", GROC, at=NOW - 400)
         moved = post("grocery", "picked it up", GROC, at=NOW - 300)
         self.assertEqual(wakes([block, unb, moved])["grocery"], [])
 
     def test_a_restart_notice_is_not_the_owner_moving(self):
-        block = post("grocery", "blocked: pr pulp/pulp-service#9", GROC, at=NOW - 500)
-        unb = post("watcher", "unblocked: pr pulp/pulp-service#9 merged", GROC, at=NOW - 400)
+        block = post("grocery", "blocked: pr pulp/hosted-agents#9", GROC, at=NOW - 500)
+        unb = post("watcher", "unblocked: pr pulp/hosted-agents#9 merged", GROC, at=NOW - 400)
         stop = post("grocery", "Restarting now. Back in a few minutes; anything sent meanwhile is picked up when I return.", GROC, at=NOW - 390)
         back = post("grocery", "Back.", GROC, at=NOW - 300)
         self.assertEqual([x["id"] for x in wakes([block, unb, stop, back])["grocery"]], [unb["id"]])
 
     def test_still_blocked_on_another_ref_does_not_wake(self):
-        b1 = post("grocery", "blocked: pr pulp/pulp-service#9", GROC, at=NOW - 500)
+        b1 = post("grocery", "blocked: pr pulp/hosted-agents#9", GROC, at=NOW - 500)
         b2 = post("grocery", "blocked: decision gm-certs", GROC, at=NOW - 499)
-        unb = post("watcher", "unblocked: pr pulp/pulp-service#9 merged", GROC, at=NOW - 400)
+        unb = post("watcher", "unblocked: pr pulp/hosted-agents#9 merged", GROC, at=NOW - 400)
         self.assertEqual(wakes([b1, b2, unb])["grocery"], [])
 
     def test_an_unblock_from_anyone_else_or_forged_does_not_wake(self):
-        block = post("grocery", "blocked: pr pulp/pulp-service#9", GROC, at=NOW - 500)
-        fake = post("stranger", "unblocked: pr pulp/pulp-service#9 merged", GROC, at=NOW - 400)
-        forged = dict(post("watcher", "unblocked: pr pulp/pulp-service#9 merged", GROC, at=NOW - 400), content="unblocked: pr x/y#1")
+        block = post("grocery", "blocked: pr pulp/hosted-agents#9", GROC, at=NOW - 500)
+        fake = post("stranger", "unblocked: pr pulp/hosted-agents#9 merged", GROC, at=NOW - 400)
+        forged = dict(post("watcher", "unblocked: pr pulp/hosted-agents#9 merged", GROC, at=NOW - 400), content="unblocked: pr x/y#1")
         self.assertEqual(wakes([block, fake, forged])["grocery"], [])
 
     def test_a_check_that_holds_wakes_the_owner_once_per_verified(self):
         lines = dict(LINES)
-        lines[GROC] = dict(line("grocery"), check="pr pulp/pulp-service#537 merged")
+        lines[GROC] = dict(line("grocery"), check="pr pulp/hosted-agents#537 merged")
         ver = post("watcher", "verified", GROC, at=NOW - 200)
-        note = post("watcher", "checked: pr pulp/pulp-service#537 merged holds (merged)", GROC, at=NOW - 199)
+        note = post("watcher", "checked: pr pulp/hosted-agents#537 merged holds (merged)", GROC, at=NOW - 199)
         got = wakes([ver, note], lines=lines)["grocery"]
         self.assertEqual(got, [{"id": ver["id"], "kind": "check", "thread": GROC, "channel": CH,
-                                "ref": "pr pulp/pulp-service#537 merged"}])
+                                "ref": "pr pulp/hosted-agents#537 merged"}])
         # A verified on a line with no check wakes no one (only a check's verified is the watcher's to post).
         self.assertEqual(wakes([ver, note])["grocery"], [])
 

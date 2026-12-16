@@ -59,9 +59,9 @@ ask 'Waiting on cos-rh: x\n' --to cos-rh --channel $CH --reply-to $ROOT
 check "ask: no Waiting on prefix of its own" '[ "$rc" = 2 ]'
 
 export FAKE_RESULT="$(res)"
-wf --channel $CH --for "pr pulp/pulp-service#12" --then "ship pulpbot" --about "$CH/$ROOT"
-check "wait-for: exit 0, top level, the watcher's shape" '[ "$rc" = 0 ] && [[ "$out" == "wait-for: registered $EV"* ]] && ! grep -qx -- "--reply-to" "$D/args" && [ "$(head -1 "$D/stdin")" = "wait: pr pulp/pulp-service#12 | then: ship pulpbot" ] && [ "$(sed -n 2p "$D/stdin")" = "for: $CH/$ROOT" ]'
-for ref in "ci pulp/pulp-service $SHA" "until 2026-12-02T09:00Z" "ask $EV" "file pulp/pulp-service .buzz/config/a.yaml contains x: 1" "promise abcdef12"; do
+wf --channel $CH --for "pr pulp/hosted-agents#12" --then "ship pulpbot" --about "$CH/$ROOT"
+check "wait-for: exit 0, top level, the watcher's shape" '[ "$rc" = 0 ] && [[ "$out" == "wait-for: registered $EV"* ]] && ! grep -qx -- "--reply-to" "$D/args" && [ "$(head -1 "$D/stdin")" = "wait: pr pulp/hosted-agents#12 | then: ship pulpbot" ] && [ "$(sed -n 2p "$D/stdin")" = "for: $CH/$ROOT" ]'
+for ref in "ci pulp/hosted-agents $SHA" "until 2026-12-02T09:00Z" "ask $EV" "file pulp/hosted-agents .buzz/config/a.yaml contains x: 1" "promise abcdef12"; do
   wf --channel $CH --for "$ref" --then "go on"
   check "wait-for ref: $ref" '[ "$rc" = 0 ] && [ "$(head -1 "$D/stdin")" = "wait: $ref | then: go on" ]'
 done
