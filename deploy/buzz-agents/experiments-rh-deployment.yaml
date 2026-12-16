@@ -60,7 +60,7 @@ spec:
       - name: agent
         # buzz-agent-experiments-rh-v0.1.1 (run 49236357460, built from
         # d6dfa0b8), pinned by registry digest like the other agents.
-        image: ghcr.io/pulp/buzz-agent-experiments-rh@sha256:fc80a6e23d029a49bfec99c7809fac1dcc500c4c8d8c23c8d90533c4c6ad20e0
+        image: ghcr.io/pulp/buzz-agent-experiments-rh@sha256:97a70919446edb76a69ea88ff4a706a486b547aedb326b6c602372406ff6641f  # v0.1.4 (d14f3cf5), registry digest
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
@@ -71,7 +71,7 @@ spec:
         - name: AGENT_SLUG
           value: experiments-rh
         - name: AGENT_REVISION
-          value: v0.1.1
+          value: v0.1.4
         - name: AGENT_DEFINITION_REPO
           value: https://github.com/pulp/pulp-service.git
         - name: AGENT_DEFINITION_REF
@@ -124,6 +124,15 @@ spec:
         # Minted with the identity by Brian's Claude 2026-12-11 (bench event
         # 2cbd67cc); signed by cos-rh's NIP-OA tag in
         # .buzz/agents/experiments-rh/auth-tag.
+        # Phase 2 pair, the only credential the session container holds: the nsec
+        # as an env value and the MaaS key above. The clearance, CloudWatch, GitLab,
+        # Jira and Sumo credentials moved to the secret-broker sidecar, which serves
+        # the wrapper stubs on 127.0.0.1:8787.
+        - name: BUZZ_PRIVATE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: agent-experiments-rh
+              key: nsec
         - name: AGENT_PUBKEY
           value: 7f748f5261d5bdd9590b88989855f212a0218c4d81de9cf2a80c5d290b3b53bd
         - name: PRESTOP
@@ -149,6 +158,68 @@ spec:
           mountPath: /home/agent
         - name: session
           mountPath: /run/agent-session
+      # The secret-broker sidecar (leak-proofing, 2026-12-14): the only container
+      # besides the transcripts sidecar that mounts a credential Secret. It serves
+      # the allowlisted wrapper calls on 127.0.0.1 only (clearance-watch,
+      # cloudwatch-logs, gabi, glab, jira, sumo, git push) and runs the leak alarm.
+      - name: broker
+        image: ghcr.io/pulp/buzz-agent-experiments-rh@sha256:97a70919446edb76a69ea88ff4a706a486b547aedb326b6c602372406ff6641f  # v0.1.4 (d14f3cf5), registry digest
+        imagePullPolicy: IfNotPresent
+        command:
+        - /usr/local/bin/broker-start
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        env:
+        - name: BROKER_MODE
+          value: '1'
+        - name: AGENT_SLUG
+          value: experiments-rh
+        - name: HOME
+          value: /home/agent
+        # The alarm signs as this pod's agent identity and posts to the bench
+        # channel, mentioning Brian (approver lists dropped Brian's Claude,
+        # staff 541a7c50 / PR 1892).
+        - name: BUZZ_RELAY_URL
+          value: wss://buzz-rh.bouterse.casa
+        - name: BUZZ_PRIVATE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: agent-experiments-rh
+              key: nsec
+        - name: ALARM_CHANNEL
+          value: 8e6e9fac-1d88-4354-b0d4-a61c375a2b37
+        - name: ALARM_MENTION
+          value: 763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1
+        # The state PVC mounted one level under TRANSCRIPTS_ROOT, the layout the
+        # alarm's glob expects: /state/rh/claude/projects/*/*.jsonl.
+        - name: TRANSCRIPTS_ROOT
+          value: /state
+        - name: BROKER_TOOLS
+          value: clearance-watch,cloudwatch-logs,gabi-query,git-credential-broker,glab,jira-selftest,sumo-search
+        - name: BROKER_SPAWN_TOOLS
+          value: jira-mcp
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8787
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        volumeMounts:
+        - name: state
+          mountPath: /state/rh
+          readOnly: true
+        - name: broker-home
+          mountPath: /home/agent
         - name: agent-secret
           mountPath: /run/secrets/agent
           readOnly: true
@@ -217,6 +288,8 @@ spec:
         persistentVolumeClaim:
           claimName: buzz-agent-experiments-rh-state
       - name: home
+        emptyDir: {}
+      - name: broker-home
         emptyDir: {}
       - name: session
         emptyDir:

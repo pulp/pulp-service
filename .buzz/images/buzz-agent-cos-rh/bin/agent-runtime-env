@@ -14,8 +14,14 @@ _agent_runtime_env() {
   state=${AGENT_STATE_DIR:-/state}
   def_dir=$state/definition/.buzz/agents/${AGENT_SLUG:?}
   sec=${AGENT_SECRET_DIR:-/run/secrets/agent}
+  # The nsec reaches the caller either way the pod provides it: from the mounted
+  # Secret file (the pre-broker pods), or already exported as BUZZ_PRIVATE_KEY by
+  # a secretKeyRef env (the secret-broker split, the phase 2 pair's first half:
+  # the session container mounts no credential Secret at all). The file wins when
+  # both are present, mirroring agent-entrypoint.
   if [ -s "$sec/nsec" ]; then export BUZZ_PRIVATE_KEY="$(cat "$sec/nsec")"
-  else echo "agent-runtime-env: nsec missing" >&2; return 1; fi
+  elif [ -n "${BUZZ_PRIVATE_KEY:-}" ]; then :
+  else echo "agent-runtime-env: nsec missing and BUZZ_PRIVATE_KEY unset" >&2; return 1; fi
   [ -f "$def_dir/agent.yaml" ] || { echo "agent-runtime-env: no definition at $def_dir" >&2; return 1; }
   eval "$(definition-env "$def_dir/agent.yaml")" || { echo "agent-runtime-env: definition-env failed" >&2; return 1; }
   if [ -s "$def_dir/auth-tag" ]; then export BUZZ_AUTH_TAG="$(tr -d '\n' < "$def_dir/auth-tag")"

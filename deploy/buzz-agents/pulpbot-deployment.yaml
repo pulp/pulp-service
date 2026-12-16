@@ -33,7 +33,7 @@ spec:
       terminationGracePeriodSeconds: 300
       containers:
       - name: agent
-        image: ghcr.io/pulp/buzz-agent-pulpbot@sha256:1d28a7bc18ac9754f0f9509be35337269aa2a453b4db9aa8c3e3bd7a14e5e0b6  # v0.1.18 (d6dfa0b8), registry digest
+        image: ghcr.io/pulp/buzz-agent-pulpbot@sha256:bd32a3df6a0e7884186571a6805881790efd5ea94cabe649d76b34cc1aedd633  # v0.1.21 (d14f3cf5), registry digest
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
@@ -44,7 +44,7 @@ spec:
         - name: AGENT_SLUG
           value: pulpbot
         - name: AGENT_REVISION
-          value: v0.1.18
+          value: v0.1.21
         - name: AGENT_DEFINITION_REPO
           value: https://github.com/pulp/pulp-service.git
         - name: AGENT_DEFINITION_REF
@@ -94,8 +94,15 @@ spec:
           value: localhost,127.0.0.1,.svc,.cluster.local,10.128.0.0/14,172.30.0.0/16
         - name: DISABLE_TELEMETRY
           value: '1'
-        - name: GITEA_TOKEN_FILE
-          value: /run/secrets/gitea/token
+        # Phase 2 pair, the only credential the session container holds: the nsec
+        # as an env value and the MaaS key above. The GitLab, Gitea and CloudWatch
+        # credentials moved to the secret-broker sidecar, which serves the wrapper
+        # stubs on 127.0.0.1:8787.
+        - name: BUZZ_PRIVATE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: agent-pulpbot
+              key: nsec
         - name: AGENT_PUBKEY
           value: 849e1ead3d5b32f9867673c57b4780cd4b5c9aa986496a712b5a79f3a1c3aa51
         - name: STAFF_CHANNEL
@@ -123,6 +130,75 @@ spec:
           mountPath: /home/agent
         - name: session
           mountPath: /run/agent-session
+      # The secret-broker sidecar (leak-proofing, 2026-12-14): the only container
+      # besides the transcripts sidecar that mounts a credential Secret. It serves
+      # the allowlisted wrapper calls on 127.0.0.1 only (cloudwatch-logs, gabi,
+      # glab, jira, pulp-api, sumo, git push) and runs the transcript leak alarm;
+      # reach-selftest moved here too, so it holds the credentials it checks.
+      - name: broker
+        image: ghcr.io/pulp/buzz-agent-pulpbot@sha256:bd32a3df6a0e7884186571a6805881790efd5ea94cabe649d76b34cc1aedd633  # v0.1.21 (d14f3cf5), registry digest
+        imagePullPolicy: IfNotPresent
+        command:
+        - /usr/local/bin/broker-start
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        env:
+        - name: BROKER_MODE
+          value: '1'
+        - name: AGENT_SLUG
+          value: pulpbot
+        - name: HOME
+          value: /home/agent
+        # The alarm signs as this pod's agent identity and posts to the bench
+        # channel, mentioning Brian (approver lists dropped Brian's Claude,
+        # staff 541a7c50 / PR 1892).
+        - name: BUZZ_RELAY_URL
+          value: wss://buzz-rh.bouterse.casa
+        - name: BUZZ_PRIVATE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: agent-pulpbot
+              key: nsec
+        - name: ALARM_CHANNEL
+          value: b161c068-e2bb-4639-9b2b-e55f53cb8c81
+        - name: ALARM_MENTION
+          value: 763c87084f3b5afb6c422411601d135c57545bdc14a8d46499c1130c1b5735c1
+        # The state PVC mounted one level under TRANSCRIPTS_ROOT, the layout the
+        # alarm's glob expects: /state/rh/claude/projects/*/*.jsonl.
+        - name: TRANSCRIPTS_ROOT
+          value: /state
+        - name: GITEA_TOKEN_FILE
+          value: /run/secrets/gitea/token
+        - name: BROKER_TOOLS
+          value: cloudwatch-logs,gabi-query,git-credential-broker,glab,jira-selftest,pulp-api,reach-selftest,sumo-search
+        - name: BROKER_SPAWN_TOOLS
+          value: jira-mcp
+        # Start-of-pod self test in the sidecar, where the credentials live
+        # (PR 1882): reach-selftest moves out of the session container.
+        - name: BROKER_BOOT_COMMAND
+          value: /usr/local/bin/reach-selftest
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8787
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        volumeMounts:
+        - name: state
+          mountPath: /state/rh
+          readOnly: true
+        - name: broker-home
+          mountPath: /home/agent
         - name: agent-secret
           mountPath: /run/secrets/agent
           readOnly: true
@@ -195,6 +271,8 @@ spec:
         persistentVolumeClaim:
           claimName: buzz-agent-pulpbot-state
       - name: home
+        emptyDir: {}
+      - name: broker-home
         emptyDir: {}
       - name: session
         emptyDir:

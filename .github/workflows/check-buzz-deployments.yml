@@ -1,0 +1,23 @@
+name: Check buzz deployments
+
+# The leak-proofing backstop (2026-12-14 goal, PR 3): the session container of
+# an RH agent pod must hold no credential Secret, only the phase 2 pair. The
+# check runs on every deploy/buzz-agents change so a future edit cannot quietly
+# mount a Secret back into the session container.
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/buzz-agents/**'
+      - 'tools/agents/check-session-secrets.py'
+      - '.github/workflows/check-buzz-deployments.yml'
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check session containers hold no credential Secret
+        run: python3 tools/agents/check-session-secrets.py
