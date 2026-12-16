@@ -125,6 +125,13 @@ class TestPresenceOnlyFilter:
 
 
 class TestConstantStringLiteralFilter:
+    """HeaderContentGuard keeps constants as a presence-only sentinel; FeatureContentGuard cannot.
+
+    The two guard types differ on purpose: here the value only has to match a sentinel, so a
+    constant is correct. PULP-2979 rejects constants for FeatureContentGuard, where the value is
+    the identity being authorized, and must not remove this idiom for header guards.
+    """
+
     @pytest.mark.parametrize(
         "jq_filter,header_value",
         [

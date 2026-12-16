@@ -83,10 +83,12 @@ class TestRuntime:
 
         assert check_subscription.call_args.args[0] == "true"
 
-    def test_constant_literal_filter(self):
-        check_subscription = _permit(_guard(jq_filter='""'))
-
-        assert check_subscription.call_args.args[0] == ""
+    @pytest.mark.parametrize("jq_filter", ['""', '"12345"', '"identity-present"'])
+    def test_constant_literal_filter_is_misconfigured(self, jq_filter):
+        # A constant ignores the header, so every requester would be authorized as one account.
+        # HeaderContentGuard keeps this idiom as a presence-only sentinel; this guard cannot.
+        with pytest.raises(PermissionError, match="ContentGuard misconfigured"):
+            _permit(_guard(jq_filter=jq_filter))
 
     @pytest.mark.parametrize("jq_filter", GUARD_HOSTILE_FILTERS)
     def test_hostile_filter_is_rejected(self, jq_filter):
@@ -204,7 +206,7 @@ class TestRuntime:
 
 
 class TestSerializer:
-    @pytest.mark.parametrize("jq_filter", [DOTTED, POLICY, '""'])
+    @pytest.mark.parametrize("jq_filter", [DOTTED, POLICY])
     def test_accepts_filters_the_runtime_accepts(self, jq_filter):
         assert FeatureContentGuardSerializer().validate_jq_filter(jq_filter) == jq_filter
 
@@ -258,6 +260,13 @@ class TestSerializer:
     def test_empty_string_is_rejected_like_header_guards(self):
         with pytest.raises(ValidationError):
             FeatureContentGuardSerializer().validate_jq_filter("")
+
+    @pytest.mark.parametrize("jq_filter", ['""', '"12345"', '"identity-present"'])
+    def test_constant_filter_is_rejected(self, jq_filter):
+        # The guard authorizes the account whose id the filter returns; a constant would
+        # authorize every requester as that one account.
+        with pytest.raises(ValidationError):
+            FeatureContentGuardSerializer().validate_jq_filter(jq_filter)
 
     @pytest.mark.parametrize(
         "jq_filter",

@@ -14,7 +14,7 @@ from pulpcore.plugin.util import get_domain_pk
 
 from pulp_service.app.content_view_models import ContentView, ContentViewSearchScope  # noqa: F401
 from pulp_service.app.features_service import check_subscription
-from pulp_service.app.guard_jq import evaluate_guard_filter
+from pulp_service.app.guard_jq import constant_string_jq_filter_value, evaluate_guard_filter
 from pulp_service.app.kessel import check_permission
 from pulp_service.exceptions import AuthenticationError
 
@@ -66,6 +66,17 @@ class FeatureContentGuard(HeaderContentGuard, AutoAddObjPermsMixin):
             # it could only ever deny, so report it as a misconfiguration rather than a denial.
             _logger.warning(
                 "FeatureContentGuard %s (%s) has no jq_filter and cannot extract an account id.",
+                self.name,
+                self.pulp_id,
+            )
+            raise PermissionError(_("ContentGuard misconfigured."))
+
+        if constant_string_jq_filter_value(self.jq_filter) is not None:
+            # A constant ignores the header, so every requester would be authorized as the same
+            # account. Fine for HeaderContentGuard's presence-only sentinel, meaningless here.
+            _logger.warning(
+                "FeatureContentGuard %s (%s) has a constant jq_filter and cannot extract an "
+                "account id from the request.",
                 self.name,
                 self.pulp_id,
             )
