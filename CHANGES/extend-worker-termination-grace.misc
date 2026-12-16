@@ -1,0 +1,1 @@
+Increased the ``pulp-worker`` ``terminationGracePeriodSeconds`` from 3660 to 10800 (3 hours) so a long-running task has more wall-clock time to finish before the kubelet force-kills the pod during a scale-in or redeploy.
