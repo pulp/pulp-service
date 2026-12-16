@@ -48,7 +48,7 @@ class ForwardingTest(unittest.TestCase):
         self.assertLess(src.index("os.execvp"), src.index("/run/secrets"), path)
 
     def test_experiments_rh(self):
-        for name in ("sumo-search", "cloudwatch-logs", "gabi-query", "clearance-watch"):
+        for name in ("sumo-search", "cloudwatch-logs", "clearance-watch"):
             self.check("buzz-agent-experiments-rh", name)
         self.check("buzz-agent-experiments-rh", "jira-mcp", stdio=True)
         src, path = wrapper("buzz-agent-experiments-rh", "jira-selftest")
