@@ -2,10 +2,11 @@ name: Validate experiments-rh state files
 
 on:
   pull_request:
+    # runs on every agent pull request so its required check always reports,
+    # even when no state file changed (the append-only check still verifies the
+    # files that are present)
     paths:
-      - 'docs/experiments/**'
-      - 'tools/experiments/validate_state.py'
-      - '.github/workflows/validate-experiments-state.yml'
+      - '**'
   push:
     branches:
       - main

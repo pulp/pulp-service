@@ -1,4 +1,4 @@
-# merge-bot-rh: merges the Pulp team's Buzz agent pull requests in pulp/pulp-service by code (.buzz/images/merge-bot-rh).
+# merge-bot-rh: merges the Pulp team's Buzz agent pull requests in pulp/hosted-agents by code (.buzz/images/merge-bot-rh).
 # Maintained by hand. Running: the vault-secret agent-merge-bot-rh is in the namespace (app-interface !221341) and the image
 # below is pinned by its registry digest (ghcr.io/pulp/merge-bot-rh@sha256:...), never a tag; a test enforces that.
 # It shares the hosted-pulp-bot GitHub token with cos-rh and PulpBot (Brian, 2026-12-01), mounted read only, so it is
@@ -40,7 +40,7 @@ spec:
             - ALL
         env:
         - name: REPO
-          value: pulp/pulp-service
+          value: pulp/hosted-agents
         - name: BUZZ_RELAY_URL
           value: wss://buzz-rh.bouterse.casa
         - name: GITHUB_TOKEN_FILE

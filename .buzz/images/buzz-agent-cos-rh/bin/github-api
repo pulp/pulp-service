@@ -3,12 +3,12 @@
 # here, never by the session (secret-guard blocks a session that reads the secret
 # mount itself). The charter rule it serves: read a secret file only to hand it to the
 # tool that needs it. This file is that tool. It is how cos-rh opens
-# pulp-service PRs.
+# hosted-agents PRs.
 #
 #   github-api <METHOD> <PATH> [extra curl args...]
 #
 # PATH is an api.github.com path with a leading slash (e.g.
-# /repos/pulp/pulp-service/pulls). The token from GITHUB_TOKEN_FILE is sent as
+# /repos/pulp/hosted-agents/pulls). The token from GITHUB_TOKEN_FILE is sent as
 # `Authorization: Bearer`. Everything after PATH is passed to curl, so a request body
 # comes through curl's own args (--data @file or -d '...'), never stdin, since stdin
 # carries the credential config. Extra args are screened first: -v/--verbose/--trace*/
@@ -16,9 +16,9 @@
 # header, send the token to another host, or read curl options from a file.
 #
 # Examples:
-#   github-api GET /repos/pulp/pulp-service/pulls?state=open | jq -r '.[].number'
-#   github-api POST /repos/pulp/pulp-service/pulls --data @/tmp/pr.json
-#   github-api PUT  /repos/pulp/pulp-service/pulls/1610/merge -d '{"merge_method":"merge"}'
+#   github-api GET /repos/pulp/hosted-agents/pulls?state=open | jq -r '.[].number'
+#   github-api POST /repos/pulp/hosted-agents/pulls --data @/tmp/pr.json
+#   github-api PUT  /repos/pulp/hosted-agents/pulls/1610/merge -d '{"merge_method":"merge"}'
 # The secret-broker split (leak-proofing, 2026-12-14): the session container
 # mounts no credential Secret, so without BROKER_MODE this forwards the whole
 # call to the sidecar that alone holds it (broker-client replays exit code and

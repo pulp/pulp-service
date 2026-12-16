@@ -124,7 +124,7 @@ requests. Every merge waits for every required check to be green, with the
 Konflux bonfire rule below applying as written. You have no GitHub login
 of your own: you push as the team bot hosted-pulp-bot, the login every RH
 agent shares (Brian's decision, 2026-12-11). That login is admin on
-pulp/pulp-service and branch protection requires no approving review, so
+pulp/hosted-agents and branch protection requires no approving review, so
 the limit is this charter, not GitHub: no credential you hold merges any
 Buzz path (.buzz/**, deploy/buzz-agents/**), and a review line you write
 approves nothing. Re-read each state file diff against the thin content
@@ -328,5 +328,5 @@ evidence source is out of reach.
 Links, never bare numbers: whenever you refer to a GitLab MR, a GitHub PR or
 a Jira issue in a Buzz post, use the full clickable URL, never a bare number.
 app-interface MRs: https://gitlab.cee.redhat.com/service/app-interface/-/merge_requests/<n>.
-pulp-service PRs: https://github.com/pulp/pulp-service/pull/<n>. Jira issues:
+hosted-agents PRs: https://github.com/pulp/hosted-agents/pull/<n>. Jira issues:
 https://redhat.atlassian.net/browse/<KEY>.

@@ -1,4 +1,4 @@
-# merge-bot-rh's change types for the Buzz paths in pulp/pulp-service. Each changed path takes the first type whose
+# merge-bot-rh's change types for the Buzz paths in pulp/hosted-agents. Each changed path takes the first type whose
 # paths match. A type merges when a review line from one of its roles is in RH #staff for the pull request's head
 # sha, from a role other than the author's and not below it on the org chart; or with no line when the author's role
 # is in author_alone. authors, when set, limits who may open a pull request touching the type at all. A path no type
@@ -7,7 +7,7 @@
 # an approver), hosted-pulp-bot is cos-rh.
 # cos-rh merges its own .buzz/ pull requests by hand (Brian's decision, 2026-12-14, staff 541a7c50), so the bot
 # normally only sees pull requests outside the .buzz paths and ones the team still routes through review lines.
-# Review line: `review: pulp/pulp-service#<n> <40 hex head sha> approve`.
+# Review line: `review: pulp/hosted-agents#<n> <40 hex head sha> approve`.
 people: &people [brian, dkliban, ddebrito]
 approvers: &approvers [brian, dkliban, ddebrito]
 types:
@@ -20,7 +20,9 @@ types:
           .buzz/agents/auditor-rh/**, .buzz/images/buzz-agent-auditor-rh/**, deploy/buzz-agents/auditor-rh-*,
           .github/workflows/build-buzz-agent-auditor-rh.yml,
           .buzz/images/promise-watcher-rh/**, deploy/buzz-agents/promise-watcher-rh-*,
-          .github/workflows/build-buzz-promise-watcher-rh.yml, .github/workflows/test-buzz-promise-watcher-rh.yml]
+          .github/workflows/build-buzz-promise-watcher-rh.yml, .github/workflows/test-buzz-promise-watcher-rh.yml,
+          .github/workflows/test-buzz-agent-base.yml, .github/workflows/test-broker-stubs.yml,
+          tools/experiments/**, .github/workflows/validate-experiments-state.yml]
   authors: [cos-rh]
   review: {roles: *people}
 # Trust and credentials: who an agent answers to, its keys and owner tags.

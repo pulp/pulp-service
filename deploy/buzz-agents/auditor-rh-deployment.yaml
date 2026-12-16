@@ -50,7 +50,7 @@ spec:
         - name: AGENT_REVISION
           value: v0.2.0
         - name: AGENT_DEFINITION_REPO
-          value: https://github.com/pulp/pulp-service.git
+          value: https://github.com/pulp/hosted-agents.git
         - name: AGENT_DEFINITION_REF
           value: main
         - name: AGENT_STATE_DIR
@@ -98,7 +98,7 @@ spec:
           value: localhost,127.0.0.1,.svc,.cluster.local,10.128.0.0/14,172.30.0.0/16
         - name: DISABLE_TELEMETRY
           value: '1'
-        # Read-only GitHub token for the pulp-service clone in audit-approvals. The
+        # Read-only GitHub token for the hosted-agents clone in audit-approvals. The
         # repo is public, so the mount is optional: anonymous until the Vault secret
         # github-auditor-rh lands (an app-interface MR).
         - name: GITHUB_TOKEN_FILE

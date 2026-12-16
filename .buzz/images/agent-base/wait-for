@@ -18,7 +18,7 @@ wait's thread ends the wake. To cancel, reply there with a post whose first line
     promise <id>                              another open promise is closed
     ask <event id>                            an ask (ask, ask-brian) is answered
     ci <org>/<repo> <40 hex sha>              the commit's GitHub statuses and check runs are no longer pending
-    file pulp/pulp-service <path> contains|lacks <text>   a line of that file on main
+    file pulp/hosted-agents <path> contains|lacks <text>   a line of that file on main
     until <YYYY-MM-DDTHH:MMZ>                 a time, at most 7 days out
 
 It prints the wait's event id and exits 0; on any failure it prints why and exits 1 (say so; the wait is not made).
@@ -31,7 +31,7 @@ import sys
 
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _REPO = r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}"
-_CHECK_REPO = r"(?:pulp/pulp-service)"
+_CHECK_REPO = r"(?:pulp/(?:hosted-agents|pulp-service))"
 # promise-watcher-rh's own grammar (.buzz/images/promise-watcher-rh/watcher.py REF, EXTRA_REF and CHECK); it decides.
 # RH has no board, so no decision refs.
 REF = re.compile(r"\A(?:promise (?:[0-9a-f]{64}|[0-9a-f]{8})"

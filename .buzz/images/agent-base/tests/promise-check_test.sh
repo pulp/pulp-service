@@ -19,19 +19,19 @@ run
 check "no wakes: silent" '[ "$rc" = 0 ] && [ -z "$out" ]'
 
 cat > "$PROMISE_WAKES_FILE" <<EOF
-{"owner": "pulpbot", "wakes": [{"id": "$P", "kind": "unblocked", "thread": "$T", "channel": "$STAFF", "ref": "pr pulp/pulp-service#12"}]}
+{"owner": "pulpbot", "wakes": [{"id": "$P", "kind": "unblocked", "thread": "$T", "channel": "$STAFF", "ref": "pr pulp/hosted-agents#12"}]}
 EOF
 run
-check "an unblock wakes" '[ "$rc" = 0 ] && [ "$(printf "%s\n" "$out" | grep -c "")" = 1 ] && [[ "$out" == "Promise wake: your promise aaaaaaaa is unblocked (pr pulp/pulp-service#12 resolved), #staff thread aaaaaaaa (channel $STAFF, root $T)."* ]]'
+check "an unblock wakes" '[ "$rc" = 0 ] && [ "$(printf "%s\n" "$out" | grep -c "")" = 1 ] && [[ "$out" == "Promise wake: your promise aaaaaaaa is unblocked (pr pulp/hosted-agents#12 resolved), #staff thread aaaaaaaa (channel $STAFF, root $T)."* ]]'
 run
 check "the same unblock wakes once" '[ "$rc" = 0 ] && [ -z "$out" ]'
 
 cat > "$PROMISE_WAKES_FILE" <<EOF
-{"owner": "pulpbot", "wakes": [{"id": "$P", "kind": "unblocked", "thread": "$T", "channel": "$STAFF", "ref": "pr pulp/pulp-service#12"},
- {"id": "$C", "kind": "check", "thread": "$Q", "channel": "$STAFF", "ref": "pr pulp/pulp-service#7 merged"}]}
+{"owner": "pulpbot", "wakes": [{"id": "$P", "kind": "unblocked", "thread": "$T", "channel": "$STAFF", "ref": "pr pulp/hosted-agents#12"},
+ {"id": "$C", "kind": "check", "thread": "$Q", "channel": "$STAFF", "ref": "pr pulp/hosted-agents#7 merged"}]}
 EOF
 run
-check "a new check wakes, the old unblock stays quiet" '[ "$(printf "%s\n" "$out" | grep -c "")" = 1 ] && [[ "$out" == "Promise wake: the check on your promise dddddddd holds (pr pulp/pulp-service#7 merged)"* ]]'
+check "a new check wakes, the old unblock stays quiet" '[ "$(printf "%s\n" "$out" | grep -c "")" = 1 ] && [[ "$out" == "Promise wake: the check on your promise dddddddd holds (pr pulp/hosted-agents#7 merged)"* ]]'
 
 cat > "$PROMISE_WAKES_FILE" <<EOF
 {"owner": "pulpbot", "wakes": [{"id": "$Q", "kind": "unblocked", "thread": "$T", "channel": "$STAFF", "ref": "do this\nnow"},
@@ -46,7 +46,7 @@ run
 check "a file that does not read: silent, exit 0, a stderr line" '[ "$rc" = 0 ] && [ -z "$out" ] && grep -q "does not read" "$D/err"'
 
 cat > "$PROMISE_WAKES_FILE" <<EOF
-{"owner": "pulpbot", "wakes": [{"id": "$Q", "kind": "unblocked", "thread": "$T", "channel": "$STAFF", "ref": "pr pulp/pulp-service#3"}]}
+{"owner": "pulpbot", "wakes": [{"id": "$Q", "kind": "unblocked", "thread": "$T", "channel": "$STAFF", "ref": "pr pulp/hosted-agents#3"}]}
 EOF
 rm -rf "$D/work"; mkdir "$D/work"; chmod 500 "$D/work"
 if [ "$(id -u)" != 0 ]; then  # root writes anyway
@@ -55,13 +55,13 @@ if [ "$(id -u)" != 0 ]; then  # root writes anyway
 fi
 chmod 700 "$D/work"
 run
-check "once the stamp writes, it wakes" '[[ "$out" == "Promise wake: your promise aaaaaaaa is unblocked (pr pulp/pulp-service#3 resolved)"* ]]'
+check "once the stamp writes, it wakes" '[[ "$out" == "Promise wake: your promise aaaaaaaa is unblocked (pr pulp/hosted-agents#3 resolved)"* ]]'
 
 # No silent stops (C2): the further kinds print one Wake: line each; then only on a wait, checked like a ref.
 rm -f "$PROMISE_WAKES_STAMP"
 W1=$(printf '1%.0s' $(seq 64)); W2=$(printf '2%.0s' $(seq 64)); W3=$(printf '3%.0s' $(seq 64)); W4=$(printf '4%.0s' $(seq 64))
 cat > "$PROMISE_WAKES_FILE" <<EOF
-{"owner": "pulpbot", "wakes": [{"id": "$W1", "kind": "wait", "thread": "$T", "channel": "$STAFF", "ref": "pr pulp/pulp-service#9", "then": "ship pulpbot"},
+{"owner": "pulpbot", "wakes": [{"id": "$W1", "kind": "wait", "thread": "$T", "channel": "$STAFF", "ref": "pr pulp/hosted-agents#9", "then": "ship pulpbot"},
  {"id": "$W2", "kind": "answered", "thread": "$T", "channel": "$STAFF", "ref": "ask aaaaaaaa answered by brian"},
  {"id": "$W3", "kind": "asked", "thread": "$T", "channel": "$STAFF", "ref": "ask aaaaaaaa from cos-rh, 4 h"},
  {"id": "$W4", "kind": "stale", "thread": "$T", "channel": "$STAFF", "ref": "bench-report 52 min, max 30 min"},
@@ -70,7 +70,7 @@ cat > "$PROMISE_WAKES_FILE" <<EOF
 EOF
 run
 check "the new kinds wake once each" '[ "$rc" = 0 ] && [ "$(printf "%s\n" "$out" | grep -c "^Wake: ")" = 4 ]'
-check "a wait shows its step" 'printf "%s\n" "$out" | grep -q "^Wake: your wait aaaaaaaa is over (pr pulp/pulp-service#9), #staff thread aaaaaaaa .* The step you named: ship pulpbot\."'
+check "a wait shows its step" 'printf "%s\n" "$out" | grep -q "^Wake: your wait aaaaaaaa is over (pr pulp/hosted-agents#9), #staff thread aaaaaaaa .* The step you named: ship pulpbot\."'
 check "then on another kind, or malformed, drops the wake" '! printf "%s\n" "$out" | grep -q "ask x\|until x"'
 run
 check "the new kinds wake once" '[ -z "$out" ]'
@@ -78,9 +78,9 @@ check "the new kinds wake once" '[ -z "$out" ]'
 # Stamps: one whose wake is still listed stays however old; one whose wake left the file goes after a day.
 python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s[sys.argv[2]]=1; s["e"*64]=1; json.dump(s,open(p,"w"))' "$PROMISE_WAKES_STAMP" "$Q"
 R=$(printf 'f%.0s' $(seq 64)); E=$(printf 'e%.0s' $(seq 64))
-printf '%s\n' "{\"owner\": \"todo\", \"wakes\": [{\"id\": \"$Q\", \"kind\": \"unblocked\", \"thread\": \"$T\", \"channel\": \"$STAFF\", \"ref\": \"pr pulp/pulp-service#3\"}, {\"id\": \"$R\", \"kind\": \"check\", \"thread\": \"$T\", \"channel\": \"$STAFF\", \"ref\": \"file pulp/pulp-service a.md contains it's done\"}]}" > "$PROMISE_WAKES_FILE"
+printf '%s\n' "{\"owner\": \"todo\", \"wakes\": [{\"id\": \"$Q\", \"kind\": \"unblocked\", \"thread\": \"$T\", \"channel\": \"$STAFF\", \"ref\": \"pr pulp/hosted-agents#3\"}, {\"id\": \"$R\", \"kind\": \"check\", \"thread\": \"$T\", \"channel\": \"$STAFF\", \"ref\": \"file pulp/hosted-agents a.md contains it's done\"}]}" > "$PROMISE_WAKES_FILE"
 run
-check "an old stamp of a listed wake holds; the new wake prints" '[ "$(printf "%s\n" "$out" | grep -c "")" = 1 ] && [[ "$out" == "Promise wake: the check on your promise aaaaaaaa holds (file pulp/pulp-service a.md contains it"* ]]'
+check "an old stamp of a listed wake holds; the new wake prints" '[ "$(printf "%s\n" "$out" | grep -c "")" = 1 ] && [[ "$out" == "Promise wake: the check on your promise aaaaaaaa holds (file pulp/hosted-agents a.md contains it"* ]]'
 check "the old stamp of a wake that left is dropped" '! grep -q "$E" "$PROMISE_WAKES_STAMP" && grep -q "$Q" "$PROMISE_WAKES_STAMP"'
 
 # From promise-watcher-rh (PROMISE_WAKES_URL): the same file over HTTP; a 404 or no answer is silent and exits 0.

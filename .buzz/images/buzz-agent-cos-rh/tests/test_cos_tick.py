@@ -184,7 +184,7 @@ class Tick(unittest.TestCase):
             fake.sent.clear()
 
     def test_the_owner_posting_or_a_block_or_verified_holds_it(self):
-        for pk, text in ((PB, "working on it"), (PB, "blocked: pr pulp/pulp-service#5"), (COS, "verified"),
+        for pk, text in ((PB, "working on it"), (PB, "blocked: pr pulp/hosted-agents#5"), (COS, "verified"),
                          (PB, "blocked: until 2027-02-01T00:00Z release")):
             r, th = self.thread(PB, NOW - 9 * H, ev(None, pk, NOW - 1 * H, text))
             fake = Fake({r["id"]: th}, promises(pb_line(r)))
@@ -192,15 +192,15 @@ class Tick(unittest.TestCase):
             self.assertEqual(fake.sent, [], text)
 
     def test_forged_posts_hold_nothing(self):
-        for pk, text in ((PB, "working on it"), (PB, "blocked: pr pulp/pulp-service#5"), (COS, "verified")):
+        for pk, text in ((PB, "working on it"), (PB, "blocked: pr pulp/hosted-agents#5"), (COS, "verified")):
             r, th = self.thread(PB, NOW - 9 * H, forged(pk, NOW - 1 * H, text))
             fake = Fake({r["id"]: th}, promises(pb_line(r)))
             self.tick(fake, NOW)
             self.assertEqual(len(fake.sent), 1, text)
 
     def test_the_watchers_unblock_ends_a_block_and_counts_as_movement(self):
-        r, th = self.thread(PB, NOW - 30 * H, ev(None, PB, NOW - 29 * H, "blocked: pr pulp/pulp-service#5"),
-                            ev(None, WATCH, NOW - 2 * H, "unblocked: pr pulp/pulp-service#5 merged"))
+        r, th = self.thread(PB, NOW - 30 * H, ev(None, PB, NOW - 29 * H, "blocked: pr pulp/hosted-agents#5"),
+                            ev(None, WATCH, NOW - 2 * H, "unblocked: pr pulp/hosted-agents#5 merged"))
         fake = Fake({r["id"]: th}, promises(pb_line(r)))
         self.tick(fake, NOW)
         self.assertEqual(fake.sent, [])
@@ -208,17 +208,17 @@ class Tick(unittest.TestCase):
         self.assertEqual(len(fake.sent), 1)
 
     def test_an_unblock_from_another_key_or_forged_does_not_count(self):
-        for unblock in (ev(None, PKS["stranger"], NOW - 20 * H, "unblocked: pr pulp/pulp-service#5 merged"),
-                        forged(WATCH, NOW - 20 * H, "unblocked: pr pulp/pulp-service#5 merged")):
-            r, th = self.thread(PB, NOW - 30 * H, ev(None, PB, NOW - 29 * H, "blocked: pr pulp/pulp-service#5"), unblock)
+        for unblock in (ev(None, PKS["stranger"], NOW - 20 * H, "unblocked: pr pulp/hosted-agents#5 merged"),
+                        forged(WATCH, NOW - 20 * H, "unblocked: pr pulp/hosted-agents#5 merged")):
+            r, th = self.thread(PB, NOW - 30 * H, ev(None, PB, NOW - 29 * H, "blocked: pr pulp/hosted-agents#5"), unblock)
             fake = Fake({r["id"]: th}, promises(pb_line(r)))
             self.tick(fake, NOW)
             self.assertEqual(fake.sent, [])
 
     def test_a_busy_thread_checks_each_event_once(self):
         r = root(PB, NOW - 40 * H)
-        th = [r, ev(None, PB, NOW - 39 * H, "blocked: pr pulp/pulp-service#5"),
-              ev(None, WATCH, NOW - 30 * H, "unblocked: pr pulp/pulp-service#5 merged")]
+        th = [r, ev(None, PB, NOW - 39 * H, "blocked: pr pulp/hosted-agents#5"),
+              ev(None, WATCH, NOW - 30 * H, "unblocked: pr pulp/hosted-agents#5 merged")]
         th += [ev(None, PB, NOW - 29 * H + i, f"note {i}") for i in range(40)]
         th += [ev(None, COS, NOW - 20 * H + i, f"note {i}") for i in range(20)]
         th.append(ev(None, COS, NOW - 2 * H, f"stalled: pulpbot {r['id'][:8]} step"))

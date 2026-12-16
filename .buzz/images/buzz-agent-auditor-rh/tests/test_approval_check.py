@@ -21,7 +21,7 @@ EV = "e" * 64
 
 
 def load(gm=True, approvers=BC, self_keys=BC):
-    os.environ.update({"APPROVER_KEYS": approvers, "APPROVAL_CHANNELS": "c", "REVIEW_REPO": "pulp/pulp-service",
+    os.environ.update({"APPROVER_KEYS": approvers, "APPROVAL_CHANNELS": "c", "REVIEW_REPO": "pulp/hosted-agents",
                        "SELF_REVIEW_KEYS": self_keys, "SELF_REVIEW_LOGIN": "bmbouter"})
     if gm:
         os.environ["GM_KEY"] = COS
@@ -88,21 +88,21 @@ class ReviewLine(Repo):
         head = self.pr_head()
         sha = self.squash(head, f"Change types: staff\nReviews: brians-claude b2c27984 event {EV}\n\nMerged-by: merge-bot-rh\n"
                           f"Review-events: {EV}", subject="merge-bot-rh merged #12 at x (#12)")
-        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.event(ac, f"review: pulp/hosted-agents#12 {head} approve")
         self.assertEqual(ac.check_commit(sha)[:2], ("OK", f"review {EV[:8]}"))
 
     def test_an_admin_merge_citing_its_review_line_is_ok_without_a_gm_thread(self):
         ac = load()
         head = self.pr_head()
         sha = self.squash(head, f"Approved by Brian's Claude {EV}")
-        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.event(ac, f"review: pulp/hosted-agents#12 {head} approve")
         self.assertEqual(ac.check_commit(sha)[:2], ("OK", f"review {EV[:8]}"))
 
     def test_a_subject_without_a_pr_number_takes_the_reviews(self):
         ac = load()
         head = self.pr_head()
         sha = self.squash(head, f"Approved by Brian's Claude {EV}", subject="pin the image")
-        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.event(ac, f"review: pulp/hosted-agents#12 {head} approve")
         self.assertEqual(ac.check_commit(sha)[0], "OK")
 
     def test_a_direct_yes_in_a_cos_thread_still_counts(self):
@@ -125,7 +125,7 @@ class ReviewLine(Repo):
         ac = load()
         head = self.pr_head()
         sha = self.squash(head, f"Approved by Brian's Claude {EV}", extra="b.txt")
-        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.event(ac, f"review: pulp/hosted-agents#12 {head} approve")
         status, why, _ = ac.check_commit(sha)
         self.assertEqual(status, "BAD")
         self.assertIn("is not reviewed head", why)
@@ -139,7 +139,7 @@ class ReviewLine(Repo):
         later = git(self.r, "rev-parse", "HEAD")
         git(self.r, "checkout", "-q", "main")
         sha = self.squash(later, f"Approved by Brian's Claude {EV}")
-        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.event(ac, f"review: pulp/hosted-agents#12 {head} approve")
         status, why, _ = ac.check_commit(sha)
         self.assertEqual(status, "BAD")
         self.assertIn("is not reviewed head", why)
@@ -147,9 +147,9 @@ class ReviewLine(Repo):
     def test_a_review_of_another_pr_or_repo_or_a_reject_is_bad(self):
         head = self.pr_head()
         sha = self.squash(head, f"Approved by Brian's Claude {EV}")
-        for content, reason in ((f"review: pulp/pulp-service#13 {head} approve", "a review of #13, not #12"),
+        for content, reason in ((f"review: pulp/hosted-agents#13 {head} approve", "a review of #13, not #12"),
                                 (f"review: pulp/other#12 {head} approve", "not a review line"),
-                                (f"review: pulp/pulp-service#12 {head} reject", "not a review line")):
+                                (f"review: pulp/hosted-agents#12 {head} reject", "not a review line")):
             ac = load()
             self.event(ac, content)
             status, why, _ = ac.check_commit(sha)
@@ -160,7 +160,7 @@ class ReviewLine(Repo):
         ac = load()
         head = self.pr_head()
         sha = self.squash(head, f"Approved by Brian's Claude {EV}")
-        self.event(ac, f"review: pulp/pulp-service#12 {head} approve", pubkey=OTHER)
+        self.event(ac, f"review: pulp/hosted-agents#12 {head} approve", pubkey=OTHER)
         status, why, _ = ac.check_commit(sha)
         self.assertEqual(status, "BAD")
         self.assertIn("not an approver", why)
@@ -169,7 +169,7 @@ class ReviewLine(Repo):
         ac = load()
         head = self.pr_head()
         sha = self.squash(head, f"Approved by Brian's Claude {EV}")
-        self.event(ac, f"review: pulp/pulp-service#12 {head} approve", created_at=2 ** 40)
+        self.event(ac, f"review: pulp/hosted-agents#12 {head} approve", created_at=2 ** 40)
         status, why, _ = ac.check_commit(sha)
         self.assertEqual(status, "BAD")
         self.assertIn("created after the commit", why)
@@ -179,7 +179,7 @@ class ReviewLine(Repo):
         head = self.pr_head()
         git(self.r, "merge", "-q", "--no-ff", "-m", f"change (#12)\n\nApproved by Brian's Claude {EV}", head)
         sha = git(self.r, "rev-parse", "HEAD")
-        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.event(ac, f"review: pulp/hosted-agents#12 {head} approve")
         self.assertIn("more than one parent", ac.check_review_line(EV, sha, "12", int(time.time())))
 
     def test_a_short_approved_by_line_is_still_missing(self):
@@ -192,7 +192,7 @@ class ReviewLine(Repo):
         ac = load()
         head = self.pr_head()
         first = self.squash(head, f"Approved by Brian's Claude {EV}")
-        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.event(ac, f"review: pulp/hosted-agents#12 {head} approve")
         self.assertEqual(ac.check_commit(first)[0], "OK")
         git(self.r, "revert", "--no-edit", first)
         again = self.squash(head, f"Approved by Brian's Claude {EV}")
@@ -205,7 +205,7 @@ class ReviewLine(Repo):
         head = self.pr_head()
         body = f"Reviews: brians-claude b2c27984 event {EV}\n\nMerged-by: merge-bot-rh\nReview-events: {EV}"
         first = self.squash(head, body, subject="merge-bot-rh merged #12 at x (#12)")
-        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.event(ac, f"review: pulp/hosted-agents#12 {head} approve")
         self.assertEqual(ac.check_commit(first)[0], "OK")
         git(self.r, "revert", "--no-edit", first)
         again = self.squash(head, body, subject="merge-bot-rh merged #12 at x (#12)")
@@ -215,13 +215,13 @@ class ReviewLine(Repo):
         ac = load()
         head = self.pr_head()
         first = self.squash(head, f"Approved by Brian's Claude {EV}")
-        self.event(ac, f"review: pulp/pulp-service#12 {head} approve")
+        self.event(ac, f"review: pulp/hosted-agents#12 {head} approve")
         self.assertEqual(ac.check_commit(first)[0], "OK")
         git(self.r, "revert", "--no-edit", first)
         fresh = "f" * 64
         again = self.squash(head, f"Approved by Brian's Claude {fresh}")
         ev = {"id": fresh, "pubkey": BC, "created_at": int(time.time()) - 60,
-              "content": f"review: pulp/pulp-service#12 {head} approve"}
+              "content": f"review: pulp/hosted-agents#12 {head} approve"}
         ac.fetch_thread = lambda eid: (ev, [ev]) if eid == fresh else (None, "not found")
         self.assertEqual(ac.check_commit(again)[:2], ("OK", f"review {fresh[:8]}"))
 
@@ -229,7 +229,7 @@ class ReviewLine(Repo):
         ac = load()
         head = self.pr_head()
         sha = self.squash(head, f"Approved by Brian's Claude {EV}")
-        self.event(ac, f"review: pulp/pulp-service#12 {head} approve", created_at=int(time.time()) - 8 * 86400)
+        self.event(ac, f"review: pulp/hosted-agents#12 {head} approve", created_at=int(time.time()) - 8 * 86400)
         status, why, _ = ac.check_commit(sha)
         self.assertEqual(status, "BAD")
         self.assertIn("older than 7 days at the commit", why)
@@ -238,7 +238,7 @@ class ReviewLine(Repo):
         ac = load()
         head = self.pr_head()
         sha = self.squash(head, f"Approved by Brian's Claude {EV}")
-        self.event(ac, f"review: pulp/pulp-service#13 {head} approve", thread_keys=(COS,))
+        self.event(ac, f"review: pulp/hosted-agents#13 {head} approve", thread_keys=(COS,))
         self.assertIn("a review line, which counts only", ac.check_yes(EV, 2 ** 40))
         status, why, _ = ac.check_commit(sha)
         self.assertEqual(status, "BAD")
@@ -280,14 +280,14 @@ class SelfReview(Repo):
     def landed(self, ac, subject="change (#12)", pubkey=BC, **github):
         self.head = self.pr_head()
         sha = self.squash(self.head, f"Approved by Brian's Claude {EV}", subject=subject)
-        self.event(ac, f"review: pulp/pulp-service#12 {self.head} approve", pubkey=pubkey)
+        self.event(ac, f"review: pulp/hosted-agents#12 {self.head} approve", pubkey=pubkey)
         self.stub(ac, **github)
         status, _, subj = ac.check_commit(sha)
         self.assertEqual(status, "OK")
         return sha, ac.self_review(sha, subj, ac.LANDED[sha])
 
     def line(self, sha, pr="12", subject="change (#12)"):
-        return f"SELF-REVIEW pulp/pulp-service #{pr} {sha[:7]} review {EV}: {subject}"
+        return f"SELF-REVIEW pulp/hosted-agents #{pr} {sha[:7]} review {EV}: {subject}"
 
     def test_own_pr_on_own_review_line_is_recorded(self):
         ac = load()
@@ -363,7 +363,7 @@ class SelfReview(Repo):
         self.head = git(self.r, "rev-parse", "HEAD")
         git(self.r, "checkout", "-q", "main")
         sha = self.squash(self.head, f"Approved by Brian's Claude {EV}", subject="pin the image (#12)")
-        self.event(ac, f"review: pulp/pulp-service#12 {self.head} approve")
+        self.event(ac, f"review: pulp/hosted-agents#12 {self.head} approve")
         self.stub(ac)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
@@ -420,7 +420,7 @@ class SelfReview(Repo):
             self.assertEqual(ac.bound_author(sha, None, None), (None, None, "GitHub API: not a list of pulls"))
         finally:
             ac.urllib.request.urlopen = saved
-        self.assertEqual(seen[0], (f"https://api.github.com/repos/pulp/pulp-service/commits/{sha}/pulls", None, 20))
+        self.assertEqual(seen[0], (f"https://api.github.com/repos/pulp/hosted-agents/commits/{sha}/pulls", None, 20))
 
 
 if __name__ == "__main__":

@@ -11,8 +11,8 @@ If time is 07 or later and the count is 0, claim it first: `mkdir -p "${AGENT_ST
 
 3. Work waiting on you: read the last 48 hours of #staff and the threads you work in. A request or yes from an approver with no follow up from you: handle it now as your charter says. Never act twice on the same thing.
 
-4. Your open pull requests: `github-api GET "/repos/pulp/pulp-service/pulls?state=open&per_page=50"` and look at the ones from your branches. One that merged: reply in the thread that asked, naming it. One with no reviewer after a day: one reminder in its thread mentioning one of the approvers (Brian, Dennis or Decko).
+4. Your open pull requests: `github-api GET "/repos/pulp/hosted-agents/pulls?state=open&per_page=50"` and look at the ones from your branches. One that merged: reply in the thread that asked, naming it. One with no reviewer after a day: one reminder in its thread mentioning one of the approvers (Brian, Dennis or Decko).
 
-5. Promises: `git -C /state/repos/pulp-service pull -q --ff-only` and read .buzz/staff/promises.md. For each line you own, check its thread and either take the next step, post what blocks it, or post the evidence it is done mentioning an approver.
+5. Promises: `git -C /state/repos/hosted-agents pull -q --ff-only` and read .buzz/staff/promises.md. For each line you own, check its thread and either take the next step, post what blocks it, or post the evidence it is done mentioning an approver.
 
 If none of these found anything, take one concrete step on your oldest open promise, inside 30 minutes, and report it in its thread.

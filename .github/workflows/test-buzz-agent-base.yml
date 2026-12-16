@@ -7,6 +7,7 @@ on:
 
 jobs:
   test:
+    name: Test buzz-agent-base
     runs-on: ubuntu-latest
     permissions:
       contents: read

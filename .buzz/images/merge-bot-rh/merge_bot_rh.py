@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""merge-bot-rh: merges the Pulp team's Buzz agent pull requests in pulp/pulp-service, by code.
+"""merge-bot-rh: merges the Pulp team's Buzz agent pull requests in pulp/hosted-agents, by code.
 
 No model decides anything here. For each open pull request whose every changed file is on a Buzz path, it maps the
 files to change types (.buzz/config/merge-bot/change-types.yaml on main), checks the review each type needs (signed
@@ -34,7 +34,7 @@ import urllib.request
 
 import yaml
 
-REPO = os.environ.get("REPO", "pulp/pulp-service")
+REPO = os.environ.get("REPO", "pulp/hosted-agents")
 BASE = "main"
 API = os.environ.get("GITHUB_API", "https://api.github.com")
 TOKEN_FILE = os.environ.get("GITHUB_TOKEN_FILE", "/run/secrets/github/token")

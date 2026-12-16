@@ -18,14 +18,14 @@ export AUDIT_CHANNEL=${AUDIT_CHANNEL:-c26fd298-ead9-4a38-bb41-b135c812fdef}
 # one is logged and that step skipped, not fatal.
 AGENT_PUBKEY=${AGENT_PUBKEY:-}
 rm -rf "$CLAUDE_CONFIG_DIR/settings.json" "$CLAUDE_CONFIG_DIR/settings.local.json" "$CLAUDE_CONFIG_DIR/memory" "$CLAUDE_CONFIG_DIR/projects"/*/memory 2>/dev/null || true
-# GitHub HTTPS auth for the read-only pulp-service clone. The secret-broker split
+# GitHub HTTPS auth for the read-only hosted-agents clone. The secret-broker split
 # (leak-proofing): the clone asks the sidecar through git-credential-broker, so no
 # credential file is ever written into HOME and the session never reads the token.
 # The repo is public, so with no token held by the sidecar the helper fails and
 # git falls back to an anonymous clone. secret-guard also still blocks the
 # credential-store path.
 git config --global credential.helper /usr/local/bin/git-credential-broker
-# audit-approvals clones pulp/pulp-service fresh on its own each run, so nothing is
+# audit-approvals clones pulp/hosted-agents fresh on its own each run, so nothing is
 # cloned here; a local clone would only risk the daily check reading a stale or
 # session-tainted copy.
 # Graceful restart (items 13/14): replay mentions missed since the pod stopped,

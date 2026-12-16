@@ -5,12 +5,12 @@
 # helper that fetches a transcripts endpoint with the bearer token kept off argv,
 # secret-guard, and the restart/alive/prestop helpers), the one pinned approver-list
 # config the audit-approvals check reads (approval-check-pulpservice.env for
-# pulp/pulp-service on GitHub; the gm-rh-era cluster and agents configs, with
+# pulp/hosted-agents on GitHub; the gm-rh-era cluster and agents configs, with
 # skip-level-check, reach-check and relay-log-check, were dropped with the GM,
 # parity phase D), and the managed-settings.json that wires the secret-guard hook.
 # Charter, heartbeat.md and mcp.json come from the git definition at
 # .buzz/agents/auditor-rh/, so a charter or heartbeat edit is a push, not an image
-# rebuild. Built by pulp-service CI to ghcr.io/pulp/buzz-agent-auditor-rh.
+# rebuild. Built by hosted-agents CI to ghcr.io/pulp/buzz-agent-auditor-rh.
 #
 # No PENDING_ENV here: audit-approvals reads its baked approver list from the
 # hardcoded path /opt/agent/approval-check-pulpservice.env, root owned and read
@@ -20,6 +20,7 @@
 # v0.2.0 is the GitHub move: the base is unchanged at v0.2.5. Bump the tag and
 # digest below deliberately.
 FROM ghcr.io/pulp/buzz-agent-base:v0.3.2@sha256:246d7dc8f919689b6a843f27c56a533f83f4f080275824831113d03530d30591
+LABEL org.opencontainers.image.source=https://github.com/pulp/hosted-agents
 USER root
 # Tools onto PATH; config into /opt/agent. Root owned so the running agent (an
 # arbitrary OpenShift UID in group 0) cannot rewrite its own tools, approver list or

@@ -18,7 +18,7 @@
 #       rebuilding an open PR's branch on fresh main, never on main itself.
 set -euo pipefail
 
-REPO="${REPO:-/state/repos/pulp-service}"
+REPO="${REPO:-/state/repos/hosted-agents}"
 FILE=".buzz/staff/promises.md"
 cd "$REPO"
 

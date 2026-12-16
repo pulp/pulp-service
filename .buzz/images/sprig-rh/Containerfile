@@ -36,6 +36,7 @@ RUN --network=none tini-static -s -- cargo nextest run --offline --locked -p buz
  && touch /build/tests-passed
 
 FROM docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+LABEL org.opencontainers.image.source=https://github.com/pulp/hosted-agents
 RUN apk add --no-cache bash ca-certificates curl git \
  && adduser -D -h /home/agent agent \
  && install -d -o agent -g agent /workspace /home/agent

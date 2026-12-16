@@ -16,7 +16,7 @@ parameters:
 - name: IMAGE_TAG
   required: true
 - name: AGENT_DEFINITION_REPO
-  value: https://github.com/pulp/pulp-service.git
+  value: https://github.com/pulp/hosted-agents.git
 - name: AGENT_DEFINITION_REF
   value: main
 # gm-rh addition (blocker 4): the agent's own pubkey, used by the staff image's
@@ -78,7 +78,7 @@ parameters:
   # ROSA defaults for the pod and service networks; the SaaS target sets the
   # cluster's real CIDRs and proxy URL.
   value: "localhost,127.0.0.1,.svc,.cluster.local,10.128.0.0/14,172.30.0.0/16"
-# gm-rh addition (piece c): the transcripts sidecar image. Built by pulp-service
+# gm-rh addition (piece c): the transcripts sidecar image. Built by hosted-agents
 # CI as ghcr.io/pulp/buzz-transcripts from .buzz/images/buzz-transcripts.
 - name: TRANSCRIPTS_IMAGE
   value: ghcr.io/pulp/buzz-transcripts

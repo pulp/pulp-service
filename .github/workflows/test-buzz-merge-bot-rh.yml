@@ -11,6 +11,7 @@ on:
 
 jobs:
   test:
+    name: Test merge-bot-rh
     runs-on: ubuntu-latest
     permissions:
       contents: read

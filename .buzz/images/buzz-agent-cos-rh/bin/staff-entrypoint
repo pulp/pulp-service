@@ -15,7 +15,7 @@ mkdir -p "$CLAUDE_CONFIG_DIR" "$AGENT_WORKDIR"
 AGENT_PUBKEY=${AGENT_PUBKEY:-}
 rm -rf "$CLAUDE_CONFIG_DIR/settings.json" "$CLAUDE_CONFIG_DIR/settings.local.json" "$CLAUDE_CONFIG_DIR/memory" "$CLAUDE_CONFIG_DIR/projects"/*/memory 2>/dev/null || true
 # GitHub auth (hosted-pulp-bot, shared with PulpBot) for pushing branches and opening
-# PRs on pulp/pulp-service, where the RH agents' definitions and state live. The
+# PRs on pulp/hosted-agents, where the RH agents' definitions and state live. The
 # secret-broker split (leak-proofing): git push asks the sidecar through
 # git-credential-broker, so no credential file is ever written into HOME and the
 # session never reads the token (github-api covers token-bearing API calls). The

@@ -35,36 +35,36 @@ def waits(p, replies=(), owner="grocery", **kw):
 
 class Waits(unittest.TestCase):
     def test_a_wait_that_resolves_wakes_its_owner_with_the_step(self):
-        p = ev("grocery", "wait: pr pulp/pulp-service#9 | then: ship grocery", at=NOW - 600)
-        self.assertEqual(waits(p, prs={"pulp/pulp-service#9": "open"}), ([], {}))
-        posts, wakes = waits(p, prs={"pulp/pulp-service#9": "merged"})
+        p = ev("grocery", "wait: pr pulp/hosted-agents#9 | then: ship grocery", at=NOW - 600)
+        self.assertEqual(waits(p, prs={"pulp/hosted-agents#9": "open"}), ([], {}))
+        posts, wakes = waits(p, prs={"pulp/hosted-agents#9": "merged"})
         self.assertEqual(len(posts), 1)
         ch, thread, mid, pk, text = posts[0]
         self.assertEqual((ch, thread, mid, pk), (CH, p["id"], "woke", PK["grocery"]))
-        self.assertTrue(text.startswith("woke: pr pulp/pulp-service#9 merged\n"))
+        self.assertTrue(text.startswith("woke: pr pulp/hosted-agents#9 merged\n"))
         self.assertIn("ship grocery", text)
         woke = ev("watcher", text, p["id"], at=NOW - 50)
-        posts, wakes = waits(p, [woke], prs={"pulp/pulp-service#9": "merged"})
+        posts, wakes = waits(p, [woke], prs={"pulp/hosted-agents#9": "merged"})
         self.assertEqual(posts, [])
         self.assertEqual(wakes, {"grocery": [{"id": woke["id"], "kind": "wait", "thread": p["id"], "channel": CH,
-                                             "ref": "pr pulp/pulp-service#9 merged", "then": "ship grocery"}]})
+                                             "ref": "pr pulp/hosted-agents#9 merged", "then": "ship grocery"}]})
         moved = ev("grocery", "shipping now", p["id"], at=NOW - 10)
         self.assertEqual(waits(p, [woke, moved]), ([], {}))
 
     def test_a_wait_times_out_after_seven_days(self):
-        p = ev("grocery", "wait: pr pulp/pulp-service#9 | then: look again", at=NOW - 7 * 86400 - 1)
-        posts, _ = waits(p, prs={"pulp/pulp-service#9": "open"})
-        self.assertTrue(posts[0][4].startswith("woke: pr pulp/pulp-service#9 timed out"))
+        p = ev("grocery", "wait: pr pulp/hosted-agents#9 | then: look again", at=NOW - 7 * 86400 - 1)
+        posts, _ = waits(p, prs={"pulp/hosted-agents#9": "open"})
+        self.assertTrue(posts[0][4].startswith("woke: pr pulp/hosted-agents#9 timed out"))
 
     def test_the_new_refs(self):
-        p = ev("grocery", f"wait: ci pulp/pulp-service {SHA} | then: read the run", at=NOW - 600)
+        p = ev("grocery", f"wait: ci pulp/hosted-agents {SHA} | then: read the run", at=NOW - 600)
         self.assertEqual(waits(p, ci={SHA: "pending"}), ([], {}))
-        self.assertTrue(waits(p, ci={SHA: "failure"})[0][0][4].startswith(f"woke: ci pulp/pulp-service {SHA} CI finished: failure"))
+        self.assertTrue(waits(p, ci={SHA: "failure"})[0][0][4].startswith(f"woke: ci pulp/hosted-agents {SHA} CI finished: failure"))
         p = ev("grocery", "wait: until 2026-01-01T00:00Z | then: x", at=NOW - 600)
         self.assertTrue(waits(p)[0][0][4].startswith("ignored:"))  # before the post
-        f = ev("grocery", "wait: file pulp/pulp-service a.md contains done | then: y", at=NOW - 600)
-        posts, _ = waits(f, check=lambda text: (True, "pulp/pulp-service a.md on main holds it"))
-        self.assertTrue(posts[0][4].startswith("woke: file pulp/pulp-service a.md contains done pulp/pulp-service a.md on main holds it"))
+        f = ev("grocery", "wait: file pulp/hosted-agents a.md contains done | then: y", at=NOW - 600)
+        posts, _ = waits(f, check=lambda text: (True, "pulp/hosted-agents a.md on main holds it"))
+        self.assertTrue(posts[0][4].startswith("woke: file pulp/hosted-agents a.md contains done pulp/hosted-agents a.md on main holds it"))
         self.assertEqual(waits(f, check=lambda text: (False, "not there")), ([], {}))
 
     def test_a_bad_shape_is_ignored_once(self):
@@ -75,13 +75,13 @@ class Waits(unittest.TestCase):
         self.assertEqual(waits(p, [ign]), ([], {}))
 
     def test_withdrawn_by_the_owner_ends_it_and_forgeries_count_for_nothing(self):
-        p = ev("grocery", "wait: pr pulp/pulp-service#9 | then: ship", at=NOW - 600)
+        p = ev("grocery", "wait: pr pulp/hosted-agents#9 | then: ship", at=NOW - 600)
         wd = ev("grocery", "withdrawn: not needed", p["id"], at=NOW - 60)
-        self.assertEqual(waits(p, [wd], prs={"pulp/pulp-service#9": "merged"}), ([], {}))
+        self.assertEqual(waits(p, [wd], prs={"pulp/hosted-agents#9": "merged"}), ([], {}))
         other = ev("todo", "withdrawn: not needed", p["id"], at=NOW - 60)
-        self.assertEqual(len(waits(p, [other], prs={"pulp/pulp-service#9": "merged"})[0]), 1)
-        forged = dict(p, content="wait: pr pulp/pulp-service#10 | then: ship")
-        self.assertEqual(waits(forged, prs={"pulp/pulp-service#10": "merged"}), ([], {}))
+        self.assertEqual(len(waits(p, [other], prs={"pulp/hosted-agents#9": "merged"})[0]), 1)
+        forged = dict(p, content="wait: pr pulp/hosted-agents#10 | then: ship")
+        self.assertEqual(waits(forged, prs={"pulp/hosted-agents#10": "merged"}), ([], {}))
 
 
 def ask_of(asker, text, at, mention=None, reply_to=None):
@@ -219,7 +219,7 @@ class Asks(unittest.TestCase):
         self.assertEqual(len(out), 2)
 
     def test_the_ci_ref_takes_no_dot_segments(self):
-        self.assertIsNotNone(w.parse_wait_ref(f"ci pulp/pulp-service {SHA}"))
+        self.assertIsNotNone(w.parse_wait_ref(f"ci pulp/hosted-agents {SHA}"))
         for bad in (f"ci ../x {SHA}", f"ci bmbouter/.. {SHA}", f"ci bmbouter/.git {SHA}"):
             self.assertIsNone(w.parse_wait_ref(bad), bad)
 

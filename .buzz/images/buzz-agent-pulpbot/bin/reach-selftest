@@ -99,8 +99,8 @@ gh_cred=no; [ -n "${GH_TOKEN:-}" ] && gh_cred=yes
 gh_code="$(http_code https://api.github.com/)"
 gh_proof=""
 if [ "$gh_cred" = yes ] && command -v gh >/dev/null; then
-  if out="$(timeout 30 gh api repos/pulp/pulp-service --jq .full_name 2>&1)"; then
-    gh_proof="gh api repos/pulp/pulp-service: $out"
+  if out="$(timeout 30 gh api repos/pulp/hosted-agents --jq .full_name 2>&1)"; then
+    gh_proof="gh api repos/pulp/hosted-agents: $out"
   else
     gh_proof="$(printf '%s' "$out" | tail -1)"
   fi

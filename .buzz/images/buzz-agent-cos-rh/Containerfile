@@ -5,7 +5,7 @@
 # restart/alive/prestop helpers), the cos-pending approver list (approval-check.env), and the boot
 # resume prompt. Charter, heartbeat.md, skills and mcp.json come from the git
 # definition at .buzz/agents/cos-rh/, so a charter or heartbeat edit is a push,
-# not an image rebuild. Built by pulp-service CI to ghcr.io/pulp/buzz-agent-cos-rh.
+# not an image rebuild. Built by hosted-agents CI to ghcr.io/pulp/buzz-agent-cos-rh.
 #
 # cos-tick (v0.2.0, RH parity phase C) is cos-rh's heartbeat gate (agent.yaml heartbeat_gate): stall escalation of
 # promises by code. agent-entrypoint runs it, then promise-check, only on a buzz-acp with --heartbeat-gate, which
@@ -19,6 +19,7 @@
 # v0.2.8 of the base trusts Red Hat IT's Internal Root CA, so cos-rh can verify
 # gitlab.cee.redhat.com (and other Red Hat internal hosts) with TLS verification on.
 FROM ghcr.io/pulp/buzz-agent-base:v0.3.2@sha256:246d7dc8f919689b6a843f27c56a533f83f4f080275824831113d03530d30591
+LABEL org.opencontainers.image.source=https://github.com/pulp/hosted-agents
 USER root
 # Tools onto PATH; config into /opt/agent. Root owned so the running agent (an
 # arbitrary OpenShift UID in group 0) cannot rewrite its own approver list.

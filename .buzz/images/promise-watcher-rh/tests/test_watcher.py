@@ -89,12 +89,12 @@ class Refs(unittest.TestCase):
         self.assertEqual(w.parse_ref("promise " + T["cos-rh"])[1], "promise")
         self.assertEqual(w.parse_ref("decision gm-certs")[2], "gm-certs")
         self.assertEqual(w.parse_ref("decision platform/no-gm")[2], "platform/no-gm")
-        self.assertEqual(w.parse_ref("pr pulp/pulp-service#330")[1:], ("pr", "pulp/pulp-service#330"))
+        self.assertEqual(w.parse_ref("pr pulp/hosted-agents#330")[1:], ("pr", "pulp/hosted-agents#330"))
         self.assertEqual(w.parse_ref("github pulp/pulpcore#6100")[1], "github")
 
     def test_refused(self):
         for bad in ["waiting on Bob", "promise abc", "promise " + "a" * 12, "decision Platform", "pr cluster#3",
-                    "pr pulp/pulp-service#0", "pr pulp/pulp-service#3 soon", "decision a/b/c", "", "promise " + T["cos-rh"][:8] + " "]:
+                    "pr pulp/hosted-agents#0", "pr pulp/hosted-agents#3 soon", "decision a/b/c", "", "promise " + T["cos-rh"][:8] + " "]:
             self.assertIsNone(w.parse_ref(bad), bad)
 
 
@@ -136,10 +136,10 @@ class Markers(unittest.TestCase):
         self.assertEqual((st["open"], st["rejected"]), ({}, []))
 
     def test_unblocked_by_watcher_only(self):
-        evs = [post("cos-rh", "blocked: pr pulp/pulp-service#9", T["cos-rh"], at=NOW - 50),
-               post("cos-rh", "unblocked: pr pulp/pulp-service#9 merged", T["cos-rh"], at=NOW - 40)]
-        self.assertEqual(list(self.blocks("cos-rh", evs)["open"]), ["pr pulp/pulp-service#9"])
-        evs[1] = post("watcher", "unblocked: pr pulp/pulp-service#9 merged", T["cos-rh"], at=NOW - 40)
+        evs = [post("cos-rh", "blocked: pr pulp/hosted-agents#9", T["cos-rh"], at=NOW - 50),
+               post("cos-rh", "unblocked: pr pulp/hosted-agents#9 merged", T["cos-rh"], at=NOW - 40)]
+        self.assertEqual(list(self.blocks("cos-rh", evs)["open"]), ["pr pulp/hosted-agents#9"])
+        evs[1] = post("watcher", "unblocked: pr pulp/hosted-agents#9 merged", T["cos-rh"], at=NOW - 40)
         st = self.blocks("cos-rh", evs)
         self.assertEqual(st["open"], {})
         self.assertEqual(st["last_unblock"], NOW - 40)
@@ -180,11 +180,11 @@ class Resolution(unittest.TestCase):
         self.assertEqual(self.r("decision", "made-up")[0], "invalid")
 
     def test_pr(self):
-        prs = {"pulp/pulp-service#9": "open", "pulp/pulp-service#10": "merged", "pulp/pulp-service#11": "closed"}
-        self.assertEqual(self.r("pr", "pulp/pulp-service#9", prs=prs), ("open", None))
-        self.assertEqual(self.r("pr", "pulp/pulp-service#10", prs=prs), ("resolved", "merged"))
-        self.assertEqual(self.r("pr", "pulp/pulp-service#11", prs=prs), ("resolved", "closed without merging"))
-        self.assertEqual(self.r("pr", "pulp/pulp-service#12", prs=prs)[0], "invalid")
+        prs = {"pulp/hosted-agents#9": "open", "pulp/hosted-agents#10": "merged", "pulp/hosted-agents#11": "closed"}
+        self.assertEqual(self.r("pr", "pulp/hosted-agents#9", prs=prs), ("open", None))
+        self.assertEqual(self.r("pr", "pulp/hosted-agents#10", prs=prs), ("resolved", "merged"))
+        self.assertEqual(self.r("pr", "pulp/hosted-agents#11", prs=prs), ("resolved", "closed without merging"))
+        self.assertEqual(self.r("pr", "pulp/hosted-agents#12", prs=prs)[0], "invalid")
         self.assertEqual(w.resolve(w.World(LINES, ORG, BOARD, pr_state=lambda r, n: None), "pr", "a/b#1", T["cos-rh"], 0)[0],
                          "unknown")
 
@@ -286,7 +286,7 @@ class Withdrawn(unittest.TestCase):
     def test_refused(self):
         b = post("grocery", "blocked: decision loose", T["grocery"], at=NOW - 90)
         cases = [(post("todo", "withdrawn: decision loose", T["grocery"], at=NOW - 80), "only grocery or a role above"),
-                 (post("grocery", "withdrawn: pr pulp/pulp-service#1", T["grocery"], at=NOW - 79), "no open block `pr pulp/pulp-service#1`"),
+                 (post("grocery", "withdrawn: pr pulp/hosted-agents#1", T["grocery"], at=NOW - 79), "no open block `pr pulp/hosted-agents#1`"),
                  (post("grocery", "withdrawn: the old one", T["grocery"], at=NOW - 78), "a withdrawal is exactly")]
         for x, why in cases:
             st = self.blocks(b, x)
@@ -308,27 +308,27 @@ class Withdrawn(unittest.TestCase):
 
 class Posting(unittest.TestCase):
     def test_unblocked_mentions_the_owner(self):
-        m = post("grocery", "blocked: pr pulp/pulp-service#10", T["grocery"])
-        out = plan({"grocery": [m]}, prs={"pulp/pulp-service#10": "merged"})
+        m = post("grocery", "blocked: pr pulp/hosted-agents#10", T["grocery"])
+        out = plan({"grocery": [m]}, prs={"pulp/hosted-agents#10": "merged"})
         self.assertEqual(len(out), 1)
         ch, t, mid, pk, text = out[0]
         self.assertEqual((ch, t, mid, pk), (CH, T["grocery"], m["id"], PK["grocery"]))
-        self.assertEqual(text.split("\n")[0], "unblocked: pr pulp/pulp-service#10 merged")
+        self.assertEqual(text.split("\n")[0], "unblocked: pr pulp/hosted-agents#10 merged")
 
     def test_still_open_posts_nothing(self):
-        self.assertEqual(plan({"grocery": [post("grocery", "blocked: pr pulp/pulp-service#9", T["grocery"])]},
-                              prs={"pulp/pulp-service#9": "open"}), [])
+        self.assertEqual(plan({"grocery": [post("grocery", "blocked: pr pulp/hosted-agents#9", T["grocery"])]},
+                              prs={"pulp/hosted-agents#9": "open"}), [])
 
     def test_already_unblocked_posts_nothing(self):
-        evs = [post("grocery", "blocked: pr pulp/pulp-service#10", T["grocery"], at=NOW - 50),
-               post("watcher", "unblocked: pr pulp/pulp-service#10 merged", T["grocery"], at=NOW - 40)]
-        self.assertEqual(plan({"grocery": evs}, prs={"pulp/pulp-service#10": "merged"}), [])
+        evs = [post("grocery", "blocked: pr pulp/hosted-agents#10", T["grocery"], at=NOW - 50),
+               post("watcher", "unblocked: pr pulp/hosted-agents#10 merged", T["grocery"], at=NOW - 40)]
+        self.assertEqual(plan({"grocery": evs}, prs={"pulp/hosted-agents#10": "merged"}), [])
 
     def test_reblocked_after_unblock_unblocks_again(self):
-        evs = [post("grocery", "blocked: pr pulp/pulp-service#10", T["grocery"], at=NOW - 50),
-               post("watcher", "unblocked: pr pulp/pulp-service#10 merged", T["grocery"], at=NOW - 40),
-               post("grocery", "blocked: pr pulp/pulp-service#10", T["grocery"], at=NOW - 30)]
-        self.assertEqual(len(plan({"grocery": evs}, prs={"pulp/pulp-service#10": "merged"})), 1)
+        evs = [post("grocery", "blocked: pr pulp/hosted-agents#10", T["grocery"], at=NOW - 50),
+               post("watcher", "unblocked: pr pulp/hosted-agents#10 merged", T["grocery"], at=NOW - 40),
+               post("grocery", "blocked: pr pulp/hosted-agents#10", T["grocery"], at=NOW - 30)]
+        self.assertEqual(len(plan({"grocery": evs}, prs={"pulp/hosted-agents#10": "merged"})), 1)
 
     def test_refusals_are_said_once(self):
         m = post("todo", "blocked: decision gm-certs", T["grocery"])
@@ -356,7 +356,7 @@ class Posting(unittest.TestCase):
         self.assertTrue(out[0][4].startswith(f"unblocked: promise {T['grocery'][:8]} closed"))
 
     def test_full_pass_posts_with_mention(self):
-        m = post("grocery", "blocked: pr pulp/pulp-service#10", T["grocery"])
+        m = post("grocery", "blocked: pr pulp/hosted-agents#10", T["grocery"])
         sent = []
 
         def fake_buzz(*args):
@@ -369,7 +369,7 @@ class Posting(unittest.TestCase):
             return {"accepted": True}
         saved = (w.buzz, w.world_now, w.CHANNELS)
         try:
-            w.buzz, w.world_now, w.CHANNELS = fake_buzz, lambda: world(prs={"pulp/pulp-service#10": "merged"}), [CH]
+            w.buzz, w.world_now, w.CHANNELS = fake_buzz, lambda: world(prs={"pulp/hosted-agents#10": "merged"}), [CH]
             w._POSTED.clear()
             w.full_pass(PK["watcher"])
             w.full_pass(PK["watcher"])  # the relay has not caught up: no second post
@@ -379,7 +379,7 @@ class Posting(unittest.TestCase):
         a = sent[0]
         self.assertEqual(a[a.index("--reply-to") + 1], T["grocery"])
         self.assertEqual(a[a.index("--mention") + 1], PK["grocery"])
-        self.assertTrue(a[a.index("--content") + 1].startswith("unblocked: pr pulp/pulp-service#10 merged"))
+        self.assertTrue(a[a.index("--content") + 1].startswith("unblocked: pr pulp/hosted-agents#10 merged"))
 
     def test_home_channel_lines_are_read_and_polled(self):
         """Board goal platform/agent-promise-threads (2026-11-19): a Personal agent's promise lives in its home
@@ -390,7 +390,7 @@ class Posting(unittest.TestCase):
                                          "tags": [["h", home]], "content": "grocery promises a thing at home"})
         m = sign(KEYS["grocery"][0], {"pubkey": PK["grocery"], "created_at": NOW - 100, "kind": 9,
                                       "tags": [["h", home], ["e", root["id"], "", "root"]],
-                                      "content": "blocked: pr pulp/pulp-service#10"})
+                                      "content": "blocked: pr pulp/hosted-agents#10"})
         lines = {root["id"]: {"owner": "grocery", "done": "x", "channel": home, "thread": root["id"], "decision": None}}
         sent, polled = [], []
 
@@ -405,7 +405,7 @@ class Posting(unittest.TestCase):
             return {"accepted": True}
         saved = (w.buzz, w.world_now, w.CHANNELS, set(w._LINE_CHANNELS))
         try:
-            w.buzz, w.world_now, w.CHANNELS = fake_buzz, lambda: world(lines=lines, prs={"pulp/pulp-service#10": "merged"}), [CH]
+            w.buzz, w.world_now, w.CHANNELS = fake_buzz, lambda: world(lines=lines, prs={"pulp/hosted-agents#10": "merged"}), [CH]
             w._POSTED.clear()
             w._LINE_CHANNELS.clear()
             w.full_pass(PK["watcher"])
@@ -416,7 +416,7 @@ class Posting(unittest.TestCase):
             w._LINE_CHANNELS.update(saved[3])
         self.assertEqual(len(sent), 1)
         self.assertEqual(sent[0][sent[0].index("--channel") + 1], home)
-        self.assertTrue(sent[0][sent[0].index("--content") + 1].startswith("unblocked: pr pulp/pulp-service#10 merged"))
+        self.assertTrue(sent[0][sent[0].index("--content") + 1].startswith("unblocked: pr pulp/hosted-agents#10 merged"))
         self.assertEqual(sorted(set(polled)), sorted([CH, home]))  # the pass's waits and asks read reads CH too
 
 
@@ -444,7 +444,7 @@ class Targets(unittest.TestCase):
 
 class Checks(unittest.TestCase):
     """bc-verify (2026-11-16): a line's check, tested by code; when it holds the watcher posts a bare `verified`."""
-    CHECK = "pr pulp/pulp-service#537 merged"
+    CHECK = "pr pulp/hosted-agents#537 merged"
 
     def lines(self, check=CHECK):
         out = dict(LINES)
@@ -464,24 +464,24 @@ class Checks(unittest.TestCase):
         self.assertIsNone(w.promise_lines(f"- owner: grocery | done when: x | link: {CH}/{t}\n")[t]["check"])
 
     def test_parse(self):
-        self.assertEqual(w.parse_check(self.CHECK), ("pr", "pulp/pulp-service", "537"))
-        self.assertEqual(w.parse_check("file pulp/pulp-service staff/a.md contains a line here"),
-                         ("file", "pulp/pulp-service", "staff/a.md", "contains", "a line here"))
-        for bad in ("pr pulp/x#5 merged", "file pulp/pulp-service ../x contains y", "sandbox builder ready", "pr pulp/pulp-service#5"):
+        self.assertEqual(w.parse_check(self.CHECK), ("pr", "pulp/hosted-agents", "537"))
+        self.assertEqual(w.parse_check("file pulp/hosted-agents staff/a.md contains a line here"),
+                         ("file", "pulp/hosted-agents", "staff/a.md", "contains", "a line here"))
+        for bad in ("pr pulp/x#5 merged", "file pulp/hosted-agents ../x contains y", "sandbox builder ready", "pr pulp/hosted-agents#5"):
             self.assertIsNone(w.parse_check(bad), bad)
 
     def test_holds(self):
-        prs = {"pulp/pulp-service#537": "merged", "pulp/pulp-service#5": "open"}
-        files = {("pulp/pulp-service", "a.md"): "x\n  token: from SOPS\n", ("pulp/pulp-service", "gone.md"): w.FILE_MISSING}
+        prs = {"pulp/hosted-agents#537": "merged", "pulp/hosted-agents#5": "open"}
+        files = {("pulp/hosted-agents", "a.md"): "x\n  token: from SOPS\n", ("pulp/hosted-agents", "gone.md"): w.FILE_MISSING}
         st = lambda text: w.check_state(text, lambda r, n: prs.get(f"{r}#{n}"), lambda r, p: files.get((r, p)))
         self.assertEqual(st(self.CHECK)[0], True)
-        self.assertEqual(st("pr pulp/pulp-service#5 merged")[0], False)
-        self.assertEqual(st("pr pulp/pulp-service#6 merged")[0], None)
-        self.assertEqual(st("file pulp/pulp-service a.md contains token: from SOPS")[0], True)
-        self.assertEqual(st("file pulp/pulp-service a.md lacks token: from SOPS")[0], False)
-        self.assertEqual(st("file pulp/pulp-service gone.md lacks token")[0], True)
-        self.assertEqual(st("file pulp/pulp-service gone.md contains token")[0], False)
-        self.assertEqual(st("file pulp/pulp-service dark.md lacks token")[0], None)
+        self.assertEqual(st("pr pulp/hosted-agents#5 merged")[0], False)
+        self.assertEqual(st("pr pulp/hosted-agents#6 merged")[0], None)
+        self.assertEqual(st("file pulp/hosted-agents a.md contains token: from SOPS")[0], True)
+        self.assertEqual(st("file pulp/hosted-agents a.md lacks token: from SOPS")[0], False)
+        self.assertEqual(st("file pulp/hosted-agents gone.md lacks token")[0], True)
+        self.assertEqual(st("file pulp/hosted-agents gone.md contains token")[0], False)
+        self.assertEqual(st("file pulp/hosted-agents dark.md lacks token")[0], None)
 
     def test_holding_check_posts_bare_verified_mentioning_the_owner(self):
         posts = self.plan([], {self.CHECK: (True, "merged")})

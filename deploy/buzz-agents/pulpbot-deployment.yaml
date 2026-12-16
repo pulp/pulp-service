@@ -46,7 +46,7 @@ spec:
         - name: AGENT_REVISION
           value: v0.1.18
         - name: AGENT_DEFINITION_REPO
-          value: https://github.com/pulp/pulp-service.git
+          value: https://github.com/pulp/hosted-agents.git
         - name: AGENT_DEFINITION_REF
           value: main
         - name: AGENT_STATE_DIR

@@ -3,7 +3,7 @@
 Personal's CoS tick (RH parity phase C, 2026-12-01). agent-entrypoint runs promise-check after it, so the brief also
 carries promise-watcher-rh's wakes for cos-rh.
 
-Promises (.buzz/staff/promises.md on pulp/pulp-service main): an open line is worked until it is done or blocked. A
+Promises (.buzz/staff/promises.md on pulp/hosted-agents main): an open line is worked until it is done or blocked. A
 line of cos-rh's or of an agent below it that is not blocked, has no `verified` from a role above its owner, and whose
 owner has not posted in its thread for STALL_H hours (counted from the newest of the thread's root, the owner's last
 post and promise-watcher-rh's last `unblocked:`) has stalled. This code, not the model, escalates it: it replies in
@@ -40,7 +40,7 @@ import urllib.request
 
 import yaml
 
-REPO = os.environ.get("AGENTS_REPO", "pulp/pulp-service")
+REPO = os.environ.get("AGENTS_REPO", "pulp/hosted-agents")
 GITHUB_API = "https://api.github.com"
 STATE = os.environ.get("GATE_STATE", os.path.join(os.environ.get("AGENT_WORKDIR") or "/state/work", ".gate", "state.json"))
 WATCHER = os.environ.get("PROMISE_WATCHER_KEY", "").lower()

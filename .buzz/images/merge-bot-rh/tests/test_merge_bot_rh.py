@@ -68,7 +68,7 @@ TYPES = m.load_types(repo_file(".buzz/config/merge-bot/change-types.yaml"))
 
 def review(role, number=7, sha=SHA, channel=CH, at=1_700_000_000, kind=9):
     return sign({"pubkey": PK[role], "created_at": at, "kind": kind, "tags": [["h", channel]],
-                 "content": f"review: pulp/pulp-service#{number} {sha} approve"}, KEYS[role])
+                 "content": f"review: pulp/hosted-agents#{number} {sha} approve"}, KEYS[role])
 
 
 def pr(author="hosted-pulp-bot", **kw):
@@ -80,7 +80,7 @@ def files(*paths):
 
 
 def decide(p, fs, events, now=1_700_000_100):
-    reviews = m.counted_reviews(events, "pulp/pulp-service", p["number"], p["head"], ORG, [CH], now=now)
+    reviews = m.counted_reviews(events, "pulp/hosted-agents", p["number"], p["head"], ORG, [CH], now=now)
     return m.decide(p, fs, TYPES, ORG, reviews)
 
 
@@ -114,11 +114,11 @@ class Reviews(unittest.TestCase):
     def test_only_matching_verified_lines_in_the_channel_count(self):
         evs = [review("brian"), review("dkliban", sha="b" * 40), review("ddebrito", channel="other"),
                review("stranger"), review("brians-claude", kind=1), review("cos-rh", at=1_800_000_000)]
-        got = m.counted_reviews(evs, "pulp/pulp-service", 7, SHA, ORG, [CH], now=1_700_000_100)
+        got = m.counted_reviews(evs, "pulp/hosted-agents", 7, SHA, ORG, [CH], now=1_700_000_100)
         self.assertEqual([r["role"] for r in got], ["brian"])
 
     def test_one_count_per_key(self):
-        got = m.counted_reviews([review("brian"), review("brian", at=1_700_000_001)], "pulp/pulp-service", 7, SHA,
+        got = m.counted_reviews([review("brian"), review("brian", at=1_700_000_001)], "pulp/hosted-agents", 7, SHA,
                                 ORG, [CH], now=1_700_000_100)
         self.assertEqual(len(got), 1)
 
@@ -278,7 +278,7 @@ class StateClone(unittest.TestCase):
         self.assertEqual([f["path"] for f in self.read()], [".buzz/a.md"])
         self.assertEqual(len(self.fetches()), 1)
         self.assertNotIn(self.TOKEN, " ".join(" ".join(c) for c in self.cmds))
-        self.assertIn("https://github.com/pulp/pulp-service.git", self.fetches()[0])
+        self.assertIn("https://github.com/pulp/hosted-agents.git", self.fetches()[0])
         env = self.envs[-1]
         conf = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
         self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
@@ -313,7 +313,7 @@ class StateClone(unittest.TestCase):
     def test_the_token_never_reaches_the_log(self):
         self.fail_fetches = 2
         out = io.StringIO()
-        pr = dict(self.PR, author="bmbouter", base="main", head_repo="pulp/pulp-service", draft=False)
+        pr = dict(self.PR, author="bmbouter", base="main", head_repo="pulp/hosted-agents", draft=False)
         with mock.patch.object(m, "api_paths", return_value=[".buzz/a.md"]), mock.patch("sys.stdout", out):
             self.assertIsNone(m.decide_one(pr, ORG, [CH], {}, None, True, None))
         text = "\n".join(self.logged) + out.getvalue()
@@ -353,7 +353,7 @@ class StateClone(unittest.TestCase):
 
     def test_a_timeout_is_logged_once_by_the_caller(self):
         self.hang_fetches = 1
-        pr = dict(self.PR, author="bmbouter", base="main", head_repo="pulp/pulp-service", draft=False)
+        pr = dict(self.PR, author="bmbouter", base="main", head_repo="pulp/hosted-agents", draft=False)
         with mock.patch.object(m, "api_paths", return_value=[".buzz/a.md"]):
             self.assertIsNone(m.decide_one(pr, ORG, [CH], {}, None, True, None))
         self.assertEqual(len(self.logged), 1)
@@ -446,14 +446,14 @@ class GitHubLayer(unittest.TestCase):
         with mock.patch("urllib.request.urlopen", self.fake):
             got = m.open_prs()
         self.assertEqual([(p["number"], p["author"], p["head_repo"], p["draft"]) for p in got],
-                         [(1749, "hosted-pulp-bot", "pulp/pulp-service", False), (1750, "dkliban", "dkliban/pulp-service", True)])
+                         [(1749, "hosted-pulp-bot", "pulp/hosted-agents", False), (1750, "dkliban", "dkliban/hosted-agents", True)])
         self.assertIn("state=open&base=main", self.calls[0][1])
 
     def test_merge_pins_the_head_and_squashes(self):
         with mock.patch("urllib.request.urlopen", self.fake):
             m.merge(pr(), {"types": ["definition"], "reviews": []})
         method, url, body = self.calls[0]
-        self.assertEqual((method, url.endswith("/repos/pulp/pulp-service/pulls/7/merge")), ("PUT", True))
+        self.assertEqual((method, url.endswith("/repos/pulp/hosted-agents/pulls/7/merge")), ("PUT", True))
         self.assertEqual((body["sha"], body["merge_method"]), (SHA, "squash"))
         self.assertTrue(body["commit_title"].startswith("merge-bot-rh merged #7"))
         self.assertIn("Merged-by: merge-bot-rh", body["commit_message"])

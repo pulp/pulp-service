@@ -2,7 +2,7 @@
 # fresh outputs, and serves each owner's wakes at GET /wakes/<role>.json (.buzz/images/promise-watcher-rh). Maintained
 # by hand. Replicas stay 0 until the vault-secret agent-promise-watcher-rh is in the namespace and the image below is
 # pinned by its registry digest (ghcr.io/pulp/promise-watcher-rh@sha256:...), never a tag. It holds no GitHub
-# credential: it reads the public pulp/pulp-service anonymously and never writes to GitHub (promise lines land
+# credential: it reads the public pulp/hosted-agents anonymously and never writes to GitHub (promise lines land
 # through cos-rh's PRs). It has no ServiceAccount token. No NetworkPolicy of its own: the namespace's
 # allow-from-same-namespace policy admits every pod in it, so one would restrict nothing; there is no /hook.
 apiVersion: apps/v1
@@ -46,7 +46,7 @@ spec:
           containerPort: 8080
         env:
         - name: AGENTS_REPO
-          value: pulp/pulp-service
+          value: pulp/hosted-agents
         - name: BUZZ_RELAY
           value: wss://buzz-rh.bouterse.casa
         - name: STAFF_CHANNEL

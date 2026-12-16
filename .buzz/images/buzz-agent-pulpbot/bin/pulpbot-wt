@@ -26,13 +26,14 @@ repo_url() {
   case "$1" in
     pulp-docs)     echo "https://gitlab.cee.redhat.com/hosted-pulp/pulp-docs.git" ;;
     app-interface) echo "https://gitlab.cee.redhat.com/service/app-interface.git" ;;
+    hosted-agents)  echo "https://github.com/pulp/hosted-agents.git" ;;
     pulp-service)  echo "https://github.com/pulp/pulp-service.git" ;;
     pulpcore)      echo "https://github.com/pulp/pulpcore.git" ;;
     pulp_maven)    echo "https://github.com/pulp/pulp_maven.git" ;;
     *) return 1 ;;
   esac
 }
-KNOWN="pulp-docs app-interface pulp-service pulpcore pulp_maven"
+KNOWN="pulp-docs app-interface pulp-service hosted-agents pulpcore pulp_maven"
 
 die() { echo "pulpbot-wt: $*" >&2; exit 2; }
 
