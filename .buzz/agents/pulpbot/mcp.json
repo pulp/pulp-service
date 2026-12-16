@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "atlassian": {
-      "command": "jira-mcp",
-      "args": []
-    }
-  }
-}
