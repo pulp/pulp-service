@@ -49,8 +49,11 @@ ARG PYYAML_VERSION=6.0.2
 # Tools experiments-rh uses, by the system each one reaches:
 #   - oc / kubectl   OpenShift. The clearance watch reads the content namespaces
 #                    through standing read-only ServiceAccount tokens
-#                    (clearance-watch); GABI rides a requester's per cluster
-#                    login (oc-login, gabi-query), the same flow PulpBot defined.
+#                    (clearance-watch); a requester's per cluster login
+#                    (oc-login) covers any read the standing tokens do not,
+#                    the same flow PulpBot defined. No GABI: gabi-query is not
+#                    installed (Brian, 2026-12-16; database facts are measured
+#                    from CloudWatch outcome records).
 #   - glab           gitlab.cee.redhat.com: the group bot token (the status site
 #                    repo push path named in advance in the charter)
 #   - gh             GitHub as hosted-pulp-bot, the team login every RH agent
@@ -132,7 +135,8 @@ RUN apk add --no-cache gcompat tar \
 # experiments-rh's baked tools onto PATH, root owned. buzz lives in the base;
 # these are the entrypoint shim, the Sumo search tool, the CloudWatch Logs
 # wrapper (holds the shared credential, read-only verbs only), the per requester
-# credential flow PulpBot defined (dm-watch, oc-login, aws-creds, gabi-query), the
+# credential flow PulpBot defined (dm-watch, oc-login, aws-creds; no gabi-query,
+# experiments-rh holds no GABI access), the
 # clearance watch reader (holds the standing read-only ServiceAccount tokens),
 # the Jira MCP wrapper, the Jira self-test (one real search at pod start), the
 # state file validator wrapper (runs the repo's validator on the pinned venv) and
@@ -150,7 +154,7 @@ COPY bin/ /usr/local/bin/
 COPY managed-settings.json /opt/agent/
 RUN chmod 0755 /usr/local/bin/experiments-entrypoint /usr/local/bin/sumo-search \
       /usr/local/bin/cloudwatch-logs /usr/local/bin/dm-watch /usr/local/bin/oc-login \
-      /usr/local/bin/aws-creds /usr/local/bin/gabi-query /usr/local/bin/clearance-watch \
+      /usr/local/bin/aws-creds /usr/local/bin/clearance-watch \
       /usr/local/bin/jira-mcp /usr/local/bin/jira-selftest /usr/local/bin/validate_state \
       /usr/local/bin/secret-guard /usr/local/bin/glab \
  && chmod 0644 /opt/agent/managed-settings.json \

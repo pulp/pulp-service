@@ -2,7 +2,7 @@
 # sumo-search: run one Sumo Logic search (Search Job API) and print the result as JSON,
 # with the Sumo access key pair read here, never by the session. secret-guard blocks a
 # session that expands $SUMO_ACCESS_KEY or passes `curl -u`; this is the tool that holds
-# the credential, the same way pulp-api holds the TBR netrc and gabi-query the GABI token.
+# the credential, the same way pulp-api holds the TBR netrc and cloudwatch-logs the AWS pair.
 #
 #   sumo-search [--from <time>] [--to <time>] [--limit <n>] [--timeout <s>]   (query on stdin)
 #

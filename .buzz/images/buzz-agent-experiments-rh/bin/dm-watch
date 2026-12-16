@@ -2,8 +2,8 @@
 # dm-watch: poll one DM conversation for a credential reply from a requester, write
 # the value straight to the in memory session area, and print only "received".
 #
-# experiments-rh is not woken by DM replies, so after it DMs someone for an OpenShift token,
-# AWS credentials or a GABI token it polls the DM itself. This is the pod port of the
+# experiments-rh is not woken by DM replies, so after it DMs someone for an OpenShift token
+# or AWS credentials it polls the DM itself. This is the pod port of the
 # earlier laptop dm-watch. Two things changed from that version:
 #   - the reply is written under /run/agent-session/<requester>/ (memory, 16Mi,
 #     emptied at pod start, agent container only), never under a persistent path:
@@ -17,7 +17,7 @@
 # Usage: dm-watch --channel <dm-uuid> --from <requester-hex> --since <unix> --name <file>
 #        [--poll 30] [--max 240]
 # The written file is /run/agent-session/<requester-hex>/<file>, mode 600. The caller
-# passes the same <requester-hex> and <file> to oc-login or gabi-query, so dm-watch
+# passes the same <requester-hex> and <file> to oc-login or aws-creds, so dm-watch
 # never has to print the path.
 set -uo pipefail
 
