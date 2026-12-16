@@ -1,10 +1,11 @@
 #!/bin/bash
-# PulpBot's entrypoint shim. Runs before the base agent-entrypoint to turn the
-# mounted standing secrets into the environment and git setup PulpBot's tools
-# expect, then execs the base entrypoint, which reads nsec and starts buzz-acp.
-# Nothing here prints a secret value: each file is read straight into a variable
-# or a mode 600 file and never echoed. The session never reads the secret files
-# itself; it uses the exported vars, the netrc and the git credential store.
+# PulpBot's entrypoint shim. Runs before the base agent-entrypoint to do the
+# git setup PulpBot's session expects, then execs the base entrypoint, which
+# reads nsec and starts buzz-acp.
+# Nothing here prints a secret value. Under the secret-broker split
+# (leak-proofing, 2026-12-14) the session holds no standing credential at all:
+# the credential tools are broker stubs, and git push asks the sidecar through
+# git-credential-broker.
 set -uo pipefail
 
 STATE=${AGENT_STATE_DIR:-/state}
@@ -13,52 +14,26 @@ export AGENT_WORKDIR=${AGENT_WORKDIR:-$STATE/work}
 export HOME=${HOME:-/home/agent}
 mkdir -p "$CLAUDE_CONFIG_DIR" "$AGENT_WORKDIR" "$HOME"
 
-SEC=${AGENT_SECRET_DIR:-/run/secrets/agent}
-
-# Export a standing secret from its mounted file into the named variable, only when
-# the file is present and non-empty. A missing one is logged by name (never value)
-# and skipped, so the pod still starts and the affected tool reports it is not set.
-export_secret() {
-  local var="$1" file="$2"
-  if [ -s "$file" ]; then
-    export "$var=$(cat "$file")"
-  else
-    echo "pulpbot-entrypoint: $var not mounted; tools that need it will report it missing" >&2
-  fi
-}
 # The Sumo Logic credentials (SUMO_API_URL, SUMO_ACCESS_ID, SUMO_ACCESS_KEY) are
 # deliberately NOT exported: sumo-search reads them from the mounted Secret itself, so
 # the session never holds them and cannot print them (declare -p, a stray echo).
-export_secret GLITCHTIP_TOKEN  "$SEC/GLITCHTIP_TOKEN"
-export_secret GITLAB_TOKEN     "$SEC/GITLAB_TOKEN"
-export_secret GH_TOKEN         "$SEC/GH_TOKEN"
-export_secret TBR_USERNAME     "$SEC/TBR_USERNAME"
-export_secret TBR_PASSWORD     "$SEC/TBR_PASSWORD"
+# The secret-broker split (leak-proofing, 2026-12-14) carries that rule to the
+# rest: GITLAB_TOKEN, GH_TOKEN, GLITCHTIP_TOKEN and the TBR pair are no longer
+# exported into the session either. Every tool that needs them (glab,
+# reach-selftest, pulp-api's netrc default) is a broker stub that runs in the
+# sidecar, which holds the mounted Secret and its own environment; the session
+# exports nothing it could print.
 
-# glab defaults to gitlab.com when it is not inside a gitlab.cee checkout, which would
-# send GITLAB_TOKEN to the wrong host. Pin it to the internal instance so the alcove-bot
-# token is only ever sent to gitlab.cee.redhat.com.
+# glab defaults to gitlab.com when it is not inside a gitlab.cee checkout. The
+# glab stub pins the internal instance in the sidecar, so the alcove-bot token
+# is only ever sent to gitlab.cee.redhat.com.
 export GITLAB_HOST="${GITLAB_HOST:-gitlab.cee.redhat.com}"
 
-# Pulp API netrc: mounted read only. Tools read it with curl --netrc-file "$NETRC";
-# exported here so no tool has to name the secret path itself.
-if [ -s "$SEC/pulp-netrc" ]; then
-  export NETRC="$SEC/pulp-netrc"
-else
-  echo "pulpbot-entrypoint: pulp-netrc not mounted; Pulp API calls will have no credentials" >&2
-fi
-
-# Git credential store for the two push remotes, written once from the standing
-# tokens into HOME so git push just works and no tool reads the token. alcove-bot
-# on gitlab.cee.redhat.com (shows as alcove-bot), hosted-pulp-bot on github.com.
-# Rewritten every boot, so it needs no persistence.
-creds="$HOME/.git-credentials"
-( umask 077
-  : > "$creds"
-  [ -n "${GITLAB_TOKEN:-}" ] && printf 'https://alcove-bot:%s@gitlab.cee.redhat.com\n' "$GITLAB_TOKEN" >> "$creds"
-  [ -n "${GH_TOKEN:-}" ]     && printf 'https://hosted-pulp-bot:%s@github.com\n' "$GH_TOKEN" >> "$creds"
-)
-[ -s "$creds" ] && git config --global credential.helper store
+# Git push credentials come from the secret-broker sidecar through
+# git-credential-broker, so no credential file is ever written into HOME:
+# alcove-bot on gitlab.cee.redhat.com, hosted-pulp-bot on github.com. The
+# helper answers those two hosts only; any other host fails loudly.
+git config --global credential.helper /usr/local/bin/git-credential-broker
 
 # Commit identity for the work PulpBot authors in GitHub and GitLab. Exported as
 # GIT_AUTHOR_* / GIT_COMMITTER_* so it wins over the per-agent default the base
