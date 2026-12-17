@@ -1,0 +1,1 @@
+Backported exact npm package version filtering and its regression from pulp_npm PR #469 while awaiting a supporting plugin release. File discovery can combine the full package name, literal release, and repository snapshot without scanning unrelated releases.

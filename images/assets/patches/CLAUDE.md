@@ -19,6 +19,7 @@ after `sudo -u pulp`; sudo can remove it even with `-E`.
 | `pulp_container/`| [pulp/pulp_container](https://github.com/pulp/pulp_container) | pulp-container | 2.28.0              |
 | `pulp_python/`   | [pulp/pulp_python](https://github.com/pulp/pulp_python)    | pulp-python      | 3.38.0              |
 | `pulp_maven/`    | [pulp/pulp_maven](https://github.com/pulp/pulp_maven)      | pulp-maven       | 0.39.0              |
+| `pulp_npm/`      | [pulp/pulp_npm](https://github.com/pulp/pulp_npm)          | pulp-npm         | 0.12.1              |
 | `pulp_rpm/`      | [pulp/pulp_rpm](https://github.com/pulp/pulp_rpm)          | pulp-rpm         | 3.39.2              |
 | `storages/`      | [jschneier/django-storages](https://github.com/jschneier/django-storages) | django-storages | 1.14.6 |
 
@@ -38,6 +39,13 @@ The custom OCI storage backend (`OCIStorage`, ORAS client, Quay.io blob storage)
 The separate `oci-storage-backup-setup` repository is unaffected.
 
 ## Patches
+
+### 0090 - Add exact npm package version filtering
+
+- **Package:** pulp_npm
+- **Files:** `pulp_npm/app/viewsets.py`, `pulp_npm/tests/functional/api/test_upload.py`
+- **Description:** Backports the literal `version` filter and its upstream functional regression onto the pinned npm 0.12.1 package. Consumers can combine the full package name, exact release, and repository snapshot without scanning every release. The existing npm CI suite also runs the new regression using bindings generated from the patched image.
+- **Upstream:** [pulp/pulp_npm#469](https://github.com/pulp/pulp_npm/pull/469), merged commit `9ee662c2c3cfa3d063292479177f11944406148a`, on release branch `0.13`. Drop this carry when a released pulp-npm version containing that commit is pinned. Version 0.13.0 is not published as of 17 December 2026; 0.12.1 does not include the filter.
 
 ### 0089 - Avoid a SAVEPOINT per batch when seeding an unversioned repository
 

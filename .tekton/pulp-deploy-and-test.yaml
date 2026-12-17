@@ -1409,7 +1409,7 @@ spec:
           value: pulp_maven.tests.functional.api.test_download_content
       taskSpec: *pytest-suite-launcher
 
-    # Run pulp_npm functional tests.
+    # Run npm pull-through and the backported exact-version filter regression.
     - name: test-npm-pull-through
       when: *pull_request_when
       runAfter: *after-test-setup
@@ -1422,7 +1422,7 @@ spec:
         - name: PY_TARGET
           value: pulp_npm.tests.functional
         - name: PY_KEYWORD
-          value: test_pull_through_install
+          value: test_pull_through_install or test_filter_uploaded_content_by_exact_version
       taskSpec: *pytest-suite-launcher
 
     # Run pulp_service functional tests.
