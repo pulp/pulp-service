@@ -162,7 +162,7 @@ class TestPermitBehaviour:
 
         with (
             mock.patch(
-                "pulp_service.app.header_content_guard_overrides.json.loads",
+                "pulp_service.app.guard_jq.json.loads",
                 side_effect=RecursionError("maximum recursion depth exceeded"),
             ) as loads,
             pytest.raises(PermissionError, match="Access denied"),

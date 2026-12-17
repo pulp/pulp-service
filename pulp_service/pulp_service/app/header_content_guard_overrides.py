@@ -16,110 +16,19 @@ Overriding a method that pulpcore owns is a maintenance obligation: if upstream 
 pins the behaviour that matters.
 """
 
-import json
 import logging
-import re
 from base64 import b64decode
 from binascii import Error as Base64DecodeError
-from functools import reduce
 from gettext import gettext as _
 
-from django.conf import settings
-
-from pulpcore.app.serializers import RegexValidator
-
-from pulp_service.app.jq_filter_policy import (
-    PolicyError,
-    PolicyEvaluationError,
-    evaluate_policy_filter,
-    evaluate_unrestricted_filter,
-    is_allowed_filter,
+from pulp_service.app.guard_jq import (
+    constant_string_jq_filter_value,  # noqa: F401 - re-exported for existing importers
+    evaluate_guard_filter,
+    validate_jq_filter,
 )
 from pulp_service.exceptions import AuthenticationError
 
 _logger = logging.getLogger(__name__)
-
-# A jq program that is the constant empty string, or any other single string literal with no
-# escapes or interpolation. It ignores the header content, so a guard using it only asserts that
-# the header is present. Unescaped control characters are excluded because they cannot appear in
-# a valid JSON string literal.
-CONSTANT_STRING_JQ_FILTER_RE = re.compile(r'"[^"\\\x00-\x1f]*"')
-
-# The dotted-path form that pulpcore evaluates without jq.
-JSON_PATH_RE = re.compile(r"(?:\.\w+)+", flags=re.ASCII)
-
-# Upstream's serializer restriction, reused so a rejected filter reports the same error.
-JQ_PATH_VALIDATOR = RegexValidator(r"(?:\.\w+)+", flags=re.ASCII)
-
-
-def constant_string_jq_filter_value(value):
-    """Return the literal content of a constant string-literal filter, or ``None``."""
-    if value is not None and CONSTANT_STRING_JQ_FILTER_RE.fullmatch(value):
-        return value[1:-1]
-    return None
-
-
-def _resolve_dotted_path(source, header_json):
-    path = source.lstrip(".").split(".")
-    return reduce(lambda node, key: node[key], path, header_json)
-
-
-def _insecure_jq_enabled():
-    return settings.ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT
-
-
-def _evaluate_filter(guard, header_decoded_content):
-    """Apply ``guard.jq_filter`` to the decoded header, or fail closed."""
-    try:
-        header_json = json.loads(header_decoded_content)
-
-        if _insecure_jq_enabled():
-            # The deprecated setting is an operator escape hatch: validate_jq_filter() accepts
-            # any filter while it is on, so evaluate any filter here too. Restricting this
-            # path would deny requests the operator explicitly allowed.
-            try:
-                return evaluate_unrestricted_filter(guard.jq_filter, header_json)
-            except PolicyEvaluationError as exc:
-                _logger.debug(
-                    "Access not allowed - jq filter could not be evaluated. Guard %s (%s).",
-                    guard.name,
-                    guard.pulp_id,
-                )
-                raise PermissionError(_("Access denied.")) from exc
-
-        if JSON_PATH_RE.fullmatch(guard.jq_filter):
-            return _resolve_dotted_path(guard.jq_filter, header_json)
-
-        constant_value = constant_string_jq_filter_value(guard.jq_filter)
-        if constant_value is not None:
-            return constant_value
-
-        return _evaluate_policy_filter(guard, header_json)
-    except (TypeError, KeyError, ValueError, StopIteration, RecursionError) as exc:
-        _logger.debug("Access not allowed - Invalid JSON or Path not found.")
-        raise PermissionError(_("Access denied.")) from exc
-
-
-def _evaluate_policy_filter(guard, header_json):
-    try:
-        if _insecure_jq_enabled():  # pragma: no cover - handled by _evaluate_filter
-            return evaluate_unrestricted_filter(guard.jq_filter, header_json)
-        return evaluate_policy_filter(guard.jq_filter, header_json)
-    except PolicyEvaluationError as exc:
-        _logger.debug(
-            "Access not allowed - jq filter could not be evaluated. Guard %s (%s).",
-            guard.name,
-            guard.pulp_id,
-        )
-        raise PermissionError(_("Access denied.")) from exc
-    except PolicyError as exc:
-        _logger.warning(
-            "Using 'jq_filter' is only allowed with simple paths or the restricted jq policy "
-            "on this installation. Guard %s (%s) was rejected.",
-            guard.name,
-            guard.pulp_id,
-        )
-        raise PermissionError(_("ContentGuard misconfigured.")) from exc
 
 
 def permit(self, request):
@@ -159,7 +68,7 @@ def permit(self, request):
         raise PermissionError(_("Access denied.")) from exc
 
     if self.jq_filter:
-        header_value = _evaluate_filter(self, header_decoded_content)
+        header_value = evaluate_guard_filter(self, header_decoded_content)
     else:
         try:
             header_value = header_decoded_content.decode("utf8")
@@ -170,22 +79,6 @@ def permit(self, request):
     if header_value != self.header_value:
         _logger.debug("Access not allowed - Wrong header value.")
         raise PermissionError(_("Access denied."))
-
-
-def validate_jq_filter(self, value):  # noqa: ARG001 - bound as a serializer method
-    """
-    Replacement for ``pulpcore.app.serializers.HeaderContentGuardSerializer.validate_jq_filter``.
-
-    Accepts the same filters ``permit()`` accepts, so the API cannot store a guard the content
-    app would reject. Returns ``value`` like the upstream validator.
-    """
-    if (
-        value is not None
-        and not is_allowed_filter(value, check_compiles=True)
-        and not settings.ALLOW_INSECURE_HEADER_CONTENT_GUARD_JQ_PROCESSING_AND_FORFEIT_ALL_COMMUNITY_SUPPORT
-    ):
-        JQ_PATH_VALIDATOR(value)
-    return value
 
 
 def apply_header_content_guard_overrides():

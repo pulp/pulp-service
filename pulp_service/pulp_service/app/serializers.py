@@ -38,6 +38,8 @@ from pulp_service.app.content_view_serializers import (  # noqa: F401
     ContentViewSerializer,
     ContentViewUpdateReferenceSerializer,
 )
+from pulp_service.app.guard_jq import constant_string_jq_filter_value
+from pulp_service.app.guard_jq import validate_jq_filter as _validate_jq_filter
 from pulp_service.app.models import (
     AndGateContentGuard,
     FeatureContentGuard,
@@ -70,6 +72,38 @@ class FeatureContentGuardSerializer(ContentGuardSerializer, GetOrCreateSerialize
         child=serializers.CharField(),
         help_text=_("The list of features required to access the content."),
     )
+    # Stricter than HeaderContentGuard, deliberately: this guard needs the filter to extract an
+    # account id, so a guard without one is unusable. Declaring the field here makes DRF reject
+    # an omitted value (field validators are skipped for an omitted optional field) and a blank
+    # one (the insecure-processing setting bypasses validate_jq_filter, not the field).
+    jq_filter = serializers.CharField(
+        help_text=_(
+            "A dotted path, constant string literal or restricted-grammar filter used to "
+            "extract the account id from the Base64 decoded JSON header."
+        ),
+        allow_null=False,
+        allow_blank=False,
+        required=True,
+    )
+
+    def validate_jq_filter(self, value):
+        # Same policy as HeaderContentGuardSerializer: the content app evaluates this guard's
+        # jq_filter, so the API must not accept a filter the content app would reject.
+        if not value:
+            # Belt and braces with the field declaration: this also rejects a blank value while
+            # the insecure setting is on, since that setting skips the policy check.
+            raise serializers.ValidationError(_("A feature guard needs a jq_filter to extract the account id."))
+        if constant_string_jq_filter_value(value) is not None:
+            # A constant ignores the header, so every requester would be checked against the same
+            # account. That is the correct idiom for HeaderContentGuard (a presence-only
+            # sentinel) but meaningless here, where the value *is* the identity to authorize.
+            raise serializers.ValidationError(
+                _(
+                    "A feature guard's jq_filter must derive the account id from the request "
+                    "header; a constant value would authorize every requester as one account."
+                )
+            )
+        return _validate_jq_filter(self, value)
 
     class Meta(ContentGuardSerializer.Meta):
         model = FeatureContentGuard
