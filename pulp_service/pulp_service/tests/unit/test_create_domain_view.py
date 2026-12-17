@@ -8,7 +8,7 @@ introduced by the custom group_name feature.
 
 from unittest.mock import MagicMock, patch
 
-from rest_framework.test import APIRequestFactory
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from pulp_service.app.authorization import group_var
 from pulp_service.app.viewsets import CreateDomainView
@@ -17,9 +17,17 @@ factory = APIRequestFactory()
 
 
 def _make_request(data, user=None):
-    """Build a POST request with a pre-attached authenticated user."""
+    """Build a POST request with a pre-attached authenticated user.
+
+    ``force_authenticate`` is what the DRF view wrapper actually reads (it swaps
+    in a ForcedAuthentication); assigning ``request.user`` on the underlying
+    request is ignored by DRF's Request, so with the deployment's
+    PULP_REST_FRAMEWORK__DEFAULT_AUTHENTICATION_CLASSES inherited into the test
+    process, the default authenticators ran instead and challenged the empty
+    x-rh-identity header with a 401.
+    """
     request = factory.post("/api/pulp/create-domain/", data, format="json")
-    request.user = user or _make_user()
+    force_authenticate(request, user=user or _make_user())
     request.resolver_match = MagicMock()
     request.resolver_match.view_name = "create-domain"
     request.META["HTTP_X_RH_IDENTITY"] = ""

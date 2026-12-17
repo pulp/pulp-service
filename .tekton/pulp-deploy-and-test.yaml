@@ -862,14 +862,20 @@ spec:
               echo "Installed pulp_rpm version: $PULP_RPM_VERSION"
 
               curl -o functest_requirements.txt https://raw.githubusercontent.com/pulp/pulp_rpm/${PULP_RPM_VERSION}/functest_requirements.txt
-              curl -o unittest_requirements.txt https://raw.githubusercontent.com/pulp/pulp_rpm/${PULP_RPM_VERSION}/unittest_requirements.txt
 
               ### Adapted from ./.github/workflows/scripts/script.sh
               # Write the requirements files to the shared python-path PVC (/tmp/home), not
               # pod-local /tmp: with multiple pulp-api replicas, every "oc exec
               # deployment/pulp-api" may land on a different pod, so a file written to /tmp
               # by one exec may not exist in the pod picked by the next exec.
-              cat unittest_requirements.txt | cmd_stdin_prefix bash -c "cat > /tmp/home/unittest_requirements.txt"
+              #
+              # The unit-test requirements come from the image under test itself (the
+              # Dockerfile copies the repo source to /tmp/pulp_service), so the
+              # pulp_service unit suite runs with the requirements of the exact
+              # revision it is testing. The functional requirements keep coming
+              # from the installed pulp_rpm, which also pins the pytest plugin
+              # set (xdist, timeout, custom_exit_code) every suite relies on.
+              cmd_prefix bash -c "cp /tmp/pulp_service/unittest_requirements.txt /tmp/home/unittest_requirements.txt"
               cat functest_requirements.txt | cmd_stdin_prefix bash -c "cat > /tmp/home/functest_requirements.txt"
               cmd_prefix bash -c "HOME=/tmp/home pip3 install -r /tmp/home/unittest_requirements.txt -r /tmp/home/functest_requirements.txt"
               # Because we pass the path to pytest -o cache_dir=..., pulpcore-manager must be in the same dir
@@ -1003,6 +1009,17 @@ spec:
             type: string
             description: 'Pass --suppress-no-test-exit-code ("true") so an empty selection is not a failure; any other value keeps pytest''s exit code 5'
             default: "false"
+          - name: INHERIT_API_ENV
+            type: string
+            description: >-
+              "true" to inject the plain-value PULP_* environment of the deployed
+              pulp-api container into the suite pod through a ConfigMap (envFrom).
+              In-process suites (the unit tests) must see the same settings
+              environment as the deployed app: settings such as
+              PULP_TOKEN_AUTH_DISABLED only exist as env vars on the deployment's
+              pods, not in settings.py. secretKeyRef-based entries are skipped;
+              the pod's explicit env entries keep precedence over envFrom.
+            default: "false"
           - name: SUITE_TIMEOUT
             type: string
             description: Per-suite deadline in seconds (Job activeDeadlineSeconds)
@@ -1051,6 +1068,8 @@ spec:
                 value: $(params.PY_WORKERS)
               - name: PY_ALLOW_EMPTY
                 value: $(params.PY_ALLOW_EMPTY)
+              - name: INHERIT_API_ENV
+                value: $(params.INHERIT_API_ENV)
               - name: SUITE_TIMEOUT
                 value: $(params.SUITE_TIMEOUT)
               - name: PY_CPU_LIMIT
@@ -1105,6 +1124,29 @@ spec:
               IMAGE=$(oc_wrapper get pod "$POD" -o jsonpath='{.spec.containers[?(@.name=="pulp-api")].image}')
               echo "Suite $SUITE will run against image $IMAGE"
 
+              # In-process suites (the unit tests) run pulp_service.app code in the
+              # pytest process, so they must see the same settings environment as
+              # the deployed app. Settings such as PULP_TOKEN_AUTH_DISABLED are
+              # only set as env vars on the deployment's pods (not in settings.py),
+              # and the Job pod inherits only the image ENV. Copy the deployment's
+              # plain-value PULP_* env into a ConfigMap and feed it to the suite
+              # pod with envFrom; explicit env entries on the container below keep
+              # precedence. "oc set env --list" annotates secret-sourced entries as
+              # NAME=#from secret: ... (PULP_ADMIN_PASSWORD is one); those are
+              # dropped so no secret reference or bogus value leaks in.
+              ENV_FROM_YAML=""
+              if [ "$INHERIT_API_ENV" = "true" ]; then
+                oc_wrapper set env deployment/pulp-api -c pulp-api --list > /tmp/pytest-env-all.env
+                grep -E "^PULP_" /tmp/pytest-env-all.env | grep -v "#from" > /tmp/pytest-env.env || true
+                if [ -s /tmp/pytest-env.env ]; then
+                  oc_wrapper delete configmap "pytest-env-$SUITE" --ignore-not-found >/dev/null 2>&1 || true
+                  oc_wrapper create configmap "pytest-env-$SUITE" --from-env-file=/tmp/pytest-env.env
+                  ENV_FROM_YAML="envFrom:
+                      - configMapRef:
+                          name: pytest-env-$SUITE"
+                fi
+              fi
+
               # The required podAffinity co-locates the suite pod with
               # pulp-api on one node: the python-path PVC is ReadWriteOnce
               # (a gp3 volume can only be attached to a single node), so a
@@ -1146,6 +1188,7 @@ spec:
                     containers:
                     - name: pytest
                       image: $IMAGE
+                      $ENV_FROM_YAML
                       command: ["/bin/bash", "-c"]
                       args:
                       - |
@@ -1338,6 +1381,9 @@ spec:
               # eventually anyway. Runs after the block above so a failed
               # suite's pod is still around to describe.
               oc_wrapper delete job "pytest-$SUITE" --ignore-not-found >/dev/null 2>&1 || true
+              if [ "$INHERIT_API_ENV" = "true" ]; then
+                oc_wrapper delete configmap "pytest-env-$SUITE" --ignore-not-found >/dev/null 2>&1 || true
+              fi
 
               if [ "$JOB_STATE" != "complete" ]; then
                 exit 1
@@ -1564,6 +1610,71 @@ spec:
           value: 512Mi
       taskSpec: *pytest-suite-launcher
 
+    # The serial pulp_service suites above deselect the parallel-marked
+    # tests (-m "not parallel"). Run them here with xdist against the
+    # whole functional package, so future @pytest.mark.parallel tests are
+    # picked up automatically. The launcher gives this suite its own
+    # junitxml and test database, and a failure fails the build through
+    # the same path as every other suite.
+    - name: test-pulp-service-parallel
+      when: *pull_request_when
+      runAfter: *after-test-setup
+      params:
+        - *bonfire-wire
+        - *ns-wire
+        - *ephemeral-secret-wire
+        - name: SUITE
+          value: pulp-service-parallel
+        - name: PY_TARGET
+          value: pulp_service.tests.functional
+        - name: PY_MARKERS
+          value: parallel
+        - name: PY_WORKERS
+          value: "4"
+        - name: PY_CPU_LIMIT
+          value: "700m"
+        - name: PY_CPU_REQUEST
+          value: "70m"
+        - name: PY_MEMORY_LIMIT
+          value: 4Gi
+        - name: PY_MEMORY_REQUEST
+          value: 2Gi
+      taskSpec: *pytest-suite-launcher
+
+    # The pulp_service unit suite. These tests exercise app code
+    # in-process (database router, content guards, jq filter policy, ...)
+    # and a few of them need a Django test database, which pytest-django
+    # creates from the launcher's per-suite TEST NAME. Serial on purpose:
+    # the run is dominated by the test-database setup and the tests
+    # themselves are fast. pytest-asyncio (from the repo's own
+    # unittest_requirements.txt, installed by install-bindings) drives
+    # the @pytest.mark.asyncio middleware tests.
+    - name: test-pulp-service-unit
+      when: *pull_request_when
+      runAfter: *after-test-setup
+      params:
+        - *bonfire-wire
+        - *ns-wire
+        - *ephemeral-secret-wire
+        - name: SUITE
+          value: pulp-service-unit
+        - name: PY_TARGET
+          value: pulp_service.tests.unit
+        # The unit suite runs pulp_service.app code in-process (database router,
+        # registry overrides, admin), so its pod needs the deployment's settings
+        # env (PULP_TOKEN_AUTH_DISABLED & co), which the image ENV does not carry.
+        - name: INHERIT_API_ENV
+          value: "true"
+        - name: PY_CPU_LIMIT
+          value: "400m"
+        - name: PY_CPU_REQUEST
+          value: "40m"
+        - name: PY_MEMORY_LIMIT
+          value: 1Gi
+        - name: PY_MEMORY_REQUEST
+          value: 512Mi
+      taskSpec: *pytest-suite-launcher
+
     - name: push-api-json-files-to-pulp
       when:
         - input: '$(tasks.test-metadata.results.test-event-type)'
@@ -1594,6 +1705,8 @@ spec:
         - test-pulp-service-pypi-guards
         - test-pulp-service-auth
         - test-pulp-service-inspect
+        - test-pulp-service-parallel
+        - test-pulp-service-unit
       taskSpec:
         params:
           - name: BONFIRE_IMAGE
