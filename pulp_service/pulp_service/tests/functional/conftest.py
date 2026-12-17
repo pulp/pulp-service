@@ -4,6 +4,7 @@ from urllib.parse import urljoin
 
 import pytest
 import requests
+from django.conf import settings
 
 from pulpcore.client.pulp_rpm import RpmRepositorySyncURL
 from pulpcore.tests.functional.utils import BindingsNamespace
@@ -11,6 +12,36 @@ from pulpcore.tests.functional.utils import BindingsNamespace
 from pulp_rpm.tests.functional.constants import RPM_SIGNED_FIXTURE_URL
 
 # Bindings API Fixtures
+
+
+def default_storage_for_test_domains():
+    """storage_class/settings for new test domains, cloned from the deployment's
+    default storage.
+
+    The Konflux ephemeral deployment serves the default domain from S3 while the
+    api and worker pods share no filesystem: a test domain with FileSystem
+    storage is pod-local, so a file uploaded through one api pod is invisible to
+    the worker pod that runs the task (upload_comps fails with FileNotFoundError,
+    and the leaked PulpTemporaryFile then blocks domain teardown). Cloning the
+    default storage keeps test domains on the deployment's shared storage. On
+    single-host dev environments the default is FileSystem, so behavior is
+    unchanged there.
+
+    pulpcore normalizes the configured backend to its vendored copy
+    (pulpcore.vendor.storages...), but the domain API only accepts the upstream
+    class paths (see BACKEND_CHOICES); map the vendored path back to its
+    equivalent, which pulpcore resolves to the same implementation.
+    """
+    default = settings.STORAGES.get("default", {})
+    backend = default.get("BACKEND", "")
+    if backend.startswith("pulpcore.vendor.storages.backends."):
+        backend = "storages.backends." + backend[len("pulpcore.vendor.storages.backends.") :]
+    if "s3" in backend.lower():
+        return {"storage_class": backend, "storage_settings": dict(default.get("OPTIONS", {}))}
+    return {
+        "storage_class": "pulpcore.app.models.storage.FileSystem",
+        "storage_settings": {"MEDIA_ROOT": settings.MEDIA_ROOT or "/var/lib/pulp/media/"},
+    }
 
 
 @pytest.fixture(scope="session")
@@ -48,21 +79,17 @@ def service_content_guards_api_client(service_bindings):
 def rpm_domain_factory(pulpcore_bindings, rpm_rpmremote_api, rpm_repository_api, gen_object_with_cleanup, monitor_task):
     """
     Create an RPM repository -- optionally synced (``on_demand``, so only metadata is stored) --
-    in a new FileSystem-storage domain, or in ``pulp_domain`` if given.
+    in a new domain using the deployment's default storage (see
+    ``default_storage_for_test_domains``), or in ``pulp_domain`` if given.
 
     Returns ``(domain, remote, repository)``; ``remote`` is None when ``url`` is None.
     """
 
     def _create(url=RPM_SIGNED_FIXTURE_URL, sync=True, pulp_domain=None):
         if pulp_domain is None:
-            pulp_domain = gen_object_with_cleanup(
-                pulpcore_bindings.DomainsApi,
-                {
-                    "name": str(uuid.uuid4()),
-                    "storage_class": "pulpcore.app.models.storage.FileSystem",
-                    "storage_settings": {"MEDIA_ROOT": "/var/lib/pulp/media/"},
-                },
-            )
+            body = {"name": str(uuid.uuid4())}
+            body.update(default_storage_for_test_domains())
+            pulp_domain = gen_object_with_cleanup(pulpcore_bindings.DomainsApi, body)
         remote = None
         body = {"name": str(uuid.uuid4())}
         if url:

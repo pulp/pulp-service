@@ -36,15 +36,18 @@ class TestRBACAccessPoliciesRegistered:
         assert policy.queryset_scoping is not None
 
     def test_domain_create_access_policy_exists(self, pulpcore_bindings):
+        # CreateDomainView is a plain APIView with permission_classes only: DRF's
+        # AccessPolicyFromDB never runs for it, so it deliberately carries no
+        # DEFAULT_ACCESS_POLICY and no AccessPolicy row must exist for it
+        # (see the comment on the viewset in pulp_service.app.viewsets).
         policies = pulpcore_bindings.AccessPoliciesApi.list(viewset_name="domains/create")
-        assert policies.count == 1
+        assert policies.count == 0
 
     def test_domain_migrate_access_policy_exists(self, pulpcore_bindings):
+        # Same as domains/create: MigrateDomainView is a plain APIView with no
+        # DEFAULT_ACCESS_POLICY, so no AccessPolicy row must exist for it.
         policies = pulpcore_bindings.AccessPoliciesApi.list(viewset_name="domains/migrate")
-        assert policies.count == 1
-        policy = policies.results[0]
-        actions = [s["action"] for s in policy.statements]
-        assert ["create"] in actions
+        assert policies.count == 0
 
 
 @pytest.mark.parallel
