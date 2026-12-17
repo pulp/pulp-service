@@ -1,1 +1,5 @@
 Forward the verified client certificate identity (x-rh-certauth-cn, x-rh-certauth-issuer) from the VPN proxy so entitlement certificate requests over the VPN are authorized by their org identity instead of falling back to the VPN access header.
+
+Also verify the TLS connection to the upstream edge. The proxy forwards the client certificate identity and the VPN access secret on that hop, so it must not accept a connection whose certificate does not match the upstream site hostname.
+
+The proxy now logs one parseable line per request including the client certificate verification result, so a request that arrives without a certificate, with a rejected one, or with a verified one can be told apart from the access log alone.

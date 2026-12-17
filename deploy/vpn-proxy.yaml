@@ -26,7 +26,18 @@ objects:
       }
 
       http {
-        access_log /dev/stdout;
+        # One line per request, parseable, and cert-aware: ssl_verify tells
+        # NONE (no cert) from SUCCESS (validated against the Candlepin chain)
+        # and FAILED:* (rejected), upstream_status/upstream_time show what the
+        # edge returned and upstream_time how long it took. Client DNs are
+        # deliberately not logged.
+        log_format vpnproxy '$remote_addr [$time_iso8601] "$request" $status '
+                            '$body_bytes_sent ssl_verify:"$ssl_client_verify" '
+                            'upstream_status:"$upstream_status" '
+                            'upstream_time:"$upstream_response_time" '
+                            'req_time:"$request_time" '
+                            'xff:"$http_x_forwarded_for" ua:"$http_user_agent"';
+        access_log /dev/stdout vpnproxy;
 
         resolver NAMESERVER valid=10s ipv6=off;
 
@@ -91,6 +102,15 @@ objects:
             # while the upstream still sees the canonical site.
             proxy_ssl_server_name on;
             proxy_ssl_name UPSTREAM_SITE_HOSTNAME;
+            # Verify the upstream certificate against the canonical site name
+            # (UPSTREAM_SITE_HOSTNAME), not the edge hostname. This hop carries
+            # the VPN access secret and the certificate identity assertion, so
+            # accepting any certificate would let anything on the path harvest
+            # them. Failures are logged as "upstream SSL certificate verify
+            # error" and surface as 502.
+            proxy_ssl_verify on;
+            proxy_ssl_trusted_certificate /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem;
+            proxy_ssl_verify_depth 3;
             proxy_set_header Host UPSTREAM_SITE_HOSTNAME;
             proxy_set_header X-Forwarded-Proto https;
 
