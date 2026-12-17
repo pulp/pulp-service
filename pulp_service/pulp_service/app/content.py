@@ -1,6 +1,7 @@
 import ipaddress
 import json
 from base64 import b64decode
+from functools import lru_cache
 
 import jq
 from aiohttp import web
@@ -17,6 +18,20 @@ from pulp_service.app.authentication import (
 )
 
 
+@lru_cache(maxsize=8)
+def _compiled_identity_filters(configured):
+    """Compile the username mappings once per configured filter value.
+
+    Keyed on the setting so a deployment (or a test using override_settings) that changes
+    AUTHENTICATION_JSON_HEADER_JQ_FILTER is honoured. Compiling at import time would capture
+    whatever the value happened to be then, silently ignoring later changes.
+    """
+    filters = [cls.jq_filter for cls in (RHTermsBasedRegistryAuthentication, TurnpikeTermsBasedRegistryAuthentication)]
+    if configured:
+        filters.append(configured)
+    return tuple(jq.compile(identity_filter) for identity_filter in filters)
+
+
 def _identity_filters():
     """Compile the username mappings of every identity shape this deployment accepts.
 
@@ -24,13 +39,7 @@ def _identity_filters():
     header filter (a service account token) maps to a bare username, exactly as each shape is
     resolved to a Pulp user elsewhere.
     """
-    filters = [cls.jq_filter for cls in (RHTermsBasedRegistryAuthentication, TurnpikeTermsBasedRegistryAuthentication)]
-    if configured := getattr(settings, "AUTHENTICATION_JSON_HEADER_JQ_FILTER", None):
-        filters.append(configured)
-    return [jq.compile(identity_filter) for identity_filter in filters]
-
-
-_NPM_WHOAMI_IDENTITY_FILTERS = _identity_filters()
+    return _compiled_identity_filters(getattr(settings, "AUTHENTICATION_JSON_HEADER_JQ_FILTER", None))
 
 
 def _is_valid_ip(ip_str):
@@ -162,7 +171,7 @@ def npm_whoami_username(request):
     except Exception:
         return None
 
-    for identity_filter in _NPM_WHOAMI_IDENTITY_FILTERS:
+    for identity_filter in _identity_filters():
         username = _username_from_identity(identity, identity_filter)
         if username:
             return username

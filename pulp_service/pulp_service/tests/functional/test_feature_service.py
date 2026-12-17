@@ -1,4 +1,5 @@
 import os
+from uuid import uuid4
 
 import pytest
 import requests
@@ -119,16 +120,24 @@ def test_api_rejects_out_of_policy_jq_filter(service_content_guards_api_client):
 
 
 def test_api_rejects_null_jq_filter(service_content_guards_api_client):
-    # An empty string cannot be checked here: the generated client's own schema rejects it
-    # before the request is sent. The server-side blank check is covered by the unit test.
-    from pulpcore.client.pulp_service.exceptions import ApiException
+    # Passed as a plain dict so the request body can carry an explicit null: the generated
+    # client's own pydantic model rejects None for a required, non-nullable field, so building
+    # the model would fail in the test rather than at the API. sanitize_for_serialization()
+    # accepts dicts, which keeps the client's URL and auth handling.
+    import pulpcore.client.pulp_service.exceptions as svc_exceptions
 
-    # A feature guard extracts an account id from the header; without a filter it could only
-    # ever deny, so the API refuses it instead of storing a dead guard.
-    with pytest.raises(ApiException) as exc_info:
-        service_content_guards_api_client.create(service_feature_content_guard=_guard_body("reject-null", None))
+    body = {
+        "name": f"reject-null-{uuid4()}",
+        "header_name": CONTENT_GUARD_HEADER_NAME,
+        "features": CONTENT_GUARD_FEATURES,
+        "jq_filter": None,
+    }
+
+    with pytest.raises(svc_exceptions.ApiException) as exc_info:
+        service_content_guards_api_client.create(service_feature_content_guard=body)
 
     assert exc_info.value.status == 400
+    assert "jq_filter" in str(exc_info.value.body)
 
 
 def test_api_accepts_policy_only_jq_filter(add_to_cleanup, service_content_guards_api_client):
