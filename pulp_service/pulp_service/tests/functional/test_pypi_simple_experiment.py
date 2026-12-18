@@ -86,7 +86,8 @@ def test_dial_endpoint_requires_token(bindings_cfg):
     assert response.status_code == 403
 
 
-def test_dial_is_shrink_only(bindings_cfg, experiment_dial):
+@pytest.mark.usefixtures("experiment_dial")
+def test_dial_is_shrink_only(bindings_cfg):
     state = _dial_state(bindings_cfg)
     # Raise within the cap is allowed while not latched.
     response = _set_dial(bindings_cfg, min(0.5, state["cap"]))
@@ -128,14 +129,12 @@ def _fetch_package_page(api_host, domain_name, base_path, package):
     }
 
 
+@pytest.mark.usefixtures("anonymous_user", "pulpcore_bindings", "experiment_dial")
 def test_simple_page_arms_equivalent(
     bindings_cfg,
-    anonymous_user,
-    pulpcore_bindings,
     python_bindings,
     gen_object_with_cleanup,
     create_service_domain,
-    experiment_dial,
 ):
     """The A and B arms return the same status, body shape and headers."""
     identity = {
@@ -181,10 +180,8 @@ def test_simple_page_arms_equivalent(
     assert arm_a["x_pypi_last_serial"] == arm_b["x_pypi_last_serial"]
 
 
+@pytest.mark.usefixtures("bindings_cfg", "anonymous_user", "pulpcore_bindings")
 def test_simple_page_control_arm_regression(
-    bindings_cfg,
-    anonymous_user,
-    pulpcore_bindings,
     python_bindings,
     gen_object_with_cleanup,
     create_service_domain,

@@ -58,7 +58,7 @@ class ExperimentDialView(APIView):
             try:
                 dial = experiments._parse_probability(redis.hget(DIAL_REDIS_KEY, exp_id))
                 latched = bool(redis.hget(LATCH_REDIS_KEY, exp_id))
-            except Exception:  # noqa: BLE001 - report the fail-closed state
+            except Exception:  # report the fail-closed state
                 dial = None
                 latched = False
         return {
@@ -69,6 +69,23 @@ class ExperimentDialView(APIView):
             "enabled": bool(getattr(settings, "PYPI_SIMPLE_AB_ENABLED", False)),
             "effective_probability": experiments.effective_probability(exp_id),
         }
+
+    def _redis_or_503(self):
+        redis = experiments._redis()
+        return redis, (
+            None
+            if redis is not None
+            else Response({"error": "redis unavailable"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        )
+
+    def _current_dial(self, redis, exp_id):
+        """Return ``(current, latched, error_response)``; the response is set on any failure."""
+        try:
+            current = experiments._parse_probability(redis.hget(DIAL_REDIS_KEY, exp_id))
+            latched = bool(redis.hget(LATCH_REDIS_KEY, exp_id))
+        except Exception:
+            return None, None, Response({"error": "redis unavailable"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return current, latched, None
 
     @extend_schema(summary="Read the experiment dial state", responses={200: dict})
     def get(self, request):
@@ -81,6 +98,13 @@ class ExperimentDialView(APIView):
     def put(self, request):
         if not self._authorized(request):
             return Response({"error": "invalid dial token"}, status=status.HTTP_403_FORBIDDEN)
+        error = self._validate_put(request)
+        if error is not None:
+            return error
+        return self._store_dial(request)
+
+    def _validate_put(self, request):
+        """Refuse writes the endpoint must never accept; None means the payload is valid."""
         exp_id = request.data.get("exp_id")
         if exp_id not in KNOWN_EXPERIMENTS:
             return Response({"error": "unknown experiment"}, status=status.HTTP_404_NOT_FOUND)
@@ -96,24 +120,23 @@ class ExperimentDialView(APIView):
                 {"error": f"probability {probability} is above the cap {cap}"},
                 status=status.HTTP_422_UNPROCESSABLE_ENTITY,
             )
-        redis = experiments._redis()
-        if redis is None:
-            return Response(
-                {"error": "redis unavailable"}, status=status.HTTP_503_SERVICE_UNAVAILABLE
-            )
-        try:
-            current = experiments._parse_probability(redis.hget(DIAL_REDIS_KEY, exp_id))
-            latched = bool(redis.hget(LATCH_REDIS_KEY, exp_id))
-        except Exception:  # noqa: BLE001 - fail closed on any lookup failure
-            return Response(
-                {"error": "redis unavailable"}, status=status.HTTP_503_SERVICE_UNAVAILABLE
-            )
+        request._experiment_put = (exp_id, probability)
+        return None
+
+    def _store_dial(self, request):
+        exp_id, probability = request._experiment_put
+        redis, error = self._redis_or_503()
+        if error is not None:
+            return error
+        current, latched, error = self._current_dial(redis, exp_id)
+        if error is not None:
+            return error
         if current is not None and probability > current and latched:
             return Response(
                 {"error": "experiment is latched at 0; a person must clear the latch to raise it"},
                 status=status.HTTP_409_CONFLICT,
             )
-        if current is not None and probability > current and current == 0.0 and not latched:
+        if current is not None and probability > current and current == 0.0:
             # A stored 0 always latches; without the latch flag the stored value
             # predates the framework, treat it as latched anyway.
             return Response(
@@ -124,13 +147,9 @@ class ExperimentDialView(APIView):
             redis.hset(DIAL_REDIS_KEY, exp_id, str(probability))
             if probability == 0.0:
                 redis.hset(LATCH_REDIS_KEY, exp_id, "1")
-        except Exception:  # noqa: BLE001
-            return Response(
-                {"error": "redis unavailable"}, status=status.HTTP_503_SERVICE_UNAVAILABLE
-            )
-        _logger.info(
-            "experiment dial set: exp_id=%s probability=%s (from %s)", exp_id, probability, current
-        )
+        except Exception:
+            return Response({"error": "redis unavailable"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        _logger.info("experiment dial set: exp_id=%s probability=%s (from %s)", exp_id, probability, current)
         return Response(self._state(exp_id))
 
     @extend_schema(summary="Clear the experiment latch (a person's reset)")
@@ -140,16 +159,12 @@ class ExperimentDialView(APIView):
         exp_id = request.query_params.get("exp_id")
         if exp_id not in KNOWN_EXPERIMENTS:
             return Response({"error": "unknown experiment"}, status=status.HTTP_404_NOT_FOUND)
-        redis = experiments._redis()
-        if redis is None:
-            return Response(
-                {"error": "redis unavailable"}, status=status.HTTP_503_SERVICE_UNAVAILABLE
-            )
+        redis, error = self._redis_or_503()
+        if error is not None:
+            return error
         try:
             redis.hdel(LATCH_REDIS_KEY, exp_id)
-        except Exception:  # noqa: BLE001
-            return Response(
-                {"error": "redis unavailable"}, status=status.HTTP_503_SERVICE_UNAVAILABLE
-            )
+        except Exception:
+            return Response({"error": "redis unavailable"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         _logger.info("experiment latch cleared: exp_id=%s", exp_id)
         return Response(self._state(exp_id))

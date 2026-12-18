@@ -40,7 +40,7 @@ def _redis():
         from pulpcore.app.redis_connection import get_redis_connection
 
         return get_redis_connection()
-    except Exception:  # noqa: BLE001 - any failure means "no dial available"
+    except Exception:  # any failure means "no dial available"
         return None
 
 
@@ -57,34 +57,42 @@ def _parse_probability(value):
     return parsed
 
 
+def _dial_and_latch(exp_id):
+    """Return ``(dial, latched)`` from Redis, failing closed as ``(None, True)``.
+
+    A latched experiment and a missing or unparseable dial all mean the same
+    thing to the caller: probability 0.
+    """
+    redis = _redis()
+    if redis is None:
+        return None, True
+    try:
+        latched = bool(redis.hget(LATCH_REDIS_KEY, exp_id))
+        dial = _parse_probability(redis.hget(DIAL_REDIS_KEY, exp_id))
+    except Exception:  # a lookup failure must fail closed
+        return None, True
+    return dial, latched
+
+
 def effective_probability(exp_id):
     """Compute the fail-closed effective candidate probability for one experiment."""
     if not getattr(settings, "PYPI_SIMPLE_AB_ENABLED", False):
         return 0.0
     cap = _parse_probability(getattr(settings, "PYPI_SIMPLE_AB_CAP", 0.0))
-    if cap is None:
-        return 0.0
-    redis = _redis()
-    if redis is None:
-        return 0.0
-    try:
-        if redis.hget(LATCH_REDIS_KEY, exp_id):
-            return 0.0
-        dial = _parse_probability(redis.hget(DIAL_REDIS_KEY, exp_id))
-    except Exception:  # noqa: BLE001 - a lookup failure must fail closed
-        return 0.0
-    if dial is None:
+    dial, latched = _dial_and_latch(exp_id)
+    if cap is None or dial is None or latched:
         return 0.0
     return min(dial, cap)
 
 
-def dispatch(request, exp_id):
+def dispatch(_request, exp_id):
     """Pick the variant for one request and emit the dispatch record.
 
     Returns "A" or "B". When the effective probability is 0 (experiment off,
     dial 0, cap 0, latch set, or any lookup failure) no record is emitted and
     "A" is returned, so a disabled experiment costs one settings lookup and
-    nothing else.
+    nothing else. The request argument is part of the dispatch-site contract
+    but is not used: the correlation id comes from the request context.
     """
     probability = effective_probability(exp_id)
     if probability == 0.0:
