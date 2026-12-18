@@ -15,6 +15,7 @@ Configuration is read from the environment:
   BACKFILL_START          hour-aligned ISO timestamp, inclusive (e.g. 2026-09-03T00:00:00Z)
   BACKFILL_END            hour-aligned ISO timestamp, exclusive
   BACKFILL_END_ACCESS     optional end for the access logs only; falls back to BACKFILL_END
+  BACKFILL_HOURS          comma-separated list of hour-aligned ISO timestamps (alternative to START/END)
   BACKFILL_SUFFIX         filename suffix, e.g. "backfill" (must be unique per log group)
   BACKFILL_WORKERS        concurrent windows (default 3)
   BACKFILL_DRY_RUN        "true" lists work and skips export/upload
@@ -54,6 +55,14 @@ def hourly_windows(start, end):
     while current < end:
         yield current
         current += timedelta(hours=1)
+
+
+def parse_hours(value):
+    """Parse a comma-separated list of hour-aligned ISO timestamps, sorted and deduplicated."""
+    tokens = [token.strip() for token in value.split(",") if token.strip()]
+    if not tokens:
+        raise ValueError("BACKFILL_HOURS must contain at least one timestamp")
+    return sorted({parse_hour(token) for token in tokens})
 
 
 def timestamp_label(hour):
@@ -166,13 +175,30 @@ class Config:
         if self.content_type not in CONTENT_TYPES:
             raise ValueError(f"BACKFILL_CONTENT_TYPE must be one of {CONTENT_TYPES}")
         self.log_group = env["BACKFILL_LOG_GROUP"]
-        self.start = parse_hour(env["BACKFILL_START"])
-        end = env["BACKFILL_END"]
-        if self.content_type == "access" and env.get("BACKFILL_END_ACCESS"):
-            end = env["BACKFILL_END_ACCESS"]
-        self.end = parse_hour(end)
-        if self.end <= self.start:
-            raise ValueError("BACKFILL_END must be after BACKFILL_START")
+        raw_hours = env.get("BACKFILL_HOURS", "").strip()
+        raw_start = env.get("BACKFILL_START", "").strip()
+        raw_end = env.get("BACKFILL_END", "").strip()
+        if raw_hours and (raw_start or raw_end):
+            raise ValueError(
+                "Set either BACKFILL_HOURS or BACKFILL_START/BACKFILL_END, not both"
+            )
+        if raw_hours:
+            self.hours = parse_hours(raw_hours)
+            self.start = self.hours[0]
+            self.end = self.hours[-1] + timedelta(hours=1)
+        elif raw_start or raw_end:
+            self.start = parse_hour(raw_start)
+            end = raw_end
+            if self.content_type == "access" and env.get("BACKFILL_END_ACCESS"):
+                end = env["BACKFILL_END_ACCESS"]
+            self.end = parse_hour(end)
+            if self.end <= self.start:
+                raise ValueError("BACKFILL_END must be after BACKFILL_START")
+            self.hours = list(hourly_windows(self.start, self.end))
+        else:
+            self.start = None
+            self.end = None
+            self.hours = []
         self.suffix = env["BACKFILL_SUFFIX"]
         self.workers = int(env.get("BACKFILL_WORKERS", "3"))
         self.dry_run = env.get("BACKFILL_DRY_RUN", "false").lower() == "true"
@@ -264,10 +290,16 @@ def process_window(cfg, hour):
 
 def main(env=None):
     cfg = Config(env if env is not None else os.environ)
-    hours = list(hourly_windows(cfg.start, cfg.end))
+    hours = cfg.hours
+    if not hours:
+        print(
+            f"Skipping {cfg.content_type}: neither BACKFILL_HOURS nor BACKFILL_START/BACKFILL_END configured",
+            flush=True,
+        )
+        return 0
     print(
         f"Backfill {cfg.content_type} from {cfg.log_group}: {len(hours)} windows "
-        f"{cfg.start.isoformat()} -> {cfg.end.isoformat()} suffix={cfg.suffix} "
+        f"({hours[0].isoformat()} .. {hours[-1].isoformat()}) suffix={cfg.suffix} "
         f"workers={cfg.workers} dry_run={cfg.dry_run}",
         flush=True,
     )

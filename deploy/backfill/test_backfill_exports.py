@@ -392,3 +392,91 @@ def test_config_uses_the_split_bucket_and_prefix():
         bf.snowpipe_key("maven", hour, "backfill", cfg.prefix)
         == "source-prod-pulp/data/maven/pulp_content_maven_20261120T070000Z_backfill.parquet"
     )
+
+
+def test_parse_hours_sorts_deduplicates_and_validates():
+    hours = bf.parse_hours(
+        " 2026-12-10T15:00:00Z , 2026-12-10T13:00:00Z, 2026-12-10T15:00:00Z "
+    )
+    assert [h.hour for h in hours] == [13, 15]
+    with pytest.raises(ValueError):
+        bf.parse_hours(" , ")
+    with pytest.raises(ValueError):
+        bf.parse_hours("2026-12-10T13:30:00Z")
+
+
+def test_config_explicit_hours_and_mutual_exclusivity():
+    env = _env()
+    env.pop("BACKFILL_START")
+    env.pop("BACKFILL_END")
+    env["BACKFILL_HOURS"] = "2026-12-10T15:00:00Z,2026-12-10T13:00:00Z"
+    cfg = bf.Config(env)
+    assert [h.hour for h in cfg.hours] == [13, 15]
+
+    with pytest.raises(ValueError, match="not both"):
+        bf.Config({**_env(), "BACKFILL_HOURS": "2026-12-10T13:00:00Z"})
+
+
+def test_main_skips_when_neither_hours_nor_range_configured():
+    env = _env()
+    env.pop("BACKFILL_START")
+    env.pop("BACKFILL_END")
+    assert bf.main(env) == 0
+
+
+def test_clowdapp_export_cronjobs_derive_target_hour_from_job_name():
+    import re
+    import subprocess
+    from datetime import timedelta
+
+    template = _clowdapp()
+    app = next(o for o in template["objects"] if o["kind"] == "ClowdApp")
+    cronjobs = [j for j in app["spec"]["jobs"] if j["name"].startswith("export-")]
+    assert len(cronjobs) == 4
+
+    # Use a scheduled epoch-minute 2 hours ago so it differs from wall-clock fallback
+    # while remaining within the 7-day sanity window.
+    now_hour = datetime.now(tz=UTC).replace(minute=0, second=0, microsecond=0)
+    sched_dt = now_hour - timedelta(hours=2) + timedelta(minutes=35)
+    epoch_min = int(sched_dt.timestamp()) // 60
+    expected_ts = (sched_dt.replace(minute=0) - timedelta(hours=1)).strftime(
+        "%Y%m%dT%H0000Z"
+    )
+    current_fallback_ts = (now_hour - timedelta(hours=1)).strftime("%Y%m%dT%H0000Z")
+    assert expected_ts != current_fallback_ts
+
+    for job in cronjobs:
+        envs = {e["name"]: e for e in job["podSpec"]["env"]}
+        assert envs["JOB_NAME"]["valueFrom"]["fieldRef"]["fieldPath"] == (
+            "metadata.labels['job-name']"
+        )
+        script = job["podSpec"]["args"][0]
+        assert "timeout -k 30 120 pip install uv" in script
+        assert "timeout -k 30 180 uv pip install" in script
+
+        # Extract and execute the actual target-hour block from the template script.
+        match = re.search(
+            r"(NOW_EPOCH=.*?TIMESTAMP=\$\(date -u -d \"@\$\{TARGET_EPOCH\}\" '\+%Y%m%dT%H0000Z'\))",
+            script,
+            re.DOTALL,
+        )
+        assert match is not None, f"target-hour block missing from {job['name']}"
+        extracted = match.group(1) + '\necho "${TIMESTAMP}"\n'
+
+        out = subprocess.check_output(
+            ["bash", "-c", extracted],
+            env={
+                "JOB_NAME": f"pulp-{job['name']}-{epoch_min}",
+                "PATH": "/usr/bin:/bin",
+            },
+            text=True,
+        ).strip()
+        assert out == expected_ts
+
+        # Manual job name (even ending in 7+ digits) falls back to wall-clock hour - 1h.
+        out_manual = subprocess.check_output(
+            ["bash", "-c", extracted],
+            env={"JOB_NAME": "manual-test-1234567", "PATH": "/usr/bin:/bin"},
+            text=True,
+        ).strip()
+        assert out_manual == current_fallback_ts

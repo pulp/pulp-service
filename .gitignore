@@ -5,3 +5,7 @@
 .opencode/node_modules/
 .opencode/package-lock.json
 .opencode/role.md
+
+# Python package builds
+dist/
+*.whl
