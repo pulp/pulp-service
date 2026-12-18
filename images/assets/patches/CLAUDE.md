@@ -39,6 +39,13 @@ The separate `oci-storage-backup-setup` repository is unaffected.
 
 ## Patches
 
+### 0091 - PyPI simple page cache retention experiment (PULP-3162)
+
+- **Package:** pulp_python
+- **Files:** `pulp_python/app/pypi/views.py`, `pulp_python/app/cache.py`
+- **Description:** Carries the candidate (B) arm of the PULP-3162 A/B experiment. The per-package simple page on pull-through distributions re-fetches the upstream page on every cache miss: prod CloudWatch data (6h sample, 2026-12-18) shows 7,486 requests of which 90.5 percent are repeats of 714 distinct pages, with p50 90ms / p95 108ms, because the response cache entry expires with the 600s default TTL and repeats arrive later than that. The B arm, selected per request by the pulp_service experiment framework (`pulp_service/app/experiments.py`), serves cache entries for 1800 seconds after they were written (`ExperimentApiCache`: stock per-entry expiry stamping, longer read acceptance and longer Redis hash TTL) and dedupes the per-request repository-version resolution across the ETag, Last-Modified and view lookups. The A arm is byte-identical to stock behavior. Responses are identical in shape, headers, status codes and ETag semantics between arms; the only deviation is freshness: a B-served entry can be up to 1800s old instead of 600s, which the experiment's pre-registered plan accepts. Retire the patch when the experiment concludes; if B wins, the upstream PR to pulp/pulp_python is the final step named in the plan.
+- **Upstream:** not submitted; the experiment lands as a carried patch by design (standing rule: experiment code ships as pulp-service patches, upstream PRs come only after the final decision). Drop after the experiment closes.
+
 ### 0089 - Avoid a SAVEPOINT per batch when seeding an unversioned repository
 
 - **Package:** pulpcore

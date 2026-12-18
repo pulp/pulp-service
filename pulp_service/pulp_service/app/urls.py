@@ -2,6 +2,7 @@ from django.urls import include, path
 
 from .admin import admin_site
 from .cache_viewsets import FlushContentCacheView
+from .experiment_viewsets import ExperimentDialView
 from .viewsets import (
     CreateDomainView,
     DatabaseTriggersView,
@@ -54,5 +55,6 @@ urlpatterns = [
     path("api/pulp/migrate-domain/", MigrateDomainView.as_view()),
     path("api/pulp/test/trigger-oom/", OOMKillTriggerView.as_view()),
     path("api/pulp/test/pagerduty-alert/", PagerDutyAlertTestView.as_view()),
+    path("api/pulp/experiments/dial/", ExperimentDialView.as_view()),
     path("api/pulp/<slug:pulp_domain>/api/v3/datarepair/7465-v2/", DataRepair7465View.as_view()),
 ]
