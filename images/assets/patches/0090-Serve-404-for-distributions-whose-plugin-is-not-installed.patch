@@ -1,0 +1,80 @@
+diff --git a/pulpcore/content/handler.py b/pulpcore/content/handler.py
+index dcf603e..722ffcf 100644
+--- a/pulpcore/content/handler.py
++++ b/pulpcore/content/handler.py
+@@ -416,7 +416,8 @@ class Handler:
+ 
+         Raises:
+             DistroListings: when multiple matches are possible.
+-            PathNotResolved: when not matched.
++            PathNotResolved: when not matched or the matched distribution's
++                plugin is not installed.
+         """
+         original_path = path
+         path_ends_in_slash = path.endswith("/")
+@@ -444,17 +445,32 @@ class Handler:
+                     "publication__repository_version__content_ids",
+                 )
+                 .get(base_path__in=base_paths)
+-                .cast()
+             )
+ 
++        def _get_matched_distro():
++            distro_object = _get_distro_object()
++            try:
++                return distro_object.cast()
++            except KeyError:
++                # The distribution's pulp_type belongs to a plugin that is not
++                # installed in this app (e.g. content created by a deployment
++                # with more plugins than this one). There is nothing we can
++                # serve, so report it as an unmatched path instead of crashing.
++                log.warning(
++                    _(
++                        "The plugin for distribution {name} ({pulp_type}) is not installed."
++                    ).format(name=distro_object.name, pulp_type=distro_object.pulp_type)
++                )
++                raise PathNotResolved(original_path)
++
+         try:
+             try:
+-                return _get_distro_object()
++                return _get_matched_distro()
+             except (InterfaceError, DatabaseError):
+                 # A read replica connection can be killed mid-query, e.g. by a
+                 # standby recovery conflict. Reset and retry once on a fresh connection.
+                 cls._reset_db_connection()
+-                return _get_distro_object()
++                return _get_matched_distro()
+         except ObjectDoesNotExist:
+             if path.rstrip("/") in base_paths:
+                 distros = distro_model.objects.filter(
+diff --git a/pulpcore/tests/unit/content/test_handler.py b/pulpcore/tests/unit/content/test_handler.py
+index 9cb75f5..c5f7ee8 100644
+--- a/pulpcore/tests/unit/content/test_handler.py
++++ b/pulpcore/tests/unit/content/test_handler.py
+@@ -264,6 +264,25 @@ async def create_distribution(remote, repository=None):
+     )
+ 
+ 
++@pytest.mark.django_db
++def test_match_distribution_plugin_not_installed():
++    """A distribution whose plugin is missing resolves to 404 instead of a 500."""
++    # bulk_create skips the save hooks that would cast the distribution, the way a
++    # row left behind by a deployment that had the plugin installed would behave.
++    Distribution.objects.bulk_create(
++        [
++            Distribution(
++                name="ghost-distro",
++                base_path="ghost-distro",
++                pulp_type="test.notinstalled",
++            )
++        ]
++    )
++    assert "test.notinstalled" not in Distribution._pulp_model_map
++    with pytest.raises(PathNotResolved):
++        Handler._match_distribution("ghost-distro/")
++
++
+ # The list_directory tests below are synchronous so the rows they create stay in the test
+ # transaction and are rolled back. async_to_sync runs the handler's queries on this thread.
+ @pytest.mark.django_db

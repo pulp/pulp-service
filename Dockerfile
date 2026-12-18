@@ -198,6 +198,9 @@ RUN patch -p1 -d /usr/local/lib/pulp/lib/python${PYTHON_VERSION}/site-packages <
 COPY images/assets/patches/0089-Avoid-savepoint-per-batch-in-unversioned-add_content.patch /tmp/
 RUN patch -p1 -d /usr/local/lib/pulp/lib/python${PYTHON_VERSION}/site-packages < /tmp/0089-Avoid-savepoint-per-batch-in-unversioned-add_content.patch
 
+COPY images/assets/patches/0090-Serve-404-for-distributions-whose-plugin-is-not-installed.patch /tmp/
+RUN patch -p1 -d /usr/local/lib/pulp/lib/python${PYTHON_VERSION}/site-packages < /tmp/0090-Serve-404-for-distributions-whose-plugin-is-not-installed.patch
+
 RUN mkdir /licenses
 COPY LICENSE /licenses/LICENSE
 

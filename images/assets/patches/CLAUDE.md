@@ -39,6 +39,13 @@ The separate `oci-storage-backup-setup` repository is unaffected.
 
 ## Patches
 
+### 0090 - Serve 404 for distributions whose plugin is not installed
+
+- **Package:** pulpcore
+- **Files:** `pulpcore/content/handler.py`, `pulpcore/tests/unit/content/test_handler.py`
+- **Description:** The content app returned HTTP 500 when a request matched a distribution whose `pulp_type` belongs to a plugin not installed in the content app deployment. `Handler._match_distribution` called `.cast()` on the fetched distribution unguarded, and `cast()`'s `self._pulp_model_map[self.pulp_type]` lookup raised `KeyError` (seen in prod, [PULP-3078](https://redhat.atlassian.net/browse/PULP-3078): `GET /api/pulp-content/default/test-ostree-repo/` failed twice with `KeyError: 'ostree.ostree'` on 2026-12-15, both samples confirmed in the Akamai edge logs). Fix: move `.cast()` out of the `_get_distro_object()` fetch (added by patch 0069's replica-retry restructure) into a `_get_matched_distro()` wrapper that catches the `KeyError`, logs a warning naming the distribution and its pulp_type, and raises `PathNotResolved`, so the client gets the same 404 shape as any other unmatched base path. The unit test `test_match_distribution_plugin_not_installed` (shipped in the wheel's `pulpcore/tests`) creates a master distribution row with an unregistered `pulp_type` via `bulk_create` and asserts `_match_distribution` raises `PathNotResolved`; it fails with the exact production KeyError on the unpatched stack.
+- **Upstream:** fix submitted as [pulp/pulpcore#8495](https://github.com/pulp/pulpcore/pull/8495) (closed in favor of this patch set); reopen or re-submit once upstreaming is back on the table. Drop this patch once a pulpcore release containing the change is pinned.
+
 ### 0089 - Avoid a SAVEPOINT per batch when seeding an unversioned repository
 
 - **Package:** pulpcore
