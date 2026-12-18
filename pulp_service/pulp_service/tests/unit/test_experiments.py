@@ -159,31 +159,36 @@ class TestDispatch:
         }
 
 
+def _factory():
+    from rest_framework.test import APIRequestFactory
+
+    return APIRequestFactory()
+
+
+def _headers(token):
+    # HttpHeaders is immutable, so the token is passed through the factory
+    # (Django >= 4.2) instead of assigned onto request.headers.
+    return {} if token is None else {"X-Experiment-Dial-Token": token}
+
+
 class TestDialView:
     def _put(self, payload, token=_AUTH):
-        from rest_framework.test import APIRequestFactory
-
-        request = APIRequestFactory().put(
-            "/api/pulp/experiments/dial/", data=json.dumps(payload), content_type="application/json"
+        request = _factory().put(
+            "/api/pulp/experiments/dial/",
+            data=json.dumps(payload),
+            content_type="application/json",
+            headers=_headers(token),
         )
-        if token is not None:
-            request.headers["X-Experiment-Dial-Token"] = token
         return ExperimentDialView.as_view()(request)
 
     def _get(self, exp_id, token=None):
-        from rest_framework.test import APIRequestFactory
-
-        request = APIRequestFactory().get("/api/pulp/experiments/dial/", exp_id=exp_id)
-        if token is not None:
-            request.headers["X-Experiment-Dial-Token"] = token
+        # The query string is built into the path: RequestFactory only turns
+        # the data argument into a query string for GET, not for DELETE.
+        request = _factory().get(f"/api/pulp/experiments/dial/?exp_id={exp_id}", headers=_headers(token))
         return ExperimentDialView.as_view()(request)
 
     def _delete(self, exp_id, token=_AUTH):
-        from rest_framework.test import APIRequestFactory
-
-        request = APIRequestFactory().delete("/api/pulp/experiments/dial/", exp_id=exp_id)
-        if token is not None:
-            request.headers["X-Experiment-Dial-Token"] = token
+        request = _factory().delete(f"/api/pulp/experiments/dial/?exp_id={exp_id}", headers=_headers(token))
         return ExperimentDialView.as_view()(request)
 
     def test_put_requires_token(self, redis):
