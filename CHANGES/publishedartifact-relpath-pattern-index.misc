@@ -1,0 +1,1 @@
+Added a concurrent `(publication_id, relative_path text_pattern_ops)` index on `core_publishedartifact` so publication directory listings no longer sequential-scan the publication (PULP-3156).
