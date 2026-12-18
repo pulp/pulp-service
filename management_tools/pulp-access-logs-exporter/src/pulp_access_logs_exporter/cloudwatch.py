@@ -3,7 +3,7 @@
 import re
 import time
 from datetime import datetime, timedelta, timezone
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Callable, Optional
 import boto3
 import pyarrow as pa
 from pulp_access_logs_exporter.writer import SCHEMA
@@ -148,6 +148,7 @@ def _fetch_chunk(
     chunk_start: datetime,
     chunk_end: datetime,
     depth: int = 0,
+    on_chunk: Optional[Callable[[List[Dict[str, Any]]], None]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Fetch the half-open window [chunk_start, chunk_end), subdividing on truncation.
@@ -180,31 +181,34 @@ def _fetch_chunk(
     print(f"{'  ' * depth}  Retrieved {len(chunk_results)} records")
 
     if _is_truncated(result, query):
+        returned_count = len(chunk_results)
         records_matched = result.get("statistics", {}).get("recordsMatched", 0)
+        del result, chunk_results
         if depth >= MAX_SUBDIVISION_DEPTH or end_epoch - start_epoch < 2:
             raise CloudWatchTruncationError(
                 f"Window {chunk_start.isoformat()} to {chunk_end.isoformat()} is still "
-                f"truncated at depth {depth} (returned {len(chunk_results)}, "
+                f"truncated at depth {depth} (returned {returned_count}, "
                 f"matched {records_matched}); refusing to export incomplete data."
             )
         midpoint_epoch = start_epoch + (end_epoch - start_epoch) // 2
         midpoint = datetime.fromtimestamp(midpoint_epoch, tz=timezone.utc)
         print(
-            f"{'  ' * depth}  Truncated at {len(chunk_results)} records "
+            f"{'  ' * depth}  Truncated at {returned_count} records "
             f"(matched {records_matched}), subdividing at {midpoint.isoformat()}..."
         )
         first_half = _fetch_chunk(
-            logs_client, log_group, query, chunk_start, midpoint, depth + 1
+            logs_client, log_group, query, chunk_start, midpoint, depth + 1, on_chunk=on_chunk
         )
         second_half = _fetch_chunk(
-            logs_client, log_group, query, midpoint, chunk_end, depth + 1
+            logs_client, log_group, query, midpoint, chunk_end, depth + 1, on_chunk=on_chunk
         )
         return first_half + second_half
 
-    records = []
-    for record in chunk_results:
-        parsed = {item["field"]: item["value"] for item in record}
-        records.append(parsed)
+    records = [{item["field"]: item["value"] for item in record} for record in chunk_results]
+    if on_chunk is not None:
+        if records:
+            on_chunk(records)
+        return []
     return records
 
 
@@ -214,6 +218,7 @@ def fetch_cloudwatch_logs(
     start_time: int,
     end_time: int,
     region: str = "us-east-1",
+    on_chunk: Optional[Callable[[List[Dict[str, Any]]], None]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Execute CloudWatch Logs Insights query and poll for results.
@@ -234,9 +239,13 @@ def fetch_cloudwatch_logs(
         start_time: Start timestamp (Unix epoch seconds), inclusive
         end_time: End timestamp (Unix epoch seconds), inclusive
         region: AWS region
+        on_chunk: Optional callback invoked with each 5-minute chunk's records.
+            When provided, records are streamed to the callback rather than
+            accumulated in memory, and an empty list is returned.
 
     Returns:
-        List of structured records (already parsed by Logs Insights)
+        List of structured records (already parsed by Logs Insights), or [] when
+        ``on_chunk`` is provided.
     """
     logs_client = boto3.client("logs", region_name=region)
 
@@ -247,15 +256,31 @@ def fetch_cloudwatch_logs(
     end_dt = datetime.fromtimestamp(end_time + 1, tz=timezone.utc)
 
     all_results = []
+    total_records = 0
     current = start_dt
+
+    def _emit(chunk):
+        nonlocal total_records
+        if chunk:
+            total_records += len(chunk)
+            on_chunk(chunk)
+
+    emit_cb = _emit if on_chunk is not None else None
 
     while current < end_dt:
         chunk_end = min(current + chunk_duration, end_dt)
-        chunk_records = _fetch_chunk(logs_client, log_group, query, current, chunk_end)
-        all_results.extend(chunk_records)
+        chunk_records = _fetch_chunk(
+            logs_client, log_group, query, current, chunk_end, on_chunk=emit_cb
+        )
+        if emit_cb is not None:
+            if chunk_records:
+                emit_cb(chunk_records)
+        else:
+            total_records += len(chunk_records)
+            all_results.extend(chunk_records)
         current = chunk_end
 
-    print(f"Total records retrieved: {len(all_results)}")
+    print(f"Total records retrieved: {total_records}")
     return all_results
 
 

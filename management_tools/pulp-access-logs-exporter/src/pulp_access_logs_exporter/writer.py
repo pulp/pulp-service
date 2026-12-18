@@ -1,5 +1,8 @@
 """Parquet file writing to local filesystem or S3."""
 
+import os
+import tempfile
+
 import pyarrow as pa
 
 
@@ -129,5 +132,70 @@ def upload_file(source: str, destination: str, s3_credentials: dict = None):
 
     print(f"Uploading {source} -> {destination}")
     s3_client.upload_file(source, bucket, key)
-    print(f"Upload complete")
+    print("Upload complete")
+
+
+class StreamingParquetWriter:
+    """Incrementally write PyArrow Tables as Parquet row groups.
+
+    Defers creating any output file until the first non-empty table is written,
+    and writes into a temporary file that is promoted atomically on clean exit.
+    If an exception occurs or zero rows are written, no output file is left behind.
+    """
+
+    def __init__(self, output_path: str, schema: pa.Schema, s3_credentials: dict = None):
+        self.output_path = output_path
+        self.schema = schema
+        self.s3_credentials = s3_credentials
+        self.rows_written = 0
+        self._writer = None
+        self._tmp_path = None
+        self._is_s3 = output_path.startswith("s3://")
+
+    def __enter__(self):
+        return self
+
+    def write_table(self, table: pa.Table):
+        if len(table) == 0:
+            return
+        if self._writer is None:
+            import pyarrow.parquet as pq
+
+            if self._is_s3:
+                fd, self._tmp_path = tempfile.mkstemp(suffix=".parquet.tmp")
+                os.close(fd)
+            else:
+                parent_dir = os.path.dirname(self.output_path)
+                if parent_dir:
+                    os.makedirs(parent_dir, exist_ok=True)
+                fd, self._tmp_path = tempfile.mkstemp(
+                    dir=parent_dir or ".",
+                    prefix=f".{os.path.basename(self.output_path)}.",
+                    suffix=".tmp",
+                )
+                os.close(fd)
+            self._writer = pq.ParquetWriter(self._tmp_path, self.schema, compression="snappy")
+        self._writer.write_table(table)
+        self.rows_written += len(table)
+        pa.default_memory_pool().release_unused()
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        try:
+            if self._writer is not None:
+                self._writer.close()
+                self._writer = None
+            if exc_type is not None or self.rows_written == 0:
+                return False
+            if self._is_s3:
+                upload_file(self._tmp_path, self.output_path, s3_credentials=self.s3_credentials)
+            else:
+                os.replace(self._tmp_path, self.output_path)
+                file_size_kb = os.path.getsize(self.output_path) / 1024
+                print(f"Successfully wrote {self.rows_written} records ({file_size_kb:.2f} KB)")
+                self._tmp_path = None
+        finally:
+            if self._tmp_path and os.path.exists(self._tmp_path):
+                os.unlink(self._tmp_path)
+                self._tmp_path = None
+        return False
 

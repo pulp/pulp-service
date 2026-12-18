@@ -4,7 +4,6 @@ import argparse
 import sys
 import re
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from pulp_access_logs_exporter.content_parser import CONTENT_TYPE_EXTENSIONS
 
@@ -125,6 +124,22 @@ def parse_time(time_str: str) -> datetime:
         raise ValueError(f"Invalid time format: {time_str}")
 
 
+def _extract_s3_credentials(args):
+    if not (args.s3_access_key_id and args.s3_secret_access_key):
+        return None
+    s3_credentials = {
+        'access_key': args.s3_access_key_id,
+        'secret_key': args.s3_secret_access_key,
+    }
+    if args.s3_session_token:
+        s3_credentials['session_token'] = args.s3_session_token
+    if args.s3_endpoint_url:
+        s3_credentials['endpoint_url'] = args.s3_endpoint_url
+    if args.s3_region:
+        s3_credentials['region'] = args.s3_region
+    return s3_credentials
+
+
 def main():
     """Main entry point for CLI."""
     import time as time_module
@@ -133,7 +148,7 @@ def main():
         fetch_cloudwatch_logs,
         convert_to_arrow_table,
     )
-    from pulp_access_logs_exporter.writer import write_parquet
+    from pulp_access_logs_exporter.writer import SCHEMA, StreamingParquetWriter
 
     start_time = time_module.time()
     args = parse_args()
@@ -157,54 +172,40 @@ def main():
     print(f"  Filter paths: {args.filter_paths}")
     print(f"  Exclude paths: {args.exclude_paths}")
 
-    # 3. Fetch logs from CloudWatch
-    print(f"\nQuerying CloudWatch Logs...")
+    # 3. Fetch logs from CloudWatch and stream row groups to Parquet
+    print("\nQuerying CloudWatch Logs...")
     print(f"  Log group: {args.cloudwatch_group}")
     print(f"  Region: {args.aws_region}")
+    print(f"  Output: {args.output_path}")
+    print(f"  Schema: {SCHEMA}")
 
-    results = fetch_cloudwatch_logs(
-        log_group=args.cloudwatch_group,
-        query=query,
-        start_time=int(start_dt.timestamp()),
-        end_time=int(end_dt.timestamp()),
-        region=args.aws_region,
-    )
+    s3_credentials = _extract_s3_credentials(args)
 
-    if not results:
+    with StreamingParquetWriter(
+        args.output_path, SCHEMA, s3_credentials=s3_credentials
+    ) as writer:
+        results = fetch_cloudwatch_logs(
+            log_group=args.cloudwatch_group,
+            query=query,
+            start_time=int(start_dt.timestamp()),
+            end_time=int(end_dt.timestamp()),
+            region=args.aws_region,
+            on_chunk=lambda chunk: writer.write_table(convert_to_arrow_table(chunk)),
+        )
+        # Support tests/callers that patch fetch_cloudwatch_logs to return a list directly.
+        if results and writer.rows_written == 0:
+            writer.write_table(convert_to_arrow_table(results))
+
+    if writer.rows_written == 0:
         print("\nNo logs found in the specified time range.")
         return 0
 
-    # 4. Convert to PyArrow Table
-    print("\nConverting to PyArrow Table...")
-    table = convert_to_arrow_table(results)
-    print(f"  Schema: {table.schema}")
-
-    # 5. Write Parquet file
-    print("\nWriting Parquet file...")
-    print(f"  Output: {args.output_path}")
-
-    # Pass S3 credentials if provided
-    s3_credentials = None
-    if args.s3_access_key_id and args.s3_secret_access_key:
-        s3_credentials = {
-            'access_key': args.s3_access_key_id,
-            'secret_key': args.s3_secret_access_key,
-        }
-        if args.s3_session_token:
-            s3_credentials['session_token'] = args.s3_session_token
-        if args.s3_endpoint_url:
-            s3_credentials['endpoint_url'] = args.s3_endpoint_url
-        if args.s3_region:
-            s3_credentials['region'] = args.s3_region
-
-    write_parquet(table, args.output_path, s3_credentials=s3_credentials)
-
-    # 6. Print statistics
+    # 4. Print statistics
     elapsed = time_module.time() - start_time
     print("\n" + "=" * 60)
     print("Export completed successfully!")
     print("=" * 60)
-    print(f"  Records exported: {len(table)}")
+    print(f"  Records exported: {writer.rows_written}")
     print(f"  Time elapsed: {elapsed:.2f} seconds")
     print("=" * 60)
 
@@ -240,7 +241,8 @@ def content_main():
         build_content_query,
         convert_content_to_arrow_table,
     )
-    from pulp_access_logs_exporter.writer import write_parquet
+    from pulp_access_logs_exporter.content_schemas import SCHEMAS
+    from pulp_access_logs_exporter.writer import StreamingParquetWriter
 
     start_time = time_module.time()
     args = parse_content_args()
@@ -260,54 +262,43 @@ def content_main():
     print("\nBuilding CloudWatch Logs Insights query...")
     query = build_content_query(args.content_type)
 
-    print(f"\nQuerying CloudWatch Logs...")
+    schema = SCHEMAS[args.content_type]
+    print("\nQuerying CloudWatch Logs...")
     print(f"  Log group: {args.cloudwatch_group}")
     print(f"  Region: {args.aws_region}")
     print(f"  Content type: {args.content_type}")
+    print(f"  Output: {args.output_path}")
+    print(f"  Schema: {schema}")
 
-    results = fetch_cloudwatch_logs(
-        log_group=args.cloudwatch_group,
-        query=query,
-        start_time=int(start_dt.timestamp()),
-        end_time=int(end_dt.timestamp()),
-        region=args.aws_region,
-    )
+    s3_credentials = _extract_s3_credentials(args)
 
-    if not results:
-        print("\nNo logs found in the specified time range.")
-        return 0
+    with StreamingParquetWriter(
+        args.output_path, schema, s3_credentials=s3_credentials
+    ) as writer:
+        results = fetch_cloudwatch_logs(
+            log_group=args.cloudwatch_group,
+            query=query,
+            start_time=int(start_dt.timestamp()),
+            end_time=int(end_dt.timestamp()),
+            region=args.aws_region,
+            on_chunk=lambda chunk: writer.write_table(
+                convert_content_to_arrow_table(chunk, args.content_type)
+            ),
+        )
+        if results and writer.rows_written == 0:
+            writer.write_table(
+                convert_content_to_arrow_table(results, args.content_type)
+            )
 
-    print("\nConverting to PyArrow Table...")
-    table = convert_content_to_arrow_table(results, args.content_type)
-    print(f"  Schema: {table.schema}")
-
-    if len(table) == 0:
+    if writer.rows_written == 0:
         print(f"\nNo {args.content_type} downloads found in the logs.")
         return 0
-
-    print("\nWriting Parquet file...")
-    print(f"  Output: {args.output_path}")
-
-    s3_credentials = None
-    if args.s3_access_key_id and args.s3_secret_access_key:
-        s3_credentials = {
-            'access_key': args.s3_access_key_id,
-            'secret_key': args.s3_secret_access_key,
-        }
-        if args.s3_session_token:
-            s3_credentials['session_token'] = args.s3_session_token
-        if args.s3_endpoint_url:
-            s3_credentials['endpoint_url'] = args.s3_endpoint_url
-        if args.s3_region:
-            s3_credentials['region'] = args.s3_region
-
-    write_parquet(table, args.output_path, s3_credentials=s3_credentials)
 
     elapsed = time_module.time() - start_time
     print("\n" + "=" * 60)
     print("Export completed successfully!")
     print("=" * 60)
-    print(f"  Records exported: {len(table)}")
+    print(f"  Records exported: {writer.rows_written}")
     print(f"  Time elapsed: {elapsed:.2f} seconds")
     print("=" * 60)
 
