@@ -377,6 +377,15 @@ objects:
             value: ${PULP_OTEL_PULP_API_HISTOGRAM_BUCKETS}
           - name: PULP_REDIS_PORT
             value: "6379"
+          # PULP-3162 A/B experiment: PyPI simple page cache retention (api pods only).
+          - name: PULP_PYPI_SIMPLE_AB_ENABLED
+            value: ${PULP_PYPI_SIMPLE_AB_ENABLED}
+          - name: PULP_PYPI_SIMPLE_AB_CAP
+            value: ${PULP_PYPI_SIMPLE_AB_CAP}
+          - name: PULP_PYPI_SIMPLE_AB_REVISION
+            value: ${PULP_PYPI_SIMPLE_AB_REVISION}
+          - name: PULP_EXPERIMENT_DIAL_TOKEN
+            value: ${{PULP_EXPERIMENT_DIAL_TOKEN}}
           - name: SENTRY_DSN
             valueFrom:
               secretKeyRef:
@@ -2839,6 +2848,18 @@ parameters:
   - name: PULP_CACHE_ENABLED
     description: Enable CACHE. Need REDIS installed.
     value: "true"
+  - name: PULP_PYPI_SIMPLE_AB_ENABLED
+    description: Enable the PULP-3162 PyPI simple page A/B experiment (api pods).
+    value: "false"
+  - name: PULP_PYPI_SIMPLE_AB_CAP
+    description: Upper bound on the PULP-3162 candidate probability; the dial can never exceed it.
+    value: "0.0"
+  - name: PULP_PYPI_SIMPLE_AB_REVISION
+    description: Deployed image git SHA tagged on PULP-3162 experiment log lines (required when enabled).
+    value: ""
+  - name: PULP_EXPERIMENT_DIAL_TOKEN
+    description: Shared secret authorizing writes to the experiment dial endpoint; empty disables writes.
+    value: ""
   - name: PULP_AWS_DEFAULT_ACL
     description: AWS default ACL
     value: "@none None"

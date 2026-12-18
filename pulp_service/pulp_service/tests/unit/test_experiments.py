@@ -1,0 +1,239 @@
+import json
+
+import pytest
+from django.test import override_settings
+
+from pulp_service.app import experiments
+from pulp_service.app.experiment_viewsets import ExperimentDialView
+
+
+class FakeRedis:
+    """Minimal hash-only Redis double for the experiment framework tests."""
+
+    def __init__(self, values=None, fail=False):
+        self.values = values or {}
+        self.fail = fail
+
+    def hget(self, key, field):
+        if self.fail:
+            raise ConnectionError("redis down")
+        return self.values.get((key, field))
+
+    def hset(self, key, field, value):
+        if self.fail:
+            raise ConnectionError("redis down")
+        self.values[(key, field)] = str(value)
+
+    def hdel(self, key, field):
+        if self.fail:
+            raise ConnectionError("redis down")
+        self.values.pop((key, field), None)
+
+
+@pytest.fixture
+def redis(monkeypatch):
+    fake = FakeRedis()
+    monkeypatch.setattr(experiments, "_redis", lambda: fake)
+    return fake
+
+
+def _enabled(**kwargs):
+    settings = {
+        "PYPI_SIMPLE_AB_ENABLED": True,
+        "PYPI_SIMPLE_AB_CAP": 0.5,
+        "PYPI_SIMPLE_AB_REVISION": "test-rev-1",
+    }
+    settings.update(kwargs)
+    return override_settings(**settings)
+
+
+class TestEffectiveProbability:
+    def test_disabled_means_zero(self, redis):
+        with _enabled(PYPI_SIMPLE_AB_ENABLED=False):
+            redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] = "0.5"
+            assert experiments.effective_probability("PULP-3162") == 0.0
+
+    def test_dial_clamped_to_cap(self, redis):
+        with _enabled(PYPI_SIMPLE_AB_CAP=0.25):
+            redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] = "0.9"
+            assert experiments.effective_probability("PULP-3162") == 0.25
+
+    def test_dial_below_cap_passes_through(self, redis):
+        with _enabled():
+            redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] = "0.2"
+            assert experiments.effective_probability("PULP-3162") == 0.2
+
+    def test_missing_dial_means_zero(self, redis):
+        with _enabled():
+            assert experiments.effective_probability("PULP-3162") == 0.0
+
+    def test_unparseable_dial_means_zero(self, redis):
+        with _enabled():
+            redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] = "half"
+            assert experiments.effective_probability("PULP-3162") == 0.0
+
+    def test_unparseable_cap_means_zero(self, redis):
+        with _enabled(PYPI_SIMPLE_AB_CAP="lots"):
+            redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] = "0.5"
+            assert experiments.effective_probability("PULP-3162") == 0.0
+
+    def test_redis_failure_means_zero(self, redis):
+        redis.fail = True
+        with _enabled():
+            redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] = "0.5"
+            assert experiments.effective_probability("PULP-3162") == 0.0
+
+    def test_latched_means_zero(self, redis):
+        with _enabled():
+            redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] = "0.5"
+            redis.values[(experiments.LATCH_REDIS_KEY, "PULP-3162")] = "1"
+            assert experiments.effective_probability("PULP-3162") == 0.0
+
+    def test_no_redis_means_zero(self, monkeypatch):
+        monkeypatch.setattr(experiments, "_redis", lambda: None)
+        with _enabled():
+            assert experiments.effective_probability("PULP-3162") == 0.0
+
+
+class TestDispatch:
+    def test_disabled_dispatch_is_silent_and_control(self, redis, caplog):
+        import logging
+
+        with _enabled(PYPI_SIMPLE_AB_ENABLED=False), caplog.at_level(logging.INFO, logger="pulp.experiment"):
+            assert experiments.dispatch(None, "PULP-3162") == "A"
+        assert not [r for r in caplog.records if "ab_experiment" in r.msg]
+
+    def test_zero_probability_dispatch_is_silent_and_control(self, redis, caplog):
+        import logging
+
+        with _enabled(), caplog.at_level(logging.INFO, logger="pulp.experiment"):
+            assert experiments.dispatch(None, "PULP-3162") == "A"
+        assert not [r for r in caplog.records if "ab_experiment" in r.msg]
+
+    def test_enrolled_dispatch_emits_record(self, redis, caplog):
+        import logging
+
+        with _enabled(), caplog.at_level(logging.INFO, logger="pulp.experiment"):
+            redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] = "0.5"
+            variant = experiments.dispatch(None, "PULP-3162")
+        assert variant in ("A", "B")
+        records = [json.loads(r.msg) for r in caplog.records if isinstance(r.msg, str) and "ab_experiment" in r.msg]
+        assert len(records) == 1
+        record = records[0]
+        assert record["event"] == "ab_experiment_dispatch"
+        assert record["exp_id"] == "PULP-3162"
+        assert record["variant"] == variant
+        assert record["probability"] == 0.5
+        assert record["revision"] == "test-rev-1"
+        # The record never carries a request path or tenant identifiers.
+        assert set(record) == {
+            "event",
+            "exp_id",
+            "variant",
+            "probability",
+            "revision",
+            "correlation_id",
+        }
+
+    def test_record_outcome_shape(self, caplog):
+        import logging
+
+        with caplog.at_level(logging.INFO, logger="pulp.experiment"):
+            experiments.record_outcome("PULP-3162", "B", "success", duration_ms=12.5, status_code=200, cache="HIT")
+        record = json.loads(next(r.msg for r in caplog.records if isinstance(r.msg, str) and "ab_experiment" in r.msg))
+        assert record == {
+            "event": "ab_experiment_outcome",
+            "exp_id": "PULP-3162",
+            "variant": "B",
+            "outcome": "success",
+            "duration_ms": 12.5,
+            "status_code": 200,
+            "cache": "HIT",
+            "revision": "",
+            "correlation_id": record["correlation_id"],
+        }
+
+
+class TestDialView:
+    def _put(self, payload, token="secret"):
+        from rest_framework.test import APIRequestFactory
+
+        request = APIRequestFactory().put(
+            "/api/pulp/experiments/dial/", data=json.dumps(payload), content_type="application/json"
+        )
+        if token is not None:
+            request.headers["X-Experiment-Dial-Token"] = token
+        return ExperimentDialView.as_view()(request)
+
+    def _get(self, exp_id, token=None):
+        from rest_framework.test import APIRequestFactory
+
+        request = APIRequestFactory().get("/api/pulp/experiments/dial/", exp_id=exp_id)
+        if token is not None:
+            request.headers["X-Experiment-Dial-Token"] = token
+        return ExperimentDialView.as_view()(request)
+
+    def _delete(self, exp_id, token="secret"):
+        from rest_framework.test import APIRequestFactory
+
+        request = APIRequestFactory().delete("/api/pulp/experiments/dial/", exp_id=exp_id)
+        if token is not None:
+            request.headers["X-Experiment-Dial-Token"] = token
+        return ExperimentDialView.as_view()(request)
+
+    def test_put_requires_token(self, redis):
+        with _enabled():
+            response = self._put({"exp_id": "PULP-3162", "probability": 0.25}, token="wrong")
+            assert response.status_code == 403
+
+    def test_put_with_unset_token_setting_refuses(self, redis):
+        with _enabled(EXPERIMENT_DIAL_TOKEN=""):
+            response = self._put({"exp_id": "PULP-3162", "probability": 0.25})
+            assert response.status_code == 403
+
+    def test_put_above_cap_refused(self, redis):
+        with _enabled(EXPERIMENT_DIAL_TOKEN="secret", PYPI_SIMPLE_AB_CAP=0.25):
+            response = self._put({"exp_id": "PULP-3162", "probability": 0.5})
+            assert response.status_code == 422
+
+    def test_put_within_cap_stores_dial(self, redis):
+        with _enabled(EXPERIMENT_DIAL_TOKEN="secret"):
+            response = self._put({"exp_id": "PULP-3162", "probability": 0.25})
+            assert response.status_code == 200
+            assert redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] == "0.25"
+            assert response.data["effective_probability"] == 0.25
+
+    def test_put_zero_latches(self, redis):
+        with _enabled(EXPERIMENT_DIAL_TOKEN="secret"):
+            response = self._put({"exp_id": "PULP-3162", "probability": 0.0})
+            assert response.status_code == 200
+            assert redis.values[(experiments.LATCH_REDIS_KEY, "PULP-3162")] == "1"
+
+    def test_put_raise_while_latched_refused(self, redis):
+        with _enabled(EXPERIMENT_DIAL_TOKEN="secret"):
+            redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] = "0.0"
+            redis.values[(experiments.LATCH_REDIS_KEY, "PULP-3162")] = "1"
+            response = self._put({"exp_id": "PULP-3162", "probability": 0.25})
+            assert response.status_code == 409
+
+    def test_put_raise_from_stored_zero_refused(self, redis):
+        with _enabled(EXPERIMENT_DIAL_TOKEN="secret"):
+            redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] = "0.0"
+            response = self._put({"exp_id": "PULP-3162", "probability": 0.25})
+            assert response.status_code == 409
+
+    def test_delete_clears_latch(self, redis):
+        with _enabled(EXPERIMENT_DIAL_TOKEN="secret"):
+            redis.values[(experiments.LATCH_REDIS_KEY, "PULP-3162")] = "1"
+            response = self._delete("PULP-3162")
+            assert response.status_code == 200
+            assert (experiments.LATCH_REDIS_KEY, "PULP-3162") not in redis.values
+
+    def test_get_reports_state(self, redis):
+        with _enabled(EXPERIMENT_DIAL_TOKEN="secret"):
+            redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] = "0.25"
+            response = self._get("PULP-3162")
+            assert response.status_code == 200
+            assert response.data["dial"] == 0.25
+            assert response.data["cap"] == 0.5
+            assert response.data["effective_probability"] == 0.25

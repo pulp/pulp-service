@@ -61,3 +61,11 @@ DOMAIN_ACCESS_POLICIES = {
         "subscription_endpoints": ["/api/v3/content/"],
     },
 }
+
+# A/B experiment framework (PULP-3162): enabled in the dev container so the
+# functional tests can drive both arms through the dial endpoint. Production
+# and stage keep the clowdapp defaults (disabled, cap 0).
+PYPI_SIMPLE_AB_ENABLED = True
+PYPI_SIMPLE_AB_CAP = 1.0
+PYPI_SIMPLE_AB_REVISION = "dev"
+EXPERIMENT_DIAL_TOKEN = "dev-dial-token"

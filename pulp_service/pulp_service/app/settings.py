@@ -42,6 +42,17 @@ HIJACK_ALLOW_GET_REQUESTS = True
 # RDS Test endpoints setting
 RDS_CONNECTION_TESTS_ENABLED = False
 
+# A/B experiment framework (PULP-3162). Fail-closed: the effective candidate
+# probability is min(dial, cap) when enabled and never above it, and 0 whenever
+# the dial lookup fails, the cap does not parse, or the experiment is latched
+# after an emergency drop. The dial value and latch live in Redis; enable, cap
+# and revision come from the environment (app-interface).
+PYPI_SIMPLE_AB_ENABLED = False
+PYPI_SIMPLE_AB_CAP = 0.0
+PYPI_SIMPLE_AB_REVISION = ""
+# Shared secret for the experiment dial endpoint; per environment.
+EXPERIMENT_DIAL_TOKEN = ""
+
 ADMIN_READONLY_GROUP = "admin-readonly"
 
 

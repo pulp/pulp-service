@@ -1,0 +1,247 @@
+diff --git a/pulp_python/app/cache.py b/pulp_python/app/cache.py
+--- a/pulp_python/app/cache.py
++++ b/pulp_python/app/cache.py
+@@ -1,3 +1,10 @@
++import json
++import time
++
++from django.http import FileResponse as ApiFileResponse
++from django.http import HttpResponse, HttpResponseRedirect
++from rest_framework.response import Response as ApiResponse
++
+ from pulpcore.plugin.cache import CacheKeys, SyncContentCache
+ from pulpcore.plugin.util import cache_key
+ 
+@@ -12,9 +19,9 @@
+     including when the same Accept header is used with `?format=json`.
+     """
+ 
+-    def __init__(self, base_key=None):
++    def __init__(self, base_key=None, expires_ttl=None):
+         keys = (CacheKeys.path, CacheKeys.method, MEDIA_TYPE_KEY)
+-        super().__init__(base_key=base_key, keys=keys)
++        super().__init__(base_key=base_key, expires_ttl=expires_ttl, keys=keys)
+ 
+     def make_key(self, request):
+         all_keys = {
+@@ -23,6 +30,75 @@
+             MEDIA_TYPE_KEY: getattr(request, "accepted_media_type", "") or "",
+         }
+         return ":".join(all_keys[k] for k in self.keys)
++
++
++class ExperimentApiCache(PythonApiCache):
++    """
++    PULP-3162 candidate arm: keep simple-page cache entries reusable for longer.
++
++    Reads accept an entry until ``RETENTION`` seconds after it was written and
++    writes keep the Redis hash alive that long; per-entry expiry stamping stays
++    stock, so control-arm requests keep the stock behavior. A response served
++    this way is byte-identical to the one originally cached (headers included);
++    only its age can exceed the client-facing max-age.
++    """
++
++    RETENTION = 1800
++
++    @classmethod
++    def _retention_slack(cls):
++        """Extra freshness beyond the per-entry expiry: RETENTION minus the stock TTL."""
++        base = SyncContentCache.default_expires_ttl
++        return max(0.0, cls.RETENTION - float(base or 0))
++
++    def make_response(self, key, base_key):
++        """Serve a cached entry that is at most RETENTION seconds old."""
++        entry = self.get(key, base_key)
++        if not entry:
++            return None
++        entry = json.loads(entry)
++        response_type = entry.pop("type", None)
++        # None means "doesn't expire", unset means "already expired".
++        expires = entry.pop("expires", -1)
++        fresh = expires is None or (expires + self._retention_slack()) > time.time()
++        if (not response_type or response_type not in self.RESPONSE_TYPES) or not fresh:
++            # Bad or too old, delete from cache
++            self.delete(key, base_key)
++            return None
++
++        response = self.RESPONSE_TYPES[response_type](**entry)
++        response.headers["X-PULP-CACHE"] = "HIT"
++        return response
++
++    def make_entry(self, key, base_key, handler, args, kwargs, expires=None):
++        """Write with the stock per-entry expiry but a RETENTION-length Redis hash TTL."""
++        expires = self.default_expires_ttl
++        response = handler(*args, **kwargs)
++        entry = {"headers": dict(response.headers), "status": response.status_code}
++        if expires is not None:
++            entry["expires"] = expires + time.time()
++        else:
++            entry["expires"] = None
++        response.headers["X-PULP-CACHE"] = "MISS"
++        if isinstance(response, HttpResponseRedirect):
++            entry["redirect_to"] = str(response.headers["Location"])
++            entry["type"] = "Redirect"
++        elif isinstance(response, ApiFileResponse):
++            entry["path"] = str(response.filename)
++            entry["type"] = "FileResponse"
++        elif isinstance(response, ApiResponse):
++            entry["data"] = response.data
++            entry["content_type"] = response.content_type
++            entry["type"] = "APIResponse"
++        elif isinstance(response, HttpResponse):
++            entry["content"] = response.content.decode("utf-8")
++            entry["type"] = "Response"
++        else:
++            # We don't cache StreamResponses or errors
++            return response
++
++        self.set(key, json.dumps(entry), self.RETENTION, base_key=base_key)
++        return response
+ 
+ 
+ def find_base_path_cached(request, cached):
+diff --git a/pulp_python/app/pypi/views.py b/pulp_python/app/pypi/views.py
+--- a/pulp_python/app/pypi/views.py
++++ b/pulp_python/app/pypi/views.py
+@@ -1,6 +1,7 @@
+ import hashlib
+ import logging
+ from datetime import datetime, timedelta, timezone
++from time import perf_counter
+ from itertools import chain
+ from pathlib import PurePath
+ from urllib.parse import urljoin, urlparse, urlunsplit
+@@ -35,7 +36,7 @@
+ from pulpcore.plugin.viewsets import OperationPostponedResponse
+ 
+ from pulp_python.app import tasks
+-from pulp_python.app.cache import PythonApiCache, find_base_path_cached
++from pulp_python.app.cache import ExperimentApiCache, PythonApiCache, find_base_path_cached
+ from pulp_python.app.models import (
+     PackageProvenance,
+     PackageYank,
+@@ -98,6 +99,47 @@
+     return repo_ver.pulp_created
+ 
+ 
++# --- PULP-3162 A/B experiment, carried by pulp-service (images/assets/patches) ---
++
++EXPERIMENT_ID = "PULP-3162"
++
++
++def _experiment_module():
++    """Return the pulp_service experiment module when installed, else None."""
++    try:
++        from pulp_service.app import experiments
++
++        return experiments
++    except Exception:  # noqa: BLE001 - without pulp_service the control arm runs
++        return None
++
++
++def _get_repo_version_cached(request, path):
++    """Resolve the repository version once per request (PULP-3162 B arm)."""
++    cached = getattr(request, "_pypi_simple_repo_version", None)
++    if cached is None:
++        cached = _get_repo_version(path)
++        request._pypi_simple_repo_version = cached if cached is not None else False
++    return cached if cached is not False else None
++
++
++def _etag_func_cached(request, path, **kwargs):
++    """_etag_func with per-request resolution dedupe (PULP-3162 B arm)."""
++    repo_ver = _get_repo_version_cached(request, path)
++    if repo_ver is None:
++        return None
++    raw = f"{repo_ver.number}:{repo_ver.pulp_created.isoformat()}"
++    return hashlib.sha256(raw.encode()).hexdigest()[:16]
++
++
++def _last_modified_func_cached(request, path, **kwargs):
++    """_last_modified_func with per-request resolution dedupe (PULP-3162 B arm)."""
++    repo_ver = _get_repo_version_cached(request, path)
++    if repo_ver is None:
++        return None
++    return repo_ver.pulp_created
++
++
+ class PyPISimpleHTMLRenderer(TemplateHTMLRenderer):
+     media_type = PYPI_SIMPLE_V1_HTML
+ 
+@@ -402,12 +444,49 @@
+         }
+ 
+     @extend_schema(operation_id="pypi_simple_package_read", summary="Get package simple page")
+-    @method_decorator(cache_control(max_age=600, public=True))
+-    @method_decorator(condition(etag_func=_etag_func, last_modified_func=_last_modified_func))
+-    @PythonApiCache(base_key=find_base_path_cached)
+     def retrieve(self, request, path, package):
+-        """Retrieves the simple api html/json page for a package."""
+-        repo_ver, content = self.get_rvc()
++        """Retrieves the simple api html/json page for a package (PULP-3162 dispatch)."""
++        experiments = _experiment_module()
++        variant = experiments.dispatch(request, EXPERIMENT_ID) if experiments else "A"
++        start = perf_counter()
++        try:
++            if variant == "B":
++                response = self._retrieve_b(request, path, package)
++            else:
++                response = self._retrieve_a(request, path, package)
++        except Exception as exc:
++            if experiments:
++                experiments.record_outcome(
++                    EXPERIMENT_ID,
++                    variant,
++                    type(exc).__name__,
++                    duration_ms=round((perf_counter() - start) * 1000, 3),
++                )
++            raise
++        if experiments:
++            experiments.record_outcome(
++                EXPERIMENT_ID,
++                variant,
++                "success",
++                duration_ms=round((perf_counter() - start) * 1000, 3),
++                status_code=response.status_code,
++                cache=response.headers.get("X-PULP-CACHE"),
++            )
++        return response
++
++    def _retrieve_impl(self, request, path, package, cached_resolution=False):
++        """Simple page body shared by both experiment arms (PULP-3162)."""
++        if cached_resolution:
++            repo_ver = _get_repo_version_cached(request, path)
++            if repo_ver is None:
++                # Reproduce the stock resolution, including its Http404 paths.
++                repo_ver, content = self.get_rvc()
++            elif self.distribution.remote and not self.distribution.repository and not self.distribution.publication:
++                repo_ver, content = None, None
++            else:
++                content = self.get_content(repo_ver)
++        else:
++            repo_ver, content = self.get_rvc()
+         # Should I redirect if the normalized name is different?
+         normalized = canonicalize_name(package)
+         releases = {}
+@@ -471,6 +550,21 @@
+             detail_data = write_simple_detail(normalized, releases.values())
+             kwargs = {"content_type": media_type, "headers": headers}
+             return HttpResponse(detail_data, **kwargs)
++
++    _retrieve_a = method_decorator(cache_control(max_age=600, public=True))(
++        method_decorator(condition(etag_func=_etag_func, last_modified_func=_last_modified_func))(
++            PythonApiCache(base_key=find_base_path_cached)(_retrieve_impl)
++        )
++    )
++    def _retrieve_impl_b(self, request, path, package):
++        """The shared body with the B arm's per-request resolution dedupe."""
++        return self._retrieve_impl(request, path, package, cached_resolution=True)
++
++    _retrieve_b = method_decorator(cache_control(max_age=600, public=True))(
++        method_decorator(
++            condition(etag_func=_etag_func_cached, last_modified_func=_last_modified_func_cached)
++        )(ExperimentApiCache(base_key=find_base_path_cached)(_retrieve_impl_b))
++    )
+ 
+     @extend_schema(
+         request=PackageUploadSerializer,
