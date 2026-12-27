@@ -3,6 +3,7 @@ import ipaddress
 import logging
 import marshal
 import tempfile
+import time
 from contextlib import suppress
 from contextvars import ContextVar
 
@@ -176,3 +177,34 @@ class ActiveConnectionsMetricMiddleware(MiddlewareMixin):
         finally:
             # Decrement active connections counter
             self.active_connections_counter.add(-1, attributes=worker_attributes)
+
+
+class PhaseTimingMiddleware(MiddlewareMixin):
+    """
+    Middleware to stamp request-phase timings into the WSGI environ for the
+    gunicorn access log.
+
+    The access log format prints these with %({name}e)s tokens; WSGIRequest.META
+    is the same environ dict gunicorn reads after the response returns, so a
+    value written here reaches the log line without ever leaving the server
+    (no response headers, no client-visible change):
+
+    - X-PRE-VIEW-MS, written here in process_view: time from WSGI entry
+      (X_REQUEST_T0, stamped by images/assets/log_middleware.py) to view
+      entry. Covers the middleware stack including pulpcore's domain
+      resolution and URL resolution. This middleware is appended after the
+      pulpcore defaults, so its process_view runs after DomainMiddleware's.
+    - X-DRF-INITIAL-MS, written by the APIView.initial wrapper in
+      pulp_service.app.request_phase_timing: DRF authentication, permissions
+      and throttles, which run inside the view dispatch after pre-view.
+
+    The remainder (total request time minus these two) is the view body.
+    """
+
+    def process_view(self, request, view_func, view_args, view_kwargs):
+        t0 = request.META.get("X_REQUEST_T0")
+        if t0 is None:
+            return
+        with suppress(Exception):
+            elapsed_ms = (time.perf_counter() - float(t0)) * 1000
+            request.META["X-PRE-VIEW-MS"] = f"{elapsed_ms:.1f}"
