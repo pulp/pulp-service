@@ -105,14 +105,14 @@ class TestDispatch:
         import logging
 
         with _enabled(PYPI_SIMPLE_AB_ENABLED=False), caplog.at_level(logging.INFO, logger="pulp.experiment"):
-            assert experiments.dispatch(None, "PULP-3162") == "A"
+            assert experiments.dispatch(None, "PULP-3162", page_key="/api/pypi/dom/base/simple/pkg/") == "A"
         assert not [r for r in caplog.records if "ab_experiment" in r.msg]
 
     def test_zero_probability_dispatch_is_silent_and_control(self, redis, caplog):
         import logging
 
         with _enabled(), caplog.at_level(logging.INFO, logger="pulp.experiment"):
-            assert experiments.dispatch(None, "PULP-3162") == "A"
+            assert experiments.dispatch(None, "PULP-3162", page_key="/api/pypi/dom/base/simple/pkg/") == "A"
         assert not [r for r in caplog.records if "ab_experiment" in r.msg]
 
     def test_enrolled_dispatch_emits_record(self, redis, caplog):
@@ -120,7 +120,7 @@ class TestDispatch:
 
         with _enabled(), caplog.at_level(logging.INFO, logger="pulp.experiment"):
             redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] = "0.5"
-            variant = experiments.dispatch(None, "PULP-3162")
+            variant = experiments.dispatch(None, "PULP-3162", page_key="/api/pypi/dom/base/simple/pkg/")
         assert variant in ("A", "B")
         records = [json.loads(r.msg) for r in caplog.records if isinstance(r.msg, str) and "ab_experiment" in r.msg]
         assert len(records) == 1
@@ -139,6 +139,33 @@ class TestDispatch:
             "revision",
             "correlation_id",
         }
+
+    def test_page_assignment_is_stable_per_page(self, redis):
+        """The same page key always gets the same arm at the same probability."""
+        redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] = "0.25"
+        with _enabled():
+            first = experiments.dispatch(None, "PULP-3162", page_key="/api/pypi/d1/base/simple/pkg/")
+            second = experiments.dispatch(None, "PULP-3162", page_key="/api/pypi/d1/base/simple/pkg/")
+            other = experiments.dispatch(None, "PULP-3162", page_key="/api/pypi/d1/base/simple/other/")
+        assert first == second
+        assert first in ("A", "B")
+        assert other in ("A", "B")
+
+    def test_full_probability_puts_every_page_in_b(self, redis):
+        redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] = "1.0"
+        with _enabled(PYPI_SIMPLE_AB_CAP=1.0):
+            for page in ("a", "b", "c", "d"):
+                assert experiments.dispatch(None, "PULP-3162", page_key=page) == "B"
+
+    def test_page_assignment_splits_across_pages(self, redis):
+        """At a 0.5 dial roughly half of many pages land in B, never all or none."""
+        redis.values[(experiments.DIAL_REDIS_KEY, "PULP-3162")] = "0.5"
+        with _enabled():
+            variants = [
+                experiments.dispatch(None, "PULP-3162", page_key=f"page-{i}")
+                for i in range(200)
+            ]
+        assert 60 < variants.count("B") < 140
 
     def test_record_outcome_shape(self, caplog):
         import logging

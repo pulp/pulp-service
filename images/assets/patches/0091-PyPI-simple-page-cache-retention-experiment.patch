@@ -180,7 +180,9 @@ diff --git a/pulp_python/app/pypi/views.py b/pulp_python/app/pypi/views.py
 -        repo_ver, content = self.get_rvc()
 +        """Retrieves the simple api html/json page for a package (PULP-3162 dispatch)."""
 +        experiments = _experiment_module()
-+        variant = experiments.dispatch(request, EXPERIMENT_ID) if experiments else "A"
++        # Per-page assignment: the request path (domain, base path, package)
++        # is hashed to a stable variant, so one page is always the same arm.
++        variant = experiments.dispatch(request, EXPERIMENT_ID, page_key=request.path) if experiments else "A"
 +        start = perf_counter()
 +        try:
 +            if variant == "B":

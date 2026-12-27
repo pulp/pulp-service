@@ -20,9 +20,9 @@ chosen per request; outcome records carry the request result. They never carry
 request paths, customer domain names, or tenant or org ids.
 """
 
+import hashlib
 import json
 import logging
-import random
 
 from django.conf import settings
 from django_guid import get_guid
@@ -85,19 +85,25 @@ def effective_probability(exp_id):
     return min(dial, cap)
 
 
-def dispatch(_request, exp_id):
+def dispatch(_request, exp_id, *, page_key):
     """Pick the variant for one request and emit the dispatch record.
 
-    Returns "A" or "B". When the effective probability is 0 (experiment off,
-    dial 0, cap 0, latch set, or any lookup failure) no record is emitted and
-    "A" is returned, so a disabled experiment costs one settings lookup and
-    nothing else. The request argument is part of the dispatch-site contract
-    but is not used: the correlation id comes from the request context.
+    Returns "A" or "B". Assignment is per page, not per request: the variant is
+    a stable hash of ``page_key`` (the request path the caller passes), so
+    every request for one page gets the same arm and the arms never read or
+    delete each other's cache entries. When the effective probability is 0
+    (experiment off, dial 0, cap 0, latch set, or any lookup failure) no record
+    is emitted and "A" is returned, so a disabled experiment costs one settings
+    lookup and nothing else. ``page_key`` is only ever hashed, never logged.
+    The request argument is part of the dispatch-site contract but is not
+    used: the correlation id comes from the request context.
     """
     probability = effective_probability(exp_id)
     if probability == 0.0:
         return "A"
-    variant = "B" if random.random() < probability else "A"  # noqa: S311
+    digest = hashlib.sha256(page_key.encode("utf-8")).digest()
+    score = int.from_bytes(digest[:8], "big") / float(1 << 64)
+    variant = "B" if score < probability else "A"
     logger.info(
         json.dumps(
             {
