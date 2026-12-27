@@ -12,8 +12,18 @@ decorator and DRF dispatch sources).
 
 These tests run the full in-process stack (Django middleware, URL resolution,
 DRF dispatch, pulp_python view) against the real test database and count the
-distribution lookups in the captured SQL. Without the patch the conditional
-request resolves the distribution twice and the count assertion fails.
+distribution lookups in the captured SQL. Two code paths resolve the
+distribution by base_path on a conditional request:
+
+1. PulpServiceAccessPolicy._check_pypi_safe_method_access reads view.distribution
+   during DRF's initial(), before the condition decorator runs. One query,
+   independent of the patch.
+2. The condition callbacks themselves. Without the patch each callback resolves
+   independently (two queries); with the patch the shared request memo makes it
+   one query.
+
+So the patched request resolves exactly 2 times, the unpatched one 3 times,
+and the count assertion fails without the patch.
 """
 
 from hashlib import sha256
@@ -43,9 +53,10 @@ def _distribution_resolution_queries(captured):
 
     This is the get_distribution() fingerprint: select_related over
     repository/publication/remote, so the SQL names core_distribution and
-    filters on base_path. Nothing else in a conditional simple-page request
-    (domain middleware, DRF authentication, access policy, the condition
-    compare) queries core_distribution by base_path.
+    filters on base_path. It matches both resolvers on the conditional path:
+    PulpServiceAccessPolicy's view.distribution read during DRF initial(),
+    and the condition callbacks' _get_repo_version(). Domain middleware and
+    DRF authentication do not query core_distribution by base_path.
     """
     return [q for q in captured.captured_queries if '"core_distribution"' in q["sql"] and '"base_path"' in q["sql"]]
 
@@ -58,7 +69,12 @@ def _make_distro():
 
 
 def test_condition_callbacks_resolve_the_repo_version_once():
-    """A 304 resolves the distribution exactly once, not once per callback."""
+    """A 304 pays the condition-callback resolution once, not once per callback.
+
+    Expected 2: one PulpServiceAccessPolicy resolution during DRF initial()
+    plus one memoized condition-callback resolution. Without the patch the
+    two callbacks each resolve, giving 3.
+    """
     base_path, _repo = _make_distro()
     client = Client()
     url = _simple_url(base_path)
@@ -75,10 +91,11 @@ def test_condition_callbacks_resolve_the_repo_version_once():
     assert second.status_code == 304, second.status_code
 
     resolution_queries = _distribution_resolution_queries(captured)
-    assert len(resolution_queries) == 1, (
+    assert len(resolution_queries) == 2, (
         "the conditional simple-page request resolved the distribution "
-        f"{len(resolution_queries)} times (expected exactly 1): "
-        f"{[q['sql'][:120] for q in resolution_queries]}"
+        f"{len(resolution_queries)} times (expected exactly 2: one access "
+        "policy read during DRF initial(), one memoized condition callback "
+        f"resolution): {[q['sql'][:120] for q in resolution_queries]}"
     )
 
 
