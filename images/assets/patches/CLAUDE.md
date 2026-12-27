@@ -39,6 +39,14 @@ The separate `oci-storage-backup-setup` repository is unaffected.
 
 ## Patches
 
+### 0090 - Memoize the simple page repository version resolution
+
+- **Package:** pulp_python
+- **Files:** `pulp_python/app/pypi/views.py`
+- **Description:** The Simple API `list` view's decorator chain is `cache_control(condition(PythonApiCache(list)))`. Django's `condition` decorator calls the last-modified and etag callbacks unconditionally on every request, and both `_last_modified_func` and `_etag_func` each called `_get_repo_version`, which resolves the distribution (select_related over repository/publication/remote) and the repository version against the database: two full resolutions per request, on every 200 and every 304 (on pulpp01ue1, 83.5% of origin requests are 304s paying this cost; see PULP-3208). Fix: `_get_repo_version` memoizes the resolution as an attribute on the request object. Both callbacks receive the same DRF `Request` instance (the one `APIView.dispatch` created via `initialize_request`; Django 5.2's `condition` passes that same object to both callbacks and to the wrapped view), and a plain instance attribute is found before DRF's `__getattr__` delegation to the underlying `HttpRequest`, so the memo is set and read on the same object in both calls. An unresolvable path memoizes `None`, so the 404 path stays one lookup too. No behavior change: same ETag, same Last-Modified, same responses.
+- **Tests:** `pulp_service/pulp_service/tests/unit/test_pypi_simple_condition_queries.py` runs the full in-process stack against the real test database and counts the `core_distribution`/`base_path` queries on a 304: exactly 1 with the patch, 2 without, so it fails on unpatched pulp_python. Runs in the `test-pulp-service-unit` CI suite.
+- **Upstream:** pulp_python PR to be opened only after the fix is proven in prod (304 p50 compared for a day before and a day after), per the patch-first rule. Drop this patch once a pulp_python release containing the change is pinned.
+
 ### 0089 - Avoid a SAVEPOINT per batch when seeding an unversioned repository
 
 - **Package:** pulpcore

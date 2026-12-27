@@ -1,0 +1,50 @@
+diff --git a/pulp_python/app/pypi/views.py b/pulp_python/app/pypi/views.py
+index 5bec4e0..a188675 100644
+--- a/pulp_python/app/pypi/views.py
++++ b/pulp_python/app/pypi/views.py
+@@ -73,18 +73,29 @@ PYPI_SIMPLE_V1_HTML = "application/vnd.pypi.simple.v1+html"
+ PYPI_SIMPLE_V1_JSON = "application/vnd.pypi.simple.v1+json"
+ 
+ 
+-def _get_repo_version(path):
+-    """Resolve path to a RepositoryVersion, or None if not found."""
++def _get_repo_version(request, path):
++    """Resolve path to a RepositoryVersion, or None if not found.
++
++    Memoized on the request: the condition decorator calls both the ETag and
++    Last-Modified callbacks for the same request, and the resolution cannot
++    change between them, so the distribution and repository version are
++    looked up once per request instead of once per callback.
++    """
+     try:
+-        distro = PyPIMixin.get_distribution(path)
+-        return PyPIMixin.get_repository_version(distro)
+-    except Http404:
+-        return None
++        return request._pypi_repo_version
++    except AttributeError:
++        try:
++            distro = PyPIMixin.get_distribution(path)
++            repo_ver = PyPIMixin.get_repository_version(distro)
++        except Http404:
++            repo_ver = None
++        request._pypi_repo_version = repo_ver
++        return repo_ver
+ 
+ 
+ def _etag_func(request, path, **kwargs):
+     """Compute unquoted ETag for the condition decorator. Returns None if no repo."""
+-    repo_ver = _get_repo_version(path)
++    repo_ver = _get_repo_version(request, path)
+     if repo_ver is None:
+         return None
+     raw = f"{repo_ver.number}:{repo_ver.pulp_created.isoformat()}"
+@@ -93,7 +104,7 @@ def _etag_func(request, path, **kwargs):
+ 
+ def _last_modified_func(request, path, **kwargs):
+     """Return the repository version creation timestamp for Last-Modified."""
+-    repo_ver = _get_repo_version(path)
++    repo_ver = _get_repo_version(request, path)
+     if repo_ver is None:
+         return None
+     return repo_ver.pulp_created

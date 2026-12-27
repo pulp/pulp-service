@@ -198,6 +198,9 @@ RUN patch -p1 -d /usr/local/lib/pulp/lib/python${PYTHON_VERSION}/site-packages <
 COPY images/assets/patches/0089-Avoid-savepoint-per-batch-in-unversioned-add_content.patch /tmp/
 RUN patch -p1 -d /usr/local/lib/pulp/lib/python${PYTHON_VERSION}/site-packages < /tmp/0089-Avoid-savepoint-per-batch-in-unversioned-add_content.patch
 
+COPY images/assets/patches/0090-Memoize-simple-page-repo-version-resolution.patch /tmp/
+RUN patch -p1 -d /usr/local/lib/pulp/lib/python${PYTHON_VERSION}/site-packages < /tmp/0090-Memoize-simple-page-repo-version-resolution.patch
+
 RUN mkdir /licenses
 COPY LICENSE /licenses/LICENSE
 
