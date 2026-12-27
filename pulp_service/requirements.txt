@@ -14,7 +14,7 @@ uvloop==0.21.0
 jsonschema
 memray
 pyinstrument
-django-hijack==3.7.4
+django-hijack==3.9.0
 pycares>=4.0.0,<5.0
 pulp-hugging-face==0.3.2
 jq  # content-guard jq_filter policy; pulpcore drops jq in 3.130
