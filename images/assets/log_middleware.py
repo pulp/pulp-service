@@ -3,6 +3,7 @@ import ipaddress
 import json
 import logging
 import sys
+import time
 
 logging.basicConfig(
     level=logging.INFO,
@@ -22,6 +23,12 @@ class UserExtractionMiddleware:
         self.app = app
 
     def __call__(self, environ, start_response):
+        # Stamp a monotonic request start for the request-phase timing
+        # middleware. Stored as a string (WSGI environ values must be str);
+        # the access log never prints this value, only the derived phase
+        # timings that Django middleware computes from it.
+        environ["X_REQUEST_T0"] = str(time.perf_counter())
+
         # Extract user from X-RH-IDENTITY header if present
         rh_identity = environ.get("HTTP_X_RH_IDENTITY")
         username = None

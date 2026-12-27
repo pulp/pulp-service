@@ -19,10 +19,12 @@ class PulpServicePluginAppConfig(PulpPluginAppConfig):
         from .header_content_guard_overrides import apply_header_content_guard_overrides
         from .pulpcore_access_policy_overrides import apply_pulpcore_access_policy_overrides
         from .registry_overrides import apply_registry_overrides
+        from .request_phase_timing import apply_request_phase_timing
 
         apply_pulpcore_access_policy_overrides()
         apply_header_content_guard_overrides()
         apply_registry_overrides()
+        apply_request_phase_timing()
 
         post_migrate.connect(
             _populate_domain_view_access_policies,
