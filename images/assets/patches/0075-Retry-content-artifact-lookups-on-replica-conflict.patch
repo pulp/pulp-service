@@ -2,28 +2,6 @@ diff --git a/pulpcore/content/handler.py b/pulpcore/content/handler.py
 index 042397e..49548af 100644
 --- a/pulpcore/content/handler.py
 +++ b/pulpcore/content/handler.py
-@@ -237,6 +237,21 @@ class Handler:
-         """
-         connection.close_if_unusable_or_obsolete()
- 
-+    @classmethod
-+    async def _retry_content_artifact_query(cls, query):
-+        """
-+        Await a ``ContentArtifact`` query coroutine (e.g. ``.aget()`` or an existence probe),
-+        retrying once on a fresh connection if the read replica connection was
-+        killed mid-query, e.g. by a standby recovery conflict.
-+
-+        ``MultipleObjectsReturned``/``ObjectDoesNotExist`` are left to the caller.
-+        """
-+        try:
-+            return await query()
-+        except (InterfaceError, DatabaseError):
-+            cls._reset_db_connection()
-+            return await query()
-+
-     async def list_distributions(self, request):
-         """
-         The handler for an HTML listing all distributions
 @@ -940,8 +955,8 @@ class Handler:
              # pass-through
              if publication.pass_through:
