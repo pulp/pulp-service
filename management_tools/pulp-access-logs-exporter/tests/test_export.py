@@ -195,3 +195,32 @@ def test_schema_definition():
     # Note: In PyArrow, string fields are nullable by default
     # All other fields should also be nullable for robustness
     # (PyArrow default for pa.string() is nullable=True)
+
+
+@pytest.mark.unit
+def test_parse_time_naive_iso_assumes_utc():
+    """Naive ISO timestamps should be normalized to UTC so they can be compared with 'now' or 'Z' timestamps."""
+    from datetime import UTC, timedelta
+
+    from pulp_access_logs_exporter.cli import parse_time
+
+    naive_dt = parse_time("2026-02-04T14:00:00")
+    z_dt = parse_time("2026-02-04T14:00:00Z")
+    end_z_dt = parse_time("2026-02-04T15:00:00Z")
+
+    assert naive_dt.tzinfo == UTC
+    assert naive_dt == z_dt
+    assert end_z_dt - naive_dt == timedelta(hours=1)
+    assert isinstance(parse_time("now") - naive_dt, timedelta)
+
+
+@pytest.mark.unit
+def test_parse_time_preserves_explicit_offset():
+    """ISO timestamps with an explicit timezone offset should keep that offset."""
+    from datetime import timedelta
+
+    from pulp_access_logs_exporter.cli import parse_time
+
+    dt = parse_time("2026-02-04T16:00:00+02:00")
+    assert dt.utcoffset() == timedelta(hours=2)
+    assert dt == parse_time("2026-02-04T14:00:00Z")

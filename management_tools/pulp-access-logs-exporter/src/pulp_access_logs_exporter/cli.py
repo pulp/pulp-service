@@ -3,7 +3,7 @@
 import argparse
 import sys
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 from pulp_access_logs_exporter.content_parser import CONTENT_TYPE_EXTENSIONS
 
@@ -117,9 +117,12 @@ def parse_time(time_str: str) -> datetime:
     try:
         # Handle both with and without 'Z' suffix
         if time_str.endswith('Z'):
-            return datetime.fromisoformat(time_str.replace('Z', '+00:00'))
+            dt = datetime.fromisoformat(time_str.replace('Z', '+00:00'))
         else:
-            return datetime.fromisoformat(time_str)
+            dt = datetime.fromisoformat(time_str)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt
     except ValueError:
         raise ValueError(f"Invalid time format: {time_str}")
 
