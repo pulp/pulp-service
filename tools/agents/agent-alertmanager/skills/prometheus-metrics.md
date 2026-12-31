@@ -154,7 +154,7 @@ deriv(pulp_api_active_connections[5m])
 pulp_waiting_tasks
 
 # KEDA's actual query (from ScaledObject config)
-clamp_min(pulp_waiting_tasks and on(pod) topk(1, max(timestamp(pulp_waiting_tasks)) by (pod)), 0)
+clamp_min(max(pulp_waiting_tasks{namespace=~"pulp-prod", exported_instance=""}), 0)
 ```
 
 ### Content Delivery
