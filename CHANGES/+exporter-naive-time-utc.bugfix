@@ -1,0 +1,1 @@
+Fixed the access logs exporter to treat ISO timestamps without a timezone as UTC, preventing ``TypeError`` when mixing timestamp formats and shifted query windows on non-UTC hosts.
