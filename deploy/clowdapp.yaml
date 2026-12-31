@@ -822,7 +822,10 @@ objects:
             metadata:
               serverAddress: ${KEDA_PROMETHEUS_SERVER_ADDRESS}
               metricName: pulp_waiting_tasks
-              query: clamp_min(max(pulp_waiting_tasks and on(pod) topk(1, max(timestamp(pulp_waiting_tasks)) by (pod))), 0)
+              # exported_instance="" keeps only the worker's own series. Forked task
+              # processes re-export the value they inherited, frozen, under their own
+              # exported_instance until metric_expiration.
+              query: clamp_min(max(pulp_waiting_tasks{namespace=~"${PULP_NAMESPACE}", exported_instance=""}), 0)
               threshold: '1'
             metricType: Value
         advanced:
@@ -2673,7 +2676,7 @@ parameters:
     description: Pulp setting that determines if domains are enabled.
     value: "false"
   - name: PULP_NAMESPACE
-    description: Regex namespace selector for the pulp-content memory autoscaler query. Default ".*" matches all namespaces (unscoped); set per environment (e.g. pulp-prod / pulp-stage) to scope to this deployment's own pods.
+    description: Regex namespace selector for the pulp-content memory and pulp-worker autoscaler queries. Default ".*" matches all namespaces (unscoped); set per environment (e.g. pulp-prod / pulp-stage) to scope to this deployment's own pods.
     value: ".*"
   - name: PULP_API_REPLICAS
     description: Number of pulp api replicas
